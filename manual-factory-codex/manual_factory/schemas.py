@@ -106,6 +106,15 @@ class ProjectImageUpload(Versioned):
     data_base64: Annotated[str, Field(min_length=1, max_length=14*1024*1024)]
 
 
+class ImageReference(Versioned):
+    image_id: Annotated[str,StringConstraints(pattern=r'^image_[0-9a-f]{32}$')]
+    doc_id: DocId
+
+
+class ImageCleanup(Versioned):
+    resources: Annotated[list[Annotated[str,Field(max_length=500)]],Field(min_length=1,max_length=5000)]
+
+
 class AssetUpload(ProjectImageUpload):
     resource: Annotated[str, Field(min_length=1, max_length=500)]
 

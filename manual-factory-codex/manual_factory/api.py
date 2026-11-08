@@ -211,6 +211,18 @@ def create_app(settings=None):
     def image_usage(project_id:ProjectId,actor:Actor,expected_revision:int|None=None)->dict[str,Any]:
         return service.image_usage(actor,project_id,expected_revision)
 
+    @router.post('/projects/{project_id}/assets/reference')
+    def image_reference(project_id:ProjectId,body:s.ImageReference,actor:Actor)->dict[str,Any]:
+        return service.image_reference(actor,project_id,body.image_id,body.doc_id,body.expected_revision)
+
+    @router.post('/projects/{project_id}/assets/cleanup/preview')
+    def cleanup_preview(project_id:ProjectId,body:s.Versioned,actor:Actor)->dict[str,Any]:
+        return service.cleanup_images(actor,project_id,body.expected_revision)
+
+    @router.post('/projects/{project_id}/assets/cleanup/apply')
+    def cleanup_images(project_id:ProjectId,body:s.ImageCleanup,actor:Actor)->dict[str,Any]:
+        return service.cleanup_images(actor,project_id,body.expected_revision,body.resources)
+
     @router.get('/projects/{project_id}/images/{image_id}')
     def image(project_id:ProjectId,image_id:Annotated[str,ApiPath(pattern=r'^image_[0-9a-f]{32}$')],actor:Actor,standard:bool=False,full:bool=False):
         return Response(service.asset_content(actor,project_id,image_id,standard,full),media_type='image/png',headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})

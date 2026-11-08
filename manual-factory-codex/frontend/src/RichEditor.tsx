@@ -7,7 +7,7 @@ import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table
 import { Bold, Italic, List, ListOrdered, Code, Undo2, Redo2, Table2, Heading2, Heading3, Link2, ImagePlus } from 'lucide-react';
 import type { UploadedImage } from './types';
 import { resourceFor } from './content';
-export default function RichEditor({ value, onChange, identity, editable, file, images, baseUrl, onUploadImage }: {
+export default function RichEditor({ value, onChange, identity, editable, file, images, baseUrl, onUploadImage, onPickImage, onOpenImage }: {
     value: string;
     onChange: (text: string) => void;
     identity: string;
@@ -16,15 +16,20 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
     images: Record<string, string>;
     baseUrl: string;
     onUploadImage: (file: File) => Promise<UploadedImage | null>;
+    onPickImage: () => Promise<UploadedImage | null>;
+    onOpenImage: (resource:string) => void;
 }) {
     const [uploading,setUploading] = useState(false), [imageError,setImageError] = useState('');
     const imagesRef=useRef(images), imageViews=useRef(new Set<() => void>());
     imagesRef.current=images;
+    const openImageRef=useRef(onOpenImage);openImageRef.current=onOpenImage;
     const SafeImage = Image.extend({
         renderHTML({ HTMLAttributes }) { const key = resourceFor(file, String(HTMLAttributes.src || ''), baseUrl); return ['img', { ...HTMLAttributes, src: key ? imagesRef.current[key] : undefined }]; },
         addNodeView() { return ({node}) => {
             let current=node;
             const dom=document.createElement('img');
+            const open=()=>{const key=resourceFor(file,String(current.attrs.src||''),baseUrl);if(key)openImageRef.current(key);};
+            dom.addEventListener('dblclick',open);
             const refresh=() => {
                 const key=resourceFor(file,String(current.attrs.src || ''),baseUrl), url=key ? imagesRef.current[key] : undefined;
                 if (url) dom.setAttribute('src',url);else dom.removeAttribute('src');
@@ -32,7 +37,7 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
                 if (current.attrs.title) dom.title=String(current.attrs.title);
             };
             imageViews.current.add(refresh);refresh();
-            return {dom,update(next){if(next.type!==current.type)return false;current=next;refresh();return true;},destroy(){imageViews.current.delete(refresh);}};
+            return {dom,update(next){if(next.type!==current.type)return false;current=next;refresh();return true;},destroy(){imageViews.current.delete(refresh);dom.removeEventListener('dblclick',open);}};
         }; },
     });
     const editor = useEditor({ extensions: [StarterKit, Markdown, SafeImage, Table.configure({ resizable: false }), TableRow, TableHeader, TableCell],
@@ -67,6 +72,14 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
         } catch { setImageError('图片上传失败，请检查文件后重试。'); }
         finally { setUploading(false); }
     }
+    async function pickImage() {
+        if(!editor||uploading)return;
+        const position=editor.state.selection.from;setUploading(true);setImageError('');
+        try{const selected=await onPickImage();if(!selected||editor.isDestroyed)return;
+            editor.chain().focus().setTextSelection(Math.min(position,editor.state.doc.content.size)).setImage({src:selected.url,alt:'图片说明'}).run();
+            onChange(editor.getMarkdown());
+        }catch{setImageError('未能插入图片，请重新选择。');}finally{setUploading(false);}
+    }
     const tools = [
         { name: '加粗', icon: Bold, active: editor.isActive('bold'), action: () => editor.chain().focus().toggleBold().run() },
         { name: '斜体', icon: Italic, active: editor.isActive('italic'), action: () => editor.chain().focus().toggleItalic().run() },
@@ -80,6 +93,7 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
                 editor.chain().focus().setLink({ href }).run(); } },
         { name: '撤销', icon: Undo2, active: false, action: () => editor.chain().focus().undo().run() },
         { name: '重做', icon: Redo2, active: false, action: () => editor.chain().focus().redo().run() },
+        { name: '从资源库插入图片', icon: ImagePlus, active: false, action: () => void pickImage() },
     ];
     return <div className="rich-editor"><div className="editor-toolbar" role="toolbar" aria-label="文本格式">{tools.map(t => <button key={t.name} type="button" aria-label={t.name} title={t.name} className={t.active ? 'active' : ''} disabled={!editable || uploading} onClick={t.action}><t.icon size={17}/></button>)}<label className={`image-upload-tool ${!editable || uploading ? 'disabled' : ''}`} title="上传并插入图片"><ImagePlus size={17}/><input aria-label="上传并插入图片" type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={!editable || uploading} onChange={e => { const file=e.target.files?.[0];e.target.value='';if(file)void uploadImage(file); }}/></label></div>{uploading && <p role="status">正在上传图片…</p>}{imageError && <p role="alert">{imageError}</p>}<EditorContent editor={editor}/></div>;
 }
