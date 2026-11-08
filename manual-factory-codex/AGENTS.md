@@ -35,8 +35,9 @@
 
 ## Git 与远程协作规范
 
-- 远程仓库：https://github.com/jeffreygaoo/-UserManualMigration.git。
+- 远程仓库：https://github.com/jeffreygaoo/UserManualMigration.git。
 - main 为稳定分支；后续开发先创建 codex/<任务名>，不要直接在 main 开发。
 - 采用 feat:/fix:/docs:/test:/chore: 提交前缀，提交前完成相关验证。
 - 阶段完成后提交并推送任务分支，通过 PR 合并；未经明确要求不强推、不重写远程历史。
 - 只提交工具源码、必要静态资源、测试及文档，禁止提交运行凭证、客户原始手册、数据库及生成产物。
+
