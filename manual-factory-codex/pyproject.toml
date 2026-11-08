@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "manual-factory"
+version = "0.5.0"
+description = "Local project manual factory backend and conversion engine"
+requires-python = ">=3.11"
+dependencies = ["python-docx>=1.1", "Pillow>=10", "lxml>=5", "fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
+
+[project.optional-dependencies]
+test = ["httpx>=0.27,<1"]
+
+[project.scripts]
+manual-factory = "manual_factory.cli:main"
+manual-factory-worker = "manual_factory.worker:main"
+
+[tool.setuptools.packages.find]
+include = ["manual_factory*"]
+
+[tool.setuptools.package-data]
+manual_factory = ["*.cjs", "resources/word/*/*.docx", "resources/word/*/*.json"]

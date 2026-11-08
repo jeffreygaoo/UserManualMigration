@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+storage/
+.poc/
+node_modules/
+*.egg-info/
+frontend/dist/
+*.tsbuildinfo
+build/
+.local/

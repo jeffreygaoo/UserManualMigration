@@ -1,0 +1,70 @@
+const messages: Record<string, string> = {
+    UNAUTHORIZED: '访问凭证无效或已过期，请重新连接。', FORBIDDEN: '当前账户没有执行此操作的权限。', NOT_FOUND: '内容不存在，或你没有访问权限。',
+    REVISION_CONFLICT: '其他操作已更新项目。你的修改仍保留，请先重新载入服务器版本，再决定如何合并。',
+    PATH_DENIED: '该目录不在管理员允许导入的范围内。', SOURCE_MISSING: '运行服务的电脑上找不到这个目录。',
+    GIT_HOST_DENIED: '该 Git 主机尚未获得管理员授权。', GIT_URL_DENIED: '请使用不含凭据的 HTTPS Git 地址。',
+    GIT_FETCH_FAILED: 'Git 拉取失败，请检查仓库地址、版本和网络；当前不支持私有凭据。',
+    VALIDATION_BLOCKED: '项目存在阻断问题，请先查看内容检查。', INPUT_INVALID: '填写内容不符合要求，请检查必填项和字段格式。',
+    ASSET_INVALID: '图片无效或已损坏，请选择有效的 PNG、JPEG、GIF 或 WebP。', ASSET_LIMIT: '图片超过允许的大小。',
+    PROJECT_ARCHIVED: '项目已归档，请先恢复项目。', SECRET_DETECTED: '内容疑似包含凭据，已停止保存。',
+    RESTORE_ADDED: '新增章节没有标准版本，可从编辑器撤销本地修改或重新编辑。',
+    REPLACEMENT_INVALID: '查找内容须为单行文字，替换前后不能相同；替换值不能含 Markdown 标记，可留空删除。',
+    REPLACEMENT_STALE: '命中内容已变化，请重新预览后再替换。',
+    REPLACEMENT_LIMIT: '命中超过 2000 处或章节过大，请缩小查找范围。',
+    DOCUMENT_UNKNOWN: '选择的章节不在当前可操作范围内，请刷新项目后重试。',
+    ASSET_NO_STANDARD: '这是项目上传图片，没有可恢复的标准版本。',
+    SLUG_INVALID: '文章地址须以 / 开头，仅使用英文字母、数字、斜杠、连字符和下划线。',
+    SLUG_CONFLICT: '文章地址已被使用，或属于其他文章的历史地址。请选择其他地址。',
+};
+export class ApiError extends Error {
+    constructor(public code: string, public status: number, message: string) { super(messages[code] || message || '操作失败，请稍后重试。'); }
+}
+export class Api {
+    private imageCache = new Map<string, Blob>();
+    private imageRequests = new Map<string, Promise<Blob>>();
+    private imageBytes = 0;
+    private imageActive = 0;
+    private imageQueue: (() => void)[] = [];
+    constructor(private token: string) { }
+    async raw(path: string, init: RequestInit = {}) {
+        let response: Response;
+        try {
+            response = await fetch('/api/v1' + path, { ...init, headers: { Authorization: 'Bearer ' + this.token, ...init.headers } });
+        }
+        catch {
+            throw new ApiError('NETWORK_ERROR', 0, '连接失败，请确认后端服务正在运行。');
+        }
+        if (!response.ok) {
+            const data = await response.json().catch(() => null);
+            throw new ApiError(data?.error?.code || 'HTTP_ERROR', response.status, data?.error?.message || '请求失败');
+        }
+        return response;
+    }
+    async get<T>(path: string) { return (await this.raw(path)).json() as Promise<T>; }
+    async send<T>(path: string, method: string, data: unknown) { return (await this.raw(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })).json() as Promise<T>; }
+    async image(project: string, id: string, standard = false, checksum = '', retry = false, full = false): Promise<Blob> {
+        const key=JSON.stringify([project,id,standard,checksum,full]);
+        if (retry && this.imageCache.has(key)) { this.imageBytes-=this.imageCache.get(key)!.size;this.imageCache.delete(key); }
+        const cached=this.imageCache.get(key);if(cached)return cached;
+        const pending=this.imageRequests.get(key);if(pending)return pending;
+        const task=this.loadImage(project,id,standard,full).then(blob=>{
+            const budget=16*1024*1024;
+            if(blob.size<=budget){
+                while(this.imageCache.size && (this.imageCache.size>=32 || this.imageBytes+blob.size>budget)){
+                    const oldest=this.imageCache.keys().next().value!;this.imageBytes-=this.imageCache.get(oldest)!.size;this.imageCache.delete(oldest);
+                }
+                this.imageCache.set(key,blob);this.imageBytes+=blob.size;
+            }
+            return blob;
+        }).finally(()=>this.imageRequests.delete(key));
+        this.imageRequests.set(key,task);return task;
+    }
+    private async loadImage(project: string,id: string,standard: boolean,full: boolean): Promise<Blob> {
+        if(this.imageActive<4)this.imageActive++;else await new Promise<void>(resolve=>this.imageQueue.push(resolve));
+        const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+        try { return await (await this.raw(`/projects/${project}/images/${id}?standard=${standard}${full?'&full=true':''}`,{signal:controller.signal})).blob(); }
+        catch(e){if(controller.signal.aborted)throw new ApiError('IMAGE_TIMEOUT',408,'图片加载超时，请重试。');throw e;}
+        finally {clearTimeout(timer);const next=this.imageQueue.shift();if(next)next();else this.imageActive--;}
+    }
+    async download(job: string, kind: string) { const blob = await (await this.raw(`/exports/${job}/artifacts/${kind}`)).blob(); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `用户手册.${kind}`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+}

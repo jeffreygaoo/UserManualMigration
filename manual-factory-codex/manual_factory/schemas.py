@@ -1,0 +1,199 @@
+from typing import Annotated, Any, Literal, Union
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+DocId = Annotated[str, StringConstraints(pattern=r"^(doc|new)_[0-9a-f]{32}$")]
+BaselineId = Annotated[str, StringConstraints(pattern=r"^base_[0-9a-f]{32}$")]
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class LocalImport(Input):
+    display_name: Name
+    directory: Annotated[str, Field(min_length=1, max_length=2048)]
+
+
+class GitImport(Input):
+    display_name: Name
+    repository_url: Annotated[str, Field(min_length=1, max_length=2048)]
+    ref: Annotated[str, Field(min_length=1, max_length=200)] = "HEAD"
+
+
+class CreateProject(Input):
+    name: Name
+    baseline_id: BaselineId
+    customer: Annotated[str, Field(max_length=200)] = ""
+    platform_name: Annotated[str, Field(max_length=200)] = ""
+    remove_modules: Annotated[list[Name], Field(max_length=500)] = []
+    excluded_document_ids: Annotated[list[DocId], Field(max_length=10000)] = []
+
+
+class Versioned(Input):
+    expected_revision: Annotated[int, Field(ge=1)]
+
+
+class EditDocument(Versioned):
+    content: Annotated[str, Field(max_length=1024*1024)]
+
+
+class Delivery(Versioned):
+    manual_version: Annotated[str, Field(max_length=80)] = ''
+    release_date: Annotated[str, StringConstraints(pattern=r'^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$')] = ''
+    platform_version: Annotated[str, Field(max_length=80)] = ''
+
+
+class Remove(Input):
+    op: Literal["REMOVE", "RESTORE"]
+    doc_id: DocId
+
+
+class Override(Input):
+    op: Literal["OVERRIDE"]
+    doc_id: DocId
+    content: Annotated[str, Field(max_length=1024*1024)]
+
+
+class Add(Input):
+    op: Literal["ADD"]
+    doc_id: Annotated[str, StringConstraints(pattern=r"^new_[0-9a-f]{32}$")]
+    file: Annotated[str, Field(min_length=1, max_length=500)]
+    content: Annotated[str, Field(max_length=1024*1024)]
+
+
+class Reorder(Input):
+    op: Literal["REORDER"]
+    doc_id: DocId
+    position: Annotated[int, Field(ge=0, le=9999)]
+
+
+Operation = Annotated[Union[Remove, Override, Add, Reorder], Field(discriminator="op")]
+
+
+class Operations(Versioned):
+    operations: Annotated[list[Operation], Field(min_length=1, max_length=500)]
+
+
+class Variables(Versioned):
+    values: dict[str, Annotated[str, Field(max_length=2000)]]
+
+
+class Modules(Versioned):
+    remove_modules: Annotated[list[Name], Field(max_length=500)]
+
+
+class Scope(Versioned):
+    excluded_document_ids: Annotated[list[DocId], Field(max_length=10000)]
+
+
+class ArticleRoute(Versioned):
+    slug: Annotated[str, Field(min_length=1,max_length=300)]
+
+
+class ReplacementPreview(Versioned):
+    include_attributes: bool = False
+    find: Annotated[str, Field(min_length=1,max_length=200)]
+    replacement: Annotated[str, Field(max_length=2000)]
+    document_ids: Annotated[list[DocId], Field(max_length=10000)] | None = None
+
+
+class ReplacementApply(ReplacementPreview):
+    match_ids: Annotated[list[str], Field(min_length=1,max_length=2000)]
+
+
+class ProjectImageUpload(Versioned):
+    data_base64: Annotated[str, Field(min_length=1, max_length=14*1024*1024)]
+
+
+class AssetUpload(ProjectImageUpload):
+    resource: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class ExportRequest(Versioned):
+    outputs: Annotated[list[Literal["zip", "docx"]], Field(min_length=1, max_length=2)] = ["zip", "docx"]
+
+
+class RetryRequest(Input):
+    outputs: Annotated[list[Literal["zip", "docx"]], Field(min_length=1, max_length=2)] | None = None
+
+
+class Grant(Input):
+    actor_id: Name
+    access: Literal["read", "write"]
+
+
+class Archive(Versioned):
+    archived: bool
+
+
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+
+
+class ErrorResponse(BaseModel):
+    error: ErrorDetail
+
+
+class ProjectConfig(BaseModel):
+    routes: dict[str,str] = Field(default_factory=dict)
+    route_aliases: dict[str,str] = Field(default_factory=dict)
+    replacement_undo: dict[str,Any] | None = None
+    name: str
+    baseline_id: str
+    remove_modules: list[str]
+    excluded_document_ids: list[str] = []
+    project_assets: list[str] = []
+    variables: dict[str,str]
+    operations: list[Operation]
+    delivery: dict[str,str] = Field(default_factory=dict)
+
+
+class ProjectResponse(BaseModel):
+    id: str
+    owner: str
+    baseline_id: str
+    name: str
+    customer: str
+    platform_name: str
+    status: str
+    config: ProjectConfig
+    edit_version: int
+    created_at: str
+    updated_at: str
+    can_write: bool = False
+
+
+class ArtifactResponse(BaseModel):
+    job_id: str
+    kind: Literal['zip','docx']
+    state: Literal['queued','running','succeeded','failed','expired']
+    checksum: str|None = None
+    error: ErrorDetail|None = None
+
+
+class JobResponse(BaseModel):
+    id: str
+    project_id: str
+    revision_id: str
+    outputs: list[Literal['zip','docx']]
+    state: Literal['queued','running','succeeded','partial_success','failed']
+    parent_id: str|None = None
+    result: dict[str,Any]|None = None
+    error: ErrorDetail|None = None
+    created_at: str
+    started_at: str|None = None
+    finished_at: str|None = None
+    artifacts: list[ArtifactResponse]
+
+
+class DocumentResponse(BaseModel):
+    edit_version: int
+    baseline_content: str|None
+    final_content: str|None
+    removed: bool
+    doc_id: str
+    editing: Literal['markdown_source']
+    preview_is_sanitized: bool
+    draft_content: str|None = None

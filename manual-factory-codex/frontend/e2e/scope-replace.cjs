@@ -1,0 +1,66 @@
+const fs=require('node:fs');
+const path=require('node:path');
+const assert=require('node:assert/strict');
+const {chromium}=require(process.env.FACTORY_PLAYWRIGHT_MODULE);
+const input=JSON.parse(fs.readFileSync(0,'utf8'));
+const steps=[];
+async function api(route,method='GET',body){const r=await fetch(input.url+'/api/v1'+route,{method,headers:{Authorization:'Bearer '+input.token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});assert.equal(r.status,method==='POST'&&route==='/sources/import/local'?201:200,await r.clone().text());return r.json()}
+(async()=>{
+ const browser=await chromium.launch({headless:true});
+ const page=await browser.newPage({viewport:{width:1600,height:1000}});const errors=[];
+ page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
+ try{
+  const imported=await api('/sources/import/local','POST',{display_name:'Nested fixture',directory:input.source});
+  await page.goto(input.url);await page.getByLabel('访问凭证',{exact:true}).fill(input.token);await page.getByRole('button',{name:'进入工作空间'}).click();
+  await page.getByRole('button',{name:'新建项目手册'}).click();
+  await page.getByLabel('项目名称',{exact:true}).fill('多级范围与批量替换测试');await page.getByLabel('标准基线',{exact:true}).selectOption(imported.baseline_id);
+  let dialog=page.getByRole('dialog');
+  await dialog.locator('summary').filter({hasText:/^guide/}).click();
+  await dialog.getByRole('checkbox',{name:'包含 nested',exact:true}).uncheck();
+  await dialog.locator('summary').filter({hasText:/^nested/}).click();
+  await dialog.getByRole('checkbox',{name:'包含 Nested child',exact:true}).check();
+  assert.equal(await dialog.getByRole('checkbox',{name:'包含 nested',exact:true}).evaluate(e=>e.indeterminate),true);
+  await page.screenshot({path:path.join(input.work,'nested-scope.png')});
+  steps.push('nested folders, leaf selection and indeterminate parent');
+  await page.getByRole('button',{name:'创建并开始编辑'}).click();
+  await page.getByRole('heading',{name:'Getting started',exact:true}).waitFor();
+  const project=(await api('/projects'))[0],pid=project.id;
+  const manifest=await api('/baselines/'+imported.baseline_id);
+  const child=manifest.documents.find(d=>d.slug==='/nested-child'),other=manifest.documents.find(d=>d.slug==='/nested-other'),start=manifest.documents.find(d=>d.slug==='/start');
+  assert.deepEqual((await api('/projects/'+pid)).config.excluded_document_ids,[other.id]);
+  steps.push('new project persists leaf-level scope');
+  await page.getByRole('button',{name:'模块范围',exact:true}).click();
+  dialog=page.getByRole('dialog');await dialog.getByRole('checkbox',{name:'包含 全部章节',exact:true}).check();
+  await dialog.getByRole('button',{name:'保存交付范围'}).click();await dialog.waitFor({state:'hidden'});
+  assert.deepEqual((await api('/projects/'+pid)).config.excluded_document_ids,[]);steps.push('existing project scope update');
+  await page.getByRole('button',{name:'批量替换',exact:true}).click();dialog=page.getByRole('dialog');
+  await dialog.getByLabel('查找文字',{exact:true}).fill('standard');await dialog.getByLabel('替换为',{exact:true}).fill('项目平台');await dialog.getByRole('button',{name:'预览命中'}).click();
+  await dialog.getByText('命中 4 处，涉及 3 篇章节。',{exact:true}).waitFor();
+  await dialog.getByText('保留 3 处受保护命中',{exact:true}).waitFor();
+  await dialog.locator('.replacement-match input').first().uncheck();
+  await page.screenshot({path:path.join(input.work,'replacement-preview.png')});
+  steps.push('MDX prose preview, protected attributes/expressions/code and match selection');
+  await dialog.getByRole('button',{name:'替换选中的 3 处'}).click();
+  await dialog.getByText('替换已保存，可在章节中查看或恢复标准内容。',{exact:true}).waitFor();
+  const childContent=await api(`/projects/${pid}/docs/${child.id}`),startContent=await api(`/projects/${pid}/docs/${start.id}`);
+  assert.equal(childContent.draft_content.includes('项目平台 child text 项目平台'),true);
+  assert.equal(childContent.baseline_content.includes('standard child text standard'),true);
+  assert.equal(startContent.draft_content.includes('Use the standard platform'),true);
+  assert.equal(startContent.draft_content.includes('echo standard'),true);
+  const complex=manifest.documents.find(d=>d.slug==='/complex');
+  const complexContent=await api(`/projects/${pid}/docs/${complex.id}`);
+  assert.equal(complexContent.draft_content.replace(/\r\n/g,'\n').includes('<DemoWidget title="standard">\n项目平台 component text.\n{"standard"}\n</DemoWidget>'),true);
+  steps.push('selected replacements committed, unchecked match and baseline unchanged');
+  await dialog.getByLabel('查找文字',{exact:true}).fill('项目平台');await dialog.getByLabel('替换为',{exact:true}).fill('第二次替换');
+  await dialog.getByRole('button',{name:'预览命中'}).click();await dialog.getByText('命中 3 处，涉及 2 篇章节。',{exact:true}).waitFor();
+  const current=await api('/projects/'+pid);await api(`/projects/${pid}/scope`,'PUT',{expected_revision:current.edit_version,excluded_document_ids:[child.id]});
+  await dialog.getByRole('button',{name:'替换选中的 3 处'}).click();await page.getByRole('alert').filter({hasText:/Project changed|项目/}).waitFor();
+  assert.equal((await api(`/projects/${pid}/docs/${child.id}`)).removed,true);steps.push('stale preview rejected atomically');
+  const hidden=await api('/projects/'+pid);await api(`/projects/${pid}/scope`,'PUT',{expected_revision:hidden.edit_version,excluded_document_ids:[]});
+  assert.equal((await api(`/projects/${pid}/docs/${child.id}`)).draft_content.includes('项目平台 child text 项目平台'),true);
+  steps.push('scope re-inclusion preserves replaced project text');
+  assert.deepEqual(errors,[]);
+  fs.writeFileSync(path.join(input.work,'browser-report.json'),JSON.stringify({status:'passed',steps,pageErrors:errors},null,2));console.log(JSON.stringify({status:'passed',steps}));
+ }catch(e){await page.screenshot({path:path.join(input.work,'failure.png')});throw e}
+ finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exit(1)});

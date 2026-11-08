@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>项目手册管理工具 · 初步技术方案</title>
+<style>
+:root{--ink:#172d35;--muted:#62747a;--accent:#007e80;--paper:#f8faf9;--line:#d6e0df}
+*{box-sizing:border-box}body{margin:0;background:#e4e9e7;color:var(--ink);font-family:"Microsoft YaHei","PingFang SC",sans-serif}button{font:inherit}#stage{width:100vw;height:100vh;display:grid;place-items:center;overflow:hidden}.deck{position:relative;width:1280px;height:720px;flex-shrink:0;transform-origin:center;background:var(--paper)}.slide{display:none;position:absolute;inset:0;padding:62px 76px 70px}.slide.active{display:flex;flex-direction:column}.slide::before{content:"";position:absolute;top:0;left:76px;width:80px;height:6px;background:var(--accent)}h1,h2,h3,p{margin:0}h1{font-size:66px;line-height:1.35;letter-spacing:-2px}h2{font-size:42px;line-height:1.4;margin-bottom:32px;letter-spacing:-1px}h3{font-size:26px;margin-bottom:14px}p,li{font-size:24px;line-height:1.7}.sub{font-size:23px;color:var(--muted);margin-top:12px}.accent{color:var(--accent)}.eyebrow{font-size:18px;color:var(--accent);margin-bottom:27px}.cover{justify-content:center}.cover h1{margin-bottom:24px}.cover .description{font-size:27px;line-height:1.7;max-width:930px}.meta{margin-top:62px;font-size:18px;color:var(--muted)}.columns{display:grid;grid-template-columns:1fr 1fr;gap:70px}.columns>div+div{border-left:1px solid var(--line);padding-left:52px}.row{display:grid;grid-template-columns:65px 230px 1fr;gap:20px;padding:23px 0;border-bottom:1px solid var(--line);align-items:start}.row .num{font-size:32px;color:var(--accent)}.row h3{margin:0;font-size:26px}.row p{font-size:23px;line-height:1.55}.note{margin-top:auto;padding-top:20px;font-size:20px;color:var(--muted)}.equation{font-size:39px;line-height:1.6;margin:12px 0 35px;color:var(--accent)}.example{font-size:24px;line-height:1.8}.example strong{font-weight:600}.route{font-size:29px;line-height:1.6;margin-bottom:27px}.route b{font-size:22px;color:var(--muted);font-weight:400}.stack{display:grid;grid-template-columns:280px 1fr;gap:22px;padding:20px 0;border-bottom:1px solid var(--line)}.stack h3{margin:0}.stack p{font-size:22px}.footer{position:absolute;bottom:28px;left:76px;right:76px;display:flex;justify-content:space-between;color:var(--muted);font-size:16px}.bar{position:absolute;left:0;bottom:0;height:4px;background:var(--accent);transition:width .2s}.controls{position:fixed;top:12px;right:20px;display:flex;align-items:center;gap:8px;z-index:9;opacity:.35;transition:opacity .2s}.controls:hover,.controls:focus-within{opacity:1}.controls button{border:1px solid #b8c9c8;border-radius:5px;padding:8px 13px;background:white;color:var(--ink);cursor:pointer}.controls button:disabled{opacity:.4;cursor:default}.controls span{font-size:13px;margin:0 4px}.cover .meta span{margin-left:22px}ul{padding-left:28px;margin:0}li{margin-bottom:15px}strong{font-weight:600}.deliver{font-size:35px;color:var(--accent);margin:20px 0 14px}
+@media print{@page{size:landscape;margin:0}body{background:white}#stage{display:block;width:auto;height:auto;overflow:visible}.deck{width:100%;height:auto;transform:none!important}.slide,.slide.active{position:relative;display:flex;width:297mm;height:210mm;break-after:page;padding:17mm 20mm 20mm}.slide:last-of-type{break-after:auto}.controls,.bar{display:none}.slide::before{left:20mm}.footer{left:20mm;right:20mm;bottom:8mm}h1{font-size:52px}h2{font-size:36px;margin-bottom:22px}p,li{font-size:22px}.row{padding:17px 0}.cover .meta{margin-top:40px}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<main id="stage"><div class="deck" id="deck">
+<section class="slide cover active" aria-label="封面">
+<p class="eyebrow">初步技术方案 / 技术调研</p>
+<h1>项目手册管理工具</h1>
+<p class="description">在标准手册上处理项目差异，<br>生成对应的在线手册源码和 Word 文档。</p>
+<p class="meta">2026年11月6日 <span>初步技术方案 · 内容组织与文件生成</span></p>
+</section>
+<section class="slide" aria-label="要解决的问题">
+<h2>手册制作中，重复工作主要发生在哪里？</h2>
+<div class="row"><span class="num">01</span><h3>每个项目复制一套</h3><p>大部分内容相同，但需要反复裁剪模块、改名称、换截图。</p></div>
+<div class="row"><span class="num">02</span><h3>修改不容易分清</h3><p>时间一长，很难判断哪些来自标准版，哪些是项目专属内容。</p></div>
+<div class="row"><span class="num">03</span><h3>两种格式分别维护</h3><p>在线手册修改后，Word 容易漏改，交付前还需再次核对。</p></div>
+<p class="note">工具要减少重复整理，同时保留项目内容与标准版本的关系。</p>
+</section>
+<section class="slide" aria-label="使用过程">
+<h2>制作过程保留四个步骤</h2>
+<div class="row"><span class="num">1</span><h3>导入标准手册</h3><p>选择本地目录或 Git 版本，识别章节、导航与图片。</p></div>
+<div class="row"><span class="num">2</span><h3>创建项目</h3><p>填写项目名称和平台信息，选择本次交付的功能模块。</p></div>
+<div class="row"><span class="num">3</span><h3>处理项目差异</h3><p>修改章节、替换截图；其余内容继续沿用标准版。</p></div>
+<div class="row"><span class="num">4</span><h3>检查并生成</h3><p>处理缺图与断链，确定版本后生成源码 ZIP 和 Word。</p></div>
+</section>
+<section class="slide" aria-label="内容组织">
+<h2>标准内容保留，项目只记录修改</h2>
+<p class="equation">固定的标准版本 ＋ 项目修改 → 项目手册</p>
+<div class="columns">
+<div><h3>以一个项目为例</h3><p class="example">标准手册包含开发环境、模型训练、模型推理。<br><br>本项目不交付模型推理，并需替换开发环境中的两张截图。</p></div>
+<div><h3>只需记录这些差异</h3><p class="example">排除“模型推理”模块。<br>保存两张图片的替换关系。<br>其余章节沿用所选标准版本。</p><p class="sub">需要完整文件时，再合成项目手册。</p></div>
+</div>
+<p class="note">标准手册更新不会自动改变已有项目；改错的章节可以恢复原文。</p>
+</section>
+<section class="slide" aria-label="技术组成">
+<h2>本地运行，浏览器操作</h2>
+<div class="stack"><h3>浏览器工作台</h3><p>React + TypeScript；章节目录、编辑、图片替换与预览。</p></div>
+<div class="stack"><h3>应用服务</h3><p>Python + FastAPI；合并内容、检查引用、创建生成任务。</p></div>
+<div class="stack"><h3>后台生成进程</h3><p>分别处理源码打包与 Word 转换，记录结果并支持失败重试。</p></div>
+<div class="stack"><h3>数据与文件</h3><p>SQLite 保存项目信息；本地目录保存源码、图片及生成文件。</p></div>
+<p class="note">编辑器拟评估 Tiptap；Word 拟比较 python-docx 与 Pandoc。具体选型以真实样本效果为准。</p>
+</section>
+<section class="slide" aria-label="交付一致性">
+<h2>两种输出，使用同一份确定的内容</h2>
+<p class="route">确认章节、图片、项目参数和版本信息<br><b>↓ 点击生成时固定内容，之后编辑不影响本次输出</b></p>
+<div class="columns">
+<div><h3 class="accent">Docusaurus 源码 ZIP</h3><p>保留配置、主题、依赖声明与资源。<br>裁剪模块后，检查导航和链接。<br>用导出包实际构建，确认工程完整。</p></div>
+<div><h3 class="accent">Word DOCX</h3><p>通过统一模板组织标题、表格和图片。<br>交互组件转换成可阅读的静态内容。<br>检查目录、分页和截图位置。</p></div>
+</div>
+<p class="note">每次生成保留独立记录；缺失重要内容时应提示处理，不能直接省略。</p>
+</section>
+<section class="slide" aria-label="验证安排">
+<h2>用真实手册验证内容和输出质量</h2>
+<div class="columns">
+<div><h3>建议的验证样本</h3><p>选一套标准手册，覆盖普通说明、长表格、代码、密集截图和自定义组件。<br><br>制作两个不同的项目样本，检查修改是否互不影响。</p></div>
+<div><h3>重点回答的问题</h3><ul><li>目录和组件能否正确识别？</li><li>可视化编辑会不会改坏源码？</li><li>源码包能否构建，Word 是否完整？</li><li>制作和审核能节省多少时间？</li></ul></div>
+</div>
+<p class="note">记录样本、处理结果、转换限制和生成耗时，作为技术验证的依据。</p>
+</section>
+<div class="footer"><span>项目手册管理工具 · 技术调研</span><span id="counter">01 / 07</span></div><div class="bar" id="bar"></div>
+</div></main>
+<nav class="controls" aria-label="演示控制"><button id="prev" aria-label="上一页">←</button><span id="live" aria-live="polite"></span><button id="next" aria-label="下一页">→</button><button id="full">全屏</button><button onclick="window.print()">打印 / PDF</button></nav>
+<script>
+const slides=[...document.querySelectorAll('.slide')],deck=document.getElementById('deck');let index=0;
+function show(n){index=Math.max(0,Math.min(slides.length-1,n));slides.forEach((s,i)=>{s.classList.toggle('active',i===index);s.setAttribute('aria-hidden',i!==index)});document.getElementById('counter').textContent=String(index+1).padStart(2,'0')+' / '+String(slides.length).padStart(2,'0');document.getElementById('live').textContent=(index+1)+' / '+slides.length;document.getElementById('bar').style.width=((index+1)/slides.length*100)+'%';document.getElementById('prev').disabled=index===0;document.getElementById('next').disabled=index===slides.length-1;history.replaceState(null,'','#'+(index+1))}
+function resize(){deck.style.transform='scale('+Math.min(innerWidth/1280,innerHeight/720)+')'}
+document.getElementById('prev').onclick=()=>show(index-1);document.getElementById('next').onclick=()=>show(index+1);document.getElementById('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch(e){document.getElementById('live').textContent='可用浏览器全屏功能'}};
+addEventListener('keydown',e=>{if(e.target.closest('button'))return;if(['ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault();show(index+1)}if(['ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();show(index-1)}if(e.key==='Home')show(0);if(e.key==='End')show(slides.length-1)});addEventListener('resize',resize);show((Number(location.hash.slice(1))||1)-1);resize();
+</script>
+</body></html>
+
+

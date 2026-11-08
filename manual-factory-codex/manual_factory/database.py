@@ -1,0 +1,106 @@
+"""SQLite repository with transactional edits and a persistent worker queue."""
+import json
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS schema_version(version INTEGER PRIMARY KEY);
+INSERT OR IGNORE INTO schema_version VALUES(1);
+CREATE TABLE IF NOT EXISTS sources(
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, reference TEXT NOT NULL,
+ created_by TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS baselines(
+ id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES sources(id), manifest TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projects(
+ id TEXT PRIMARY KEY, owner TEXT NOT NULL, baseline_id TEXT NOT NULL REFERENCES baselines(id),
+ name TEXT NOT NULL, customer TEXT NOT NULL, platform_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft',
+ config TEXT NOT NULL, edit_version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS memberships(
+ project_id TEXT NOT NULL REFERENCES projects(id), actor TEXT NOT NULL, access TEXT NOT NULL,
+ PRIMARY KEY(project_id,actor));
+CREATE TABLE IF NOT EXISTS overrides(
+ id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), edit_version INTEGER NOT NULL,
+ operation TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS variables(
+ project_id TEXT NOT NULL REFERENCES projects(id), key TEXT NOT NULL, value TEXT NOT NULL,
+ PRIMARY KEY(project_id,key));
+CREATE TABLE IF NOT EXISTS assets(
+ id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), resource TEXT NOT NULL,
+ checksum TEXT NOT NULL, mime_type TEXT NOT NULL, blob BLOB NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS asset_overrides(
+ project_id TEXT NOT NULL REFERENCES projects(id), resource TEXT NOT NULL, asset_id TEXT NOT NULL REFERENCES assets(id),
+ PRIMARY KEY(project_id,resource));
+CREATE TABLE IF NOT EXISTS revisions(
+ id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), edit_version INTEGER NOT NULL,
+ content_revision_id TEXT NOT NULL, manifest TEXT NOT NULL, config TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs(
+ id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), revision_id TEXT NOT NULL REFERENCES revisions(id),
+ outputs TEXT NOT NULL, state TEXT NOT NULL, claim TEXT, lease_until REAL, parent_id TEXT REFERENCES jobs(id),
+ result TEXT, error TEXT, created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT);
+CREATE TABLE IF NOT EXISTS artifacts(
+ job_id TEXT NOT NULL REFERENCES jobs(id), kind TEXT NOT NULL, state TEXT NOT NULL,
+ file TEXT, checksum TEXT, error TEXT, PRIMARY KEY(job_id,kind));
+CREATE TABLE IF NOT EXISTS audit_events(
+ id TEXT PRIMARY KEY, actor TEXT NOT NULL, project_id TEXT, action TEXT NOT NULL, object_ref TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(state,created_at);
+CREATE INDEX IF NOT EXISTS jobs_project ON jobs(project_id,created_at);
+"""
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def identifier(prefix):
+    return prefix + "_" + uuid.uuid4().hex
+
+
+class Database:
+    def __init__(self, storage):
+        storage.mkdir(parents=True, exist_ok=True)
+        self.path = storage / "factory.sqlite3"
+        with self.read() as connection:
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.executescript(SCHEMA)
+
+    def connect(self):
+        connection = sqlite3.connect(self.path, timeout=30)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys=ON")
+        return connection
+
+    @contextmanager
+    def read(self, snapshot=False):
+        connection = self.connect()
+        try:
+            if snapshot: connection.execute('BEGIN')
+            yield connection
+        finally:
+            connection.close()
+
+    @contextmanager
+    def transaction(self):
+        connection = self.connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+
+def audit(connection, actor, project, action, reference):
+    connection.execute("INSERT INTO audit_events VALUES(?,?,?,?,?,?)",
+        (identifier("evt"), actor, project, action, reference, now()))
+
+
+def decode(row, *fields):
+    result = dict(row)
+    for field in fields:
+        if result.get(field) is not None: result[field] = json.loads(result[field])
+    return result

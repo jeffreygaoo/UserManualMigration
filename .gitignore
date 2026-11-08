@@ -1,0 +1,17 @@
+# Local inputs, generated deliveries and machine-specific files
+.tools/
+exports/
+outputs/
+projects/
+releases/
+reports/
+ssh_known_hosts
+# Legacy workspace material outside the maintained application
+/docs/
+/scripts/
+/templates/
+.env
+.env.*
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm

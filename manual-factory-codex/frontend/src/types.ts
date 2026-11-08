@@ -1,0 +1,124 @@
+export type Actor = {
+    id: string;
+    role: 'admin' | 'editor' | 'viewer';
+};
+export type Operation = {
+    op: 'ADD' | 'REMOVE' | 'RESTORE' | 'OVERRIDE' | 'REORDER';
+    doc_id: string;
+    file?: string;
+    content?: string;
+    position?: number;
+};
+export type Project = {
+    id: string;
+    name: string;
+    customer: string;
+    platform_name: string;
+    baseline_id: string;
+    status: string;
+    edit_version: number;
+    updated_at: string;
+    can_write: boolean;
+    config: {
+        name: string;
+        baseline_id: string;
+        variables: Record<string, string>;
+        remove_modules: string[];
+        route_aliases?: Record<string,string>;
+        replacement_undo?: {after_revision:number} | null;
+        excluded_document_ids?: string[];
+        operations: Operation[];
+    };
+};
+export type Chapter = {
+    id: string;
+    title: string;
+    slug: string;
+    file: string;
+    state: 'inherited' | 'overridden' | 'added' | 'removed';
+};
+export type Tree = {
+    edit_version: number;
+    modules: {
+        name: string;
+        documents: Chapter[];
+    }[];
+};
+export type DocumentData = {
+    doc_id: string;
+    baseline_content: string | null;
+    final_content: string | null;
+    draft_content: string | null;
+    removed: boolean;
+    edit_version: number;
+};
+export type Baseline = {
+    id: string;
+    source_id: string;
+    display_name?: string;
+    documents?: number;
+    created_at: string;
+};
+export type Manifest = {
+    id: string;
+    base_url: string;
+    documents: (Chapter & {
+        module: string;
+        body: string;
+    })[];
+    components: Record<string, number>;
+    package: {
+        docusaurus: string;
+        node: string;
+        package_manager: string;
+    };
+    provenance: {
+        type: string;
+        resolved_revision: string;
+    };
+    diagnostics: Diagnostic[];
+};
+export type Diagnostic = {
+    code: string;
+    message: string;
+    severity: 'BLOCKER' | 'WARNING' | 'INFO';
+    file?: string;
+    doc_id?: string;
+};
+export type Validation = {
+    edit_version: number;
+    can_export_zip: boolean;
+    can_export_docx: boolean;
+    diagnostics: Diagnostic[];
+    word_diagnostics: Diagnostic[];
+};
+export type ImageAsset = {
+    id: string;
+    resource: string;
+    checksum: string;
+    standard_checksum: string | null;
+    override_id: string | null;
+    is_project_asset?: boolean;
+};
+export type UploadedImage = { asset_id: string; resource: string; url: string; checksum: string; edit_version: number };
+export type Artifact = {
+    kind: 'zip' | 'docx';
+    state: string;
+    checksum: string | null;
+    error?: {
+        code: string;
+        message: string;
+    } | null;
+};
+export type Job = {
+    id: string;
+    project_id: string;
+    revision_id: string;
+    state: string;
+    created_at: string;
+    artifacts: Artifact[];
+    error?: {
+        code: string;
+        message: string;
+    } | null;
+};

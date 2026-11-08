@@ -1,0 +1,40 @@
+import { useEffect, useState } from 'react';
+import { ArrowUpRight, FolderOpen, GitBranch, Layers, Plus, ShieldCheck } from 'lucide-react';
+import { Api } from './api';
+import type { Actor, Baseline, Manifest } from './types';
+import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal } from './ui';
+export default function Sources({ api, actor }: {
+    api: Api;
+    actor: Actor;
+}) {
+    const [items, setItems] = useState<Baseline[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState('');
+    const [show, setShow] = useState(false), [mode, setMode] = useState('local'), [busy, setBusy] = useState(false), [detail, setDetail] = useState<Manifest | null>(null);
+    const [name, setName] = useState(''), [directory, setDirectory] = useState(''), [url, setUrl] = useState(''), [ref, setRef] = useState('HEAD');
+    const reload = () => api.get<Baseline[]>('/baselines').then(setItems).catch(e => setError(e.message)).finally(() => setLoading(false));
+    useEffect(() => { void reload(); }, [api]);
+    async function submit(e: React.FormEvent) {
+        e.preventDefault();
+        setBusy(true);
+        setError('');
+        try {
+            const input = mode === 'local' ? { display_name: name, directory } : { display_name: name, repository_url: url, ref };
+            await api.send(`/sources/import/${mode}`, 'POST', input);
+            setShow(false);
+            await reload();
+        }
+        catch (e) {
+            setError((e as Error).message);
+        }
+        finally {
+            setBusy(false);
+        }
+    }
+    return <div className="page"><div className="page-heading"><div><span className="eyebrow">CONTENT FOUNDATION</span><h1>标准手册源</h1><p>固定一份标准基线，让每个项目的差异都有出处。</p></div>{actor.role === 'admin' && <Button kind="primary" onClick={() => { setError(''); setShow(true); }}><Plus size={17}/>导入标准手册</Button>}</div>
+    <ErrorBox error={error} onClose={() => setError('')}/>
+    <div className="notice"><ShieldCheck size={19}/><span>导入后保留独立快照。项目编辑不会写回标准目录或仓库。</span></div>
+    {loading ? <Busy /> : !items.length ? <Empty title="从一份标准手册开始" action={actor.role === 'admin' ? <Button onClick={() => setShow(true)}>导入手册源</Button> : undefined}>支持运行机器上的目录与已授权的 Git 仓库。{actor.role !== 'admin' && '请联系管理员导入。'}</Empty> : <div className="source-grid">{items.map((b, i) => <button className="source-card" key={b.id} onClick={() => { setError(''); api.get<Manifest>(`/baselines/${b.id}`).then(setDetail).catch(e => setError(e.message)); }}><div className="card-top"><span className="square-icon"><Layers size={23}/></span><Badge tone="green">固定基线</Badge></div><h3>{b.display_name || `标准基线 ${i + 1}`}</h3><p>{b.documents ?? '—'} 篇章节 · {new Date(b.created_at).toLocaleDateString('zh-CN')}</p><footer><code>{b.id.slice(0, 17)}…</code><ArrowUpRight size={17}/></footer></button>)}</div>}
+    {show && <Modal title="导入标准手册" onClose={() => { if (!busy)
+        setShow(false); }}><form onSubmit={submit}><div className="segmented"><button type="button" className={mode === 'local' ? 'active' : ''} onClick={() => setMode('local')}><FolderOpen size={16}/>本地目录</button><button type="button" className={mode === 'git' ? 'active' : ''} onClick={() => setMode('git')}><GitBranch size={16}/>Git 仓库</button></div><Field label="手册名称"><input required maxLength={200} value={name} onChange={e => setName(e.target.value)} placeholder="例如：标准云平台用户手册"/></Field>{mode === 'local' ? <Field label="目录路径" hint="目录位于运行后端的电脑，并需在管理员授权范围内。"><input required value={directory} onChange={e => setDirectory(e.target.value)} placeholder="D:/authorized/manual-source"/></Field> : <><Field label="Git 仓库地址" hint="目前支持已授权主机上的公开 HTTPS 仓库；请勿在地址中填写令牌。"><input required type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://git.example.com/team/manual.git"/></Field><Field label="分支、Tag 或 Commit"><input required value={ref} onChange={e => setRef(e.target.value)}/></Field></>}<ErrorBox error={error}/><div className="form-footer"><Button type="button" onClick={() => setShow(false)} disabled={busy}>取消</Button><Button kind="primary" disabled={busy}>{busy ? '正在校验并导入…' : '校验并导入'}</Button></div></form></Modal>}
+    {detail && <Modal title="基线信息与导入报告" onClose={() => setDetail(null)}><div className="report-summary"><b>{detail.documents.length} 篇文档</b><span>Docusaurus {detail.package.docusaurus}</span><span>{detail.package.package_manager}</span></div><Field label="固定版本"><code className="break-code">{detail.provenance.resolved_revision}</code></Field><h4>识别到的组件</h4><div className="chips">{Object.entries(detail.components).map(([k, v]) => <Badge key={k}>{k} × {v}</Badge>)}{!Object.keys(detail.components).length && <p>普通 Markdown，无自定义组件。</p>}</div><h4>导入诊断</h4>{detail.diagnostics.map((d, i) => <p className="diagnostic-line" key={i}>{d.message}</p>)}<p className="muted">静态导入未执行站点构建。Word 转换限制会在项目内容检查中单独列出。</p></Modal>}
+  </div>;
+}

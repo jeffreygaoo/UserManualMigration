@@ -1,0 +1,254 @@
+"""Authenticated local API. Export work is consumed by manual_factory.worker."""
+import secrets
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, FastAPI, Path as ApiPath, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+from .errors import FactoryError
+from .service import Service
+from .settings import Principal, Settings
+from . import schemas as s
+
+ProjectId=Annotated[str,ApiPath(pattern=r'^prj_[0-9a-f]{32}$')]
+JobId=Annotated[str,ApiPath(pattern=r'^job_[0-9a-f]{32}$')]
+DocId=Annotated[str,ApiPath(pattern=r'^(doc|new)_[0-9a-f]{32}$')]
+BaseId=Annotated[str,ApiPath(pattern=r'^base_[0-9a-f]{32}$')]
+
+
+class BodyLimitMiddleware:
+    def __init__(self,app,limit): self.app,self.limit=app,limit
+
+    async def __call__(self,scope,receive,send):
+        if scope['type']!='http': return await self.app(scope,receive,send)
+        # Bound actual streamed bytes, not just an untrusted Content-Length header.
+        messages=[]; size=0
+        while True:
+            message=await receive()
+            if message['type']=='http.disconnect': return
+            size+=len(message.get('body',b''))
+            if size>self.limit:
+                response=JSONResponse({'error':{'code':'BODY_TOO_LARGE','message':'Request exceeds body limit'}},status_code=413)
+                return await response(scope,receive,send)
+            messages.append(message)
+            if not message.get('more_body',False): break
+        async def replay():
+            if messages: return messages.pop(0)
+            return await receive()
+        await self.app(scope,replay,send)
+
+
+def create_app(settings=None):
+    settings=settings or Settings.from_env()
+    service=Service(settings)
+    app=FastAPI(title='Manual Factory API',version='0.5.0',
+        description='Local manual workbench. Does not build or deploy imported repositories.')
+    app.state.service=service
+    app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
+
+    @app.exception_handler(FactoryError)
+    async def domain_error(request,exc):
+        status={'UNAUTHORIZED':401,'FORBIDDEN':403,'NOT_FOUND':404,'REVISION_CONFLICT':409,
+                'JOB_BUSY':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
+                'ARTIFACT_EXPIRED':410,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
+        return JSONResponse({'error':exc.as_dict()},status_code=status)
+
+    @app.exception_handler(RequestValidationError)
+    async def input_error(request,exc):
+        # Do not echo submitted values (which could include accidentally pasted credentials).
+        return JSONResponse({'error':{'code':'INPUT_INVALID','message':'Request fields or types do not match the API schema'}},status_code=422)
+
+    @app.exception_handler(OSError)
+    async def filesystem_error(request,exc):
+        return JSONResponse({'error':{'code':'STORAGE_ERROR','message':'Storage operation failed; check server access and configuration'}},status_code=400)
+
+    @app.exception_handler(ValueError)
+    async def value_error(request,exc):
+        return JSONResponse({'error':{'code':'INPUT_INVALID','message':'Invalid document or source metadata'}},status_code=400)
+
+    @app.exception_handler(Exception)
+    async def unexpected_error(request,exc):
+        return JSONResponse({'error':{'code':'INTERNAL_ERROR','message':'An unexpected server error occurred'}},status_code=500)
+
+    bearer=HTTPBearer(auto_error=False)
+    def current_actor(credentials:Annotated[HTTPAuthorizationCredentials|None,Depends(bearer)]):
+        token=credentials.credentials if credentials and credentials.scheme.lower()=='bearer' else ''
+        for configured,actor in settings.accounts:
+            if secrets.compare_digest(token.encode(),configured.encode()): return actor
+        raise FactoryError('UNAUTHORIZED','A configured bearer account is required')
+
+    Actor=Annotated[Principal,Depends(current_actor)]
+    router=APIRouter(prefix='/api/v1',responses={code:{'model':s.ErrorResponse} for code in (400,401,403,404,409,410,422,429,507)})
+
+    @app.get('/health')
+    def health()->dict[str,str]: return {'status':'ok','phase':'1'}
+
+    @router.get('/me')
+    def me(actor:Actor)->dict[str,str]: return {'id':actor.id,'role':actor.role}
+
+    @router.get('/system/storage')
+    def storage_status(actor:Actor)->dict[str,int]:
+        service.require_role(actor,'admin')
+        return service.capacity.report()
+
+    @router.get('/system/overview')
+    def system_overview(actor:Actor)->dict[str,Any]: return service.system_overview(actor)
+
+    @router.post('/sources/import/local',status_code=201)
+    def import_local(body:s.LocalImport,actor:Actor)->dict[str,Any]:
+        return service.import_source(actor,body.display_name,'local',{'directory':body.directory})
+
+    @router.post('/sources/import/git',status_code=201)
+    def import_git(body:s.GitImport,actor:Actor)->dict[str,Any]:
+        return service.import_source(actor,body.display_name,'git',{'repository_url':body.repository_url,'ref':body.ref})
+
+    @router.get('/sources')
+    def sources(actor:Actor)->list[dict[str,Any]]: return service.sources(actor)
+
+    @router.get('/baselines')
+    def baselines(actor:Actor)->list[dict[str,Any]]: return service.baselines(actor)
+
+    @router.get('/baselines/{baseline_id}')
+    def baseline(baseline_id:BaseId,actor:Actor)->dict[str,Any]: return service.baselines(actor,baseline_id)
+
+    @router.post('/projects',status_code=201)
+    def create_project(body:s.CreateProject,actor:Actor)->s.ProjectResponse: return service.create_project(actor,body.model_dump())
+
+    @router.get('/projects')
+    def projects(actor:Actor)->list[s.ProjectResponse]: return service.projects(actor)
+
+    @router.get('/projects/{project_id}')
+    def project(project_id:ProjectId,actor:Actor)->s.ProjectResponse: return service.project(actor,project_id)
+
+    @router.put('/projects/{project_id}/archive')
+    def archive(project_id:ProjectId,body:s.Archive,actor:Actor)->s.ProjectResponse:
+        return service.archive(actor,project_id,body.expected_revision,body.archived)
+
+    @router.get('/projects/{project_id}/tree')
+    def tree(project_id:ProjectId,actor:Actor)->dict[str,Any]: return service.tree(actor,project_id)
+
+    @router.get('/projects/{project_id}/change-summary')
+    def change_summary(project_id:ProjectId,actor:Actor)->dict[str,Any]: return service.change_summary(actor,project_id)
+
+    @router.put('/projects/{project_id}/delivery')
+    def delivery(project_id:ProjectId,body:s.Delivery,actor:Actor)->s.ProjectResponse:
+        return service.mutate(actor,project_id,body.expected_revision,'delivery',body.model_dump(exclude={'expected_revision'}))
+
+    @router.get('/projects/{project_id}/quality-report')
+    def quality_report(project_id:ProjectId,actor:Actor,download:bool=False):
+        report=service.quality_report(actor,project_id)
+        return JSONResponse(report,headers={'Content-Disposition':'attachment; filename="quality-report.json"'} if download else {})
+
+    @router.get('/projects/{project_id}/docs/{doc_id}')
+    def document(project_id:ProjectId,doc_id:DocId,actor:Actor)->s.DocumentResponse: return service.document(actor,project_id,doc_id)
+
+    @router.get('/projects/{project_id}/docs/{doc_id}/comparison')
+    def comparison(project_id:ProjectId,doc_id:DocId,actor:Actor,mode:Literal['draft','final']='draft')->dict[str,Any]:
+        return service.comparison(actor,project_id,doc_id,mode)
+
+    @router.put('/projects/{project_id}/docs/{doc_id}')
+    def edit_document(project_id:ProjectId,doc_id:DocId,body:s.EditDocument,actor:Actor)->s.ProjectResponse:
+        return service.mutate(actor,project_id,body.expected_revision,'operations',[{'op':'OVERRIDE','doc_id':doc_id,'content':body.content}])
+
+    @router.post('/projects/{project_id}/ops')
+    def operations(project_id:ProjectId,body:s.Operations,actor:Actor)->s.ProjectResponse:
+        return service.mutate(actor,project_id,body.expected_revision,'operations',[o.model_dump() for o in body.operations])
+
+    @router.put('/projects/{project_id}/scope')
+    def scope(project_id:ProjectId,body:s.Scope,actor:Actor)->s.ProjectResponse:
+        return service.mutate(actor,project_id,body.expected_revision,'scope',body.excluded_document_ids)
+
+    @router.post('/projects/{project_id}/replacements/preview')
+    def replacement_preview(project_id:ProjectId,body:s.ReplacementPreview,actor:Actor)->dict[str,Any]:
+        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,include_attributes=body.include_attributes)
+
+    @router.post('/projects/{project_id}/replacements/apply')
+    def replacement_apply(project_id:ProjectId,body:s.ReplacementApply,actor:Actor)->s.ProjectResponse:
+        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,body.match_ids,body.include_attributes)
+
+    @router.post('/projects/{project_id}/replacements/undo')
+    def undo_replacement(project_id:ProjectId,body:s.Versioned,actor:Actor)->s.ProjectResponse:
+        return service.mutate(actor,project_id,body.expected_revision,'undo_replacement',None)
+
+    @router.put('/projects/{project_id}/docs/{doc_id}/route')
+    def article_route(project_id:ProjectId,doc_id:DocId,body:s.ArticleRoute,actor:Actor)->s.ProjectResponse:
+        return service.mutate(actor,project_id,body.expected_revision,'route',{'doc_id':doc_id,'slug':body.slug})
+
+    @router.put('/projects/{project_id}/variables')
+    def variables(project_id:ProjectId,body:s.Variables,actor:Actor)->s.ProjectResponse:
+        return service.mutate(actor,project_id,body.expected_revision,'variables',body.values)
+
+    @router.put('/projects/{project_id}/modules')
+    def modules(project_id:ProjectId,body:s.Modules,actor:Actor)->s.ProjectResponse:
+        return service.mutate(actor,project_id,body.expected_revision,'modules',body.remove_modules)
+
+    @router.post('/projects/{project_id}/members')
+    def grant(project_id:ProjectId,body:s.Grant,actor:Actor)->dict[str,Any]:
+        return service.grant(actor,project_id,body.actor_id,body.access)
+
+    @router.get('/projects/{project_id}/validation')
+    def validation(project_id:ProjectId,actor:Actor)->dict[str,Any]: return service.validation(actor,project_id)
+
+    @router.post('/projects/{project_id}/assets',status_code=201)
+    def upload_asset(project_id:ProjectId,body:s.AssetUpload,actor:Actor)->dict[str,Any]:
+        return service.upload_asset(actor,project_id,body.expected_revision,body.resource,body.data_base64)
+
+    @router.post('/projects/{project_id}/assets/upload',status_code=201)
+    def upload_project_image(project_id:ProjectId,body:s.ProjectImageUpload,actor:Actor)->dict[str,Any]:
+        return service.upload_project_image(actor,project_id,body.expected_revision,body.data_base64)
+
+    @router.get('/projects/{project_id}/assets')
+    def assets(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]: return service.assets(actor,project_id)
+
+    @router.get('/projects/{project_id}/assets/catalog')
+    def catalog(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]: return service.asset_catalog(actor,project_id)
+
+    @router.get('/projects/{project_id}/assets/usage')
+    def image_usage(project_id:ProjectId,actor:Actor,expected_revision:int|None=None)->dict[str,Any]:
+        return service.image_usage(actor,project_id,expected_revision)
+
+    @router.get('/projects/{project_id}/images/{image_id}')
+    def image(project_id:ProjectId,image_id:Annotated[str,ApiPath(pattern=r'^image_[0-9a-f]{32}$')],actor:Actor,standard:bool=False,full:bool=False):
+        return Response(service.asset_content(actor,project_id,image_id,standard,full),media_type='image/png',headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+
+    @router.delete('/projects/{project_id}/assets/{asset_id}')
+    def restore_asset(project_id:ProjectId,asset_id:Annotated[str,ApiPath(pattern=r'^asset_[0-9a-f]{32}$')],body:s.Versioned,actor:Actor)->dict[str,Any]:
+        return service.restore_asset(actor,project_id,body.expected_revision,asset_id)
+
+    @router.post('/projects/{project_id}/exports',status_code=202)
+    def enqueue(project_id:ProjectId,body:s.ExportRequest,actor:Actor)->s.JobResponse:
+        return service.enqueue(actor,project_id,body.expected_revision,body.outputs)
+
+    @router.get('/projects/{project_id}/exports')
+    def history(project_id:ProjectId,actor:Actor)->list[s.JobResponse]: return service.history(actor,project_id)
+
+    @router.get('/projects/{project_id}/revisions')
+    def revisions(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]: return service.revisions(actor,project_id)
+
+    @router.get('/projects/{project_id}/revision-comparison')
+    def compare_revisions(project_id:ProjectId,before:str,after:str,actor:Actor)->dict[str,Any]:
+        return service.compare_revisions(actor,project_id,before,after)
+
+    @router.get('/exports/{job_id}')
+    def job(job_id:JobId,actor:Actor)->s.JobResponse: return service.job(actor,job_id)
+
+    @router.get('/exports/{job_id}/quality-report',response_class=FileResponse)
+    def frozen_quality_report(job_id:JobId,actor:Actor):
+        return FileResponse(service.frozen_quality_report(actor,job_id),media_type='application/json',filename='frozen-quality-report.json')
+
+    @router.post('/exports/{job_id}/retry',status_code=202)
+    def retry(job_id:JobId,body:s.RetryRequest,actor:Actor)->s.JobResponse: return service.retry(actor,job_id,body.outputs)
+
+    @router.get('/exports/{job_id}/artifacts/{kind}',response_class=FileResponse)
+    def artifact(job_id:JobId,kind:Literal['zip','docx'],actor:Actor):
+        path=service.artifact(actor,job_id,kind)
+        return FileResponse(path,filename='manual.'+kind,media_type='application/zip' if kind=='zip' else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+
+    app.include_router(router)
+    frontend=Path(__file__).resolve().parents[1]/'frontend'/'dist'
+    if frontend.is_dir(): app.mount('/',StaticFiles(directory=frontend,html=True),name='workbench')
+    return app

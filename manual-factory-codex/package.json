@@ -1,0 +1,8 @@
+{
+  "name": "manual-factory-converter",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Trusted Markdown conversion dependency, separate from imported repositories",
+  "engines": {"node": ">=22"},
+  "dependencies": {"marked": "17.0.5"}
+}

@@ -1,0 +1,604 @@
+"""Application services shared by HTTP routes and the independent worker."""
+import base64
+import io
+import json
+import re
+import tempfile
+import zipfile
+import time
+from pathlib import Path
+
+from .database import Database, audit, decode, identifier, now
+from .errors import FactoryError, diagnostic
+from .exporters import to_html
+from .importers import import_local, import_git
+from .overlay import merge
+from .parser import serialize_doc, frontmatter
+from .storage import atomic_json, canonical, digest, publish_directory, read_snapshot, read_snapshot_file, safe_relative
+from .images import inspect_image
+from .capacity import Capacity
+
+
+def encode(value):
+    return canonical(value).decode()
+
+
+def check_secret(value):
+    if re.search(r"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----|(?:ghp_|github_pat_)[A-Za-z0-9_]{20,}", encode(value)):
+        raise FactoryError("SECRET_DETECTED", "Potential credential detected; operation rejected")
+
+
+class Service:
+    def __init__(self, settings):
+        self.settings = settings
+        self.db = Database(settings.storage)
+        self.capacity = Capacity(settings)
+
+    @staticmethod
+    def require_role(actor, *roles):
+        if actor.role not in roles:
+            raise FactoryError("FORBIDDEN", "This role cannot perform this operation")
+
+    def _project(self, con, project_id, actor, write=False):
+        row = con.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
+        if not row: raise FactoryError("NOT_FOUND", "Project not found")
+        access = con.execute("SELECT access FROM memberships WHERE project_id=? AND actor=?", (project_id, actor.id)).fetchone()
+        owner = row['owner'] == actor.id
+        if actor.role != 'admin' and not owner and access is None:
+            raise FactoryError("NOT_FOUND", "Project not found")
+        if write and (actor.role == 'viewer' or (actor.role != 'admin' and not owner and access['access'] != 'write')):
+            raise FactoryError("FORBIDDEN", "Project is read-only for this account")
+        result=decode(row,'config')
+        result['can_write']=actor.role!='viewer' and (actor.role=='admin' or owner or (access is not None and access['access']=='write'))
+        return result
+
+    def _assets(self, con, project_id):
+        return {r['resource']: r['blob'] for r in con.execute(
+            "SELECT a.resource,a.blob FROM asset_overrides o JOIN assets a ON a.id=o.asset_id WHERE o.project_id=?", (project_id,))}
+
+    def _merge(self, con, project):
+        baseline, files = read_snapshot(self.settings.storage, project['baseline_id'])
+        config = {**project['config'], 'customer':project['customer'], 'platform_name':project['platform_name']}
+        revision, files = merge(baseline, files, config, self._assets(con, project['id']))
+        return baseline, revision, files
+
+    def import_source(self, actor, name, kind, reference):
+        self.require_role(actor,'admin')
+        with self.capacity.reserve(1024**3):
+            return self._import_source(actor,name,kind,reference)
+
+    def _import_source(self, actor, name, kind, reference):
+        self.require_role(actor, 'admin')
+        if kind == 'local':
+            baseline = import_local(reference['directory'], self.settings.storage, self.settings.allowed_roots)
+        else:
+            baseline = import_git(reference['repository_url'], reference['ref'], self.settings.storage,
+                                  self.settings.git_hosts, self.settings.git)
+        self.capacity.check()
+        with self.db.transaction() as con:
+            existing = con.execute('SELECT source_id FROM baselines WHERE id=?', (baseline['id'],)).fetchone()
+            source_id = existing['source_id'] if existing else identifier('src')
+            if not existing:
+                con.execute('INSERT INTO sources VALUES(?,?,?,?,?,?)',
+                    (source_id, name, kind, encode(reference), actor.id, now()))
+                con.execute('INSERT INTO baselines VALUES(?,?,?,?)', (baseline['id'], source_id, encode(baseline), now()))
+            audit(con, actor.id, None, 'source.import', source_id)
+        return dict(source_id=source_id, baseline_id=baseline['id'], source_type=kind,
+                    resolved_revision=baseline['provenance']['resolved_revision'], documents=len(baseline['documents']),
+                    validation=baseline['diagnostics'])
+
+    def sources(self, actor):
+        self.require_role(actor, 'admin')
+        with self.db.read(snapshot=True) as con:
+            return [dict(r) for r in con.execute('SELECT id,name,kind,created_at FROM sources ORDER BY created_at DESC')]
+
+    def system_overview(self,actor):
+        self.require_role(actor,'admin')
+        with self.db.read(snapshot=True) as con:
+            counts={row['state']:row['count'] for row in con.execute('SELECT state,COUNT(*) AS count FROM jobs GROUP BY state')}
+            jobs=[dict(row) for row in con.execute('SELECT j.id,j.project_id,p.name AS project_name,j.state,j.created_at,j.finished_at,j.error FROM jobs j JOIN projects p ON p.id=j.project_id ORDER BY j.created_at DESC LIMIT 50')]
+        for job in jobs: job['error']=json.loads(job['error']) if job['error'] else None
+        return {'storage':self.capacity.report(),'job_counts':counts,'recent_jobs':jobs,
+                'limits':{'pending_jobs':self.settings.max_pending_jobs,'export_timeout_seconds':self.settings.export_timeout_seconds},
+                'retention':{'automatic':False,'archived_projects_only':True,'keep_last':3,'older_days':30,'orphan_days':7}}
+
+    def baselines(self, actor, baseline_id=None):
+        with self.db.read(snapshot=True) as con:
+            if baseline_id:
+                row = con.execute('SELECT manifest FROM baselines WHERE id=?',(baseline_id,)).fetchone()
+                if not row: raise FactoryError('NOT_FOUND','Baseline not found')
+                return json.loads(row['manifest'])
+            return [dict(id=r['id'],source_id=r['source_id'],created_at=r['created_at'],display_name=r['name'],documents=len(json.loads(r['manifest'])['documents']))
+                for r in con.execute('SELECT b.*,s.name FROM baselines b JOIN sources s ON s.id=b.source_id ORDER BY b.created_at DESC')]
+
+    def create_project(self, actor, values):
+        self.require_role(actor, 'admin','editor')
+        check_secret(values)
+        self.baselines(actor,values['baseline_id'])
+        config = dict(name=values['name'], baseline_id=values['baseline_id'],
+                      remove_modules=values.get('remove_modules',[]), excluded_document_ids=values.get('excluded_document_ids',[]), variables={}, operations=[])
+        project_id = identifier('prj')
+        baseline, files = read_snapshot(self.settings.storage,config['baseline_id'])
+        merge(baseline,files,config)
+        with self.db.transaction() as con:
+            con.execute('INSERT INTO projects(id,owner,baseline_id,name,customer,platform_name,config,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',
+                (project_id,actor.id,config['baseline_id'],values['name'],values.get('customer',''),values.get('platform_name',''),encode(config),now(),now()))
+            audit(con,actor.id,project_id,'project.create',project_id)
+        return self.project(actor,project_id)
+
+    def project(self, actor, project_id):
+        with self.db.read(snapshot=True) as con:
+            return self._project(con,project_id,actor)
+
+    def projects(self, actor):
+        with self.db.read(snapshot=True) as con:
+            rows = con.execute('SELECT p.id FROM projects p WHERE ? OR p.owner=? OR EXISTS(SELECT 1 FROM memberships m WHERE m.project_id=p.id AND m.actor=?) ORDER BY updated_at DESC',
+                               (actor.role=='admin',actor.id,actor.id))
+            return [self._project(con,r['id'],actor) for r in rows]
+
+    def mutate(self, actor, project_id, expected, kind, value):
+        check_secret(value)
+        with self.db.transaction() as con:
+            project = self._project(con,project_id,actor,True)
+            if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Restore the project before editing')
+            if project['edit_version'] != expected:
+                raise FactoryError('REVISION_CONFLICT','Project changed; reload before saving')
+            config = project['config']
+            if kind in ('operations','replacement'):
+                if kind=='replacement':
+                    config['replacement_undo']={'after_revision':expected+1,'operation_count':len(config['operations'])}
+                config['operations'].extend(value)
+                revived={op['doc_id'] for op in value if op['op'] in ('RESTORE','OVERRIDE')}
+                config['excluded_document_ids']=[x for x in config.get('excluded_document_ids',[]) if x not in revived]
+            elif kind=='undo_replacement':
+                undo=config.get('replacement_undo')
+                if not undo or undo['after_revision']!=expected: raise FactoryError('REPLACEMENT_STALE','Only the latest unchanged replacement batch can be undone')
+                config['operations']=config['operations'][:undo['operation_count']];config['replacement_undo']=None
+            elif kind=='route':
+                from .routes import validate_slug
+                slug=validate_slug(value['slug']);doc_id=value['doc_id']
+                _,revision,_=self._merge(con,project)
+                document=next((d for d in revision['documents'] if d['id']==doc_id),None)
+                if not document: raise FactoryError('DOCUMENT_UNKNOWN','Choose an included article')
+                if any(d['id']!=doc_id and (d['slug'].rstrip('/') or '/')==slug for d in revision['documents']): raise FactoryError('SLUG_CONFLICT','Article address already exists')
+                aliases=config.setdefault('route_aliases',{})
+                if slug in aliases and aliases[slug]!=doc_id: raise FactoryError('SLUG_CONFLICT','Address is reserved by a previous article route')
+                aliases[document['slug'].rstrip('/') or '/']=doc_id
+                config.setdefault('routes',{})[doc_id]=slug
+            elif kind == 'variables':
+                if len(value)>100 or any(not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,63}', k) for k in value):
+                    raise FactoryError('VARIABLE_INVALID','Variable keys must be identifiers; at most 100 are allowed')
+                config['variables'] = value
+            elif kind == 'modules': config['remove_modules'] = value
+            elif kind == 'scope':
+                config['remove_modules']=[]
+                # Removing a chapter from delivery must not discard its edits.
+                config['operations']=[op for op in config['operations'] if op['op']!='REMOVE']
+                config['excluded_document_ids']=list(dict.fromkeys(value))
+            elif kind == 'delivery':
+                from datetime import date
+                if value.get('release_date'):
+                    try: date.fromisoformat(value['release_date'])
+                    except ValueError: raise FactoryError('DELIVERY_INVALID','Invalid release date') from None
+                if any(any(ord(c)<32 for c in text) for text in value.values()):
+                    raise FactoryError('DELIVERY_INVALID','Delivery fields must be single-line text')
+                config['delivery']=value
+            if len(config['operations'])>5000: raise FactoryError('OPERATION_LIMIT','Project has reached the operation limit')
+            project['config'] = config
+            self._merge(con,project)  # Reject unknown identities, collisions and invalid variables before commit.
+            version = expected+1
+            con.execute('UPDATE projects SET config=?,edit_version=?,updated_at=? WHERE id=?', (encode(config),version,now(),project_id))
+            if kind in ('operations','replacement'):
+                for op in value:
+                    con.execute('INSERT INTO overrides VALUES(?,?,?,?,?)', (identifier('ovr'),project_id,version,encode(op),now()))
+            if kind == 'variables':
+                con.execute('DELETE FROM variables WHERE project_id=?',(project_id,))
+                con.executemany('INSERT INTO variables VALUES(?,?,?)',[(project_id,k,v) for k,v in value.items()])
+            audit(con,actor.id,project_id,'project.'+kind,project_id)
+        return self.project(actor,project_id)
+
+    def replace_text(self,actor,project_id,expected,find,replacement,document_ids=None,match_ids=None,include_attributes=False):
+        from .replacements import plan,operations
+        check_secret({'find':find,'replacement':replacement})
+        with self.db.read(snapshot=True) as con:
+            project=self._project(con,project_id,actor,True)
+            if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Restore the project before editing')
+            if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; preview again')
+            baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
+            draft,_=merge(baseline,files,project['config'],self._assets(con,project_id),render=False)
+        report,changes=plan(draft['documents'],find,replacement,document_ids,include_attributes)
+        if match_ids is None: return dict(report,edit_version=expected)
+        return self.mutate(actor,project_id,expected,'replacement',operations(changes,match_ids,replacement))
+
+    def grant(self, actor, project_id, target, access):
+        self.require_role(actor,'admin')
+        if target not in {p.id for _,p in self.settings.accounts}: raise FactoryError('ACTOR_UNKNOWN','Account not configured')
+        with self.db.transaction() as con:
+            self._project(con,project_id,actor,True)
+            con.execute('INSERT INTO memberships VALUES(?,?,?) ON CONFLICT(project_id,actor) DO UPDATE SET access=excluded.access', (project_id,target,access))
+            audit(con,actor.id,project_id,'project.grant',target)
+        return {'actor_id':target,'access':access}
+
+    def tree(self, actor, project_id):
+        with self.db.read(snapshot=True) as con:
+            project = self._project(con,project_id,actor)
+            baseline, revision, _ = self._merge(con,project)
+        groups = {}
+        visible = {d['id'] for d in revision['documents']}
+        for d in revision['documents'] + [dict(d,state='removed') for d in baseline['documents'] if d['id'] not in visible]:
+            groups.setdefault(d['module'],[]).append({k:d[k] for k in ('id','title','slug','file','state')})
+        known=visible|{d['id'] for d in baseline['documents']}
+        for op in project['config']['operations']:
+            if op['op']=='ADD' and op['doc_id'] not in known:
+                meta,_=frontmatter(op['content']); module=op['file'].split('/')[1] if op['file'].count('/')>1 else '__root__'
+                groups.setdefault(module,[]).append(dict(id=op['doc_id'],title=meta.get('title','新增章节'),slug=meta.get('slug',''),file=op['file'],state='removed'))
+                known.add(op['doc_id'])
+        return {'edit_version':project['edit_version'],'modules':[{'name':k,'documents':v} for k,v in groups.items()]}
+
+    def document(self, actor, project_id, doc_id):
+        with self.db.read(snapshot=True) as con:
+            project=self._project(con,project_id,actor)
+            baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
+            assets=self._assets(con,project_id)
+            revision,_=merge(baseline,files,project['config'],assets)
+            draft,_=merge(baseline,files,project['config'],assets,render=False)
+        original=next((d for d in baseline['documents'] if d['id']==doc_id),None)
+        final=next((d for d in revision['documents'] if d['id']==doc_id),None)
+        editable=next((d for d in draft['documents'] if d['id']==doc_id),None)
+        added=next((o for o in project['config']['operations'] if o.get('doc_id')==doc_id and o['op']=='ADD'),None)
+        if original is None and final is None and added is None: raise FactoryError('NOT_FOUND','Document not found in project')
+        return dict(edit_version=project['edit_version'], baseline_content=serialize_doc(original) if original else None,
+                    final_content=serialize_doc(final) if final else None, removed=final is None,
+                    doc_id=doc_id, editing='markdown_source', preview_is_sanitized=False,
+                    draft_content=serialize_doc(editable) if editable else None)
+
+    def change_summary(self,actor,project_id):
+        tree=self.tree(actor,project_id)
+        with self.db.read(snapshot=True) as con:
+            project=self._project(con,project_id,actor)
+            if project['edit_version']!=tree['edit_version']:
+                raise FactoryError('REVISION_CONFLICT','Project changed during summary generation; retry')
+            images=[dict(row) for row in con.execute('SELECT resource,asset_id FROM asset_overrides WHERE project_id=? ORDER BY resource',(project_id,))]
+        documents=[dict(document,module=module['name']) for module in tree['modules'] for document in module['documents']]
+        config=project['config']
+        reordered=sorted({op['doc_id'] for op in config['operations'] if op['op']=='REORDER'})
+        return {'project_id':project_id,'edit_version':tree['edit_version'],'baseline_id':project['baseline_id'],
+                'counts':{state:sum(d['state']==state for d in documents) for state in ('inherited','overridden','added','removed')},
+                'chapters':[d for d in documents if d['state']!='inherited' or d['id'] in reordered],
+                'reordered_doc_ids':reordered,'excluded_modules':config['remove_modules'],
+                'variable_keys':sorted(config['variables']),'image_replacements':images,'delivery':config.get('delivery',{})}
+
+    def comparison(self,actor,project_id,doc_id,mode='draft'):
+        from .comparison import compare
+        document=self.document(actor,project_id,doc_id)
+        return {**compare(document['baseline_content'],document['draft_content'] if mode=='draft' else document['final_content']),
+                'edit_version':document['edit_version'],'mode':mode,'doc_id':doc_id}
+
+    def quality_report(self,actor,project_id):
+        result=self.validation(actor,project_id)
+        with self.db.read(snapshot=True) as con:
+            project=self._project(con,project_id,actor)
+            if project['edit_version']!=result['edit_version']:
+                raise FactoryError('REVISION_CONFLICT','Project changed during report generation; retry')
+            baseline,revision,_=self._merge(con,project)
+            if revision['revision_id']!=result['content_revision_id']:
+                raise FactoryError('REVISION_CONFLICT','Content changed during report generation; retry')
+        by_file={d['file']:d for d in revision['documents']}
+        issues=[]
+        for scope,key in (('source','diagnostics'),('word','word_diagnostics')):
+            for issue in result[key]:
+                chapter=by_file.get(issue.get('file'),{})
+                issues.append({**issue,'scope':scope,'doc_id':chapter.get('id'), 'title':chapter.get('title')})
+        return {'schema_version':1,'project_id':project_id,'project_name':project['name'],
+                'edit_version':result['edit_version'],'content_revision_id':result['content_revision_id'],
+                'baseline_id':baseline['id'],'delivery':project['config'].get('delivery',{}),
+                'summary':{level:sum(i['severity']==level for i in issues) for level in ('BLOCKER','WARNING','INFO')},'issues':issues,
+                'can_export_zip':result['can_export_zip'],'can_export_docx':result['can_export_docx'],
+                'build_validation':result['build_validation'],'visual_qa':result['visual_qa']}
+
+    def archive(self,actor,project_id,expected,archived):
+        with self.db.transaction() as con:
+            project=self._project(con,project_id,actor,True)
+            if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; reload before saving')
+            con.execute('UPDATE projects SET status=?,edit_version=edit_version+1,updated_at=? WHERE id=?',('archived' if archived else 'draft',now(),project_id))
+            audit(con,actor.id,project_id,'project.archive' if archived else 'project.unarchive',project_id)
+        return self.project(actor,project_id)
+
+    def image_usage(self,actor,project_id,expected=None):
+        from .image_usage import image_resources,all_drafts
+        with self.db.read(snapshot=True) as con:
+            project=self._project(con,project_id,actor)
+            if expected is not None and project['edit_version']!=expected:
+                raise FactoryError('REVISION_CONFLICT','Project changed; refresh image references')
+            baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
+            assets=self._assets(con,project_id)
+            active,_=merge(baseline,files,project['config'],assets,render=False)
+            documents=all_drafts(baseline,project['config'])
+        included={d['id'] for d in active['documents']}
+        chapters=[];usage={}
+        for document in documents:
+            chapters.append(dict(id=document['id'],title=document['title'],file=document['file'],included=document['id'] in included))
+            for resource in sorted(image_resources(document,baseline.get('base_url','/'))):
+                usage.setdefault(resource,[]).append(document['id'])
+        return dict(edit_version=project['edit_version'],chapters=chapters,by_resource=usage)
+
+    def asset_catalog(self,actor,project_id):
+        with self.db.read(snapshot=True) as con:
+            project=self._project(con,project_id,actor)
+            return self._asset_catalog(con,project)
+
+    def _asset_catalog(self,con,project):
+        baseline=json.loads(con.execute('SELECT manifest FROM baselines WHERE id=?',(project['baseline_id'],)).fetchone()['manifest'])
+        overrides={r['resource']:dict(r) for r in con.execute('SELECT a.id,a.resource,a.checksum FROM asset_overrides o JOIN assets a ON a.id=o.asset_id WHERE o.project_id=?',(project['id'],))}
+        catalog=[dict(id='image_'+digest((project['baseline_id']+'|'+resource).encode())[:32],resource=resource,
+                     checksum=overrides.get(resource,{}).get('checksum',checksum),standard_checksum=checksum,
+                     override_id=overrides.get(resource,{}).get('id'),is_project_asset=False)
+                for resource,checksum in baseline['files'].items() if resource.lower().endswith(('.png','.jpg','.jpeg','.gif','.webp'))]
+        for resource in project['config'].get('project_assets',[]):
+            record=overrides.get(resource)
+            if not record: raise FactoryError('ASSET_CHANGED','Project image is missing')
+            catalog.append(dict(id='image_'+digest((project['baseline_id']+'|'+resource).encode())[:32],resource=resource,
+                                checksum=record['checksum'],standard_checksum=None,override_id=record['id'],is_project_asset=True))
+        return catalog
+
+    def asset_content(self,actor,project_id,image_id,standard=False,full=False):
+        with self.db.read(snapshot=True) as con:
+            project=self._project(con,project_id,actor)
+            record=next((r for r in self._asset_catalog(con,project) if r['id']==image_id),None)
+            if not record: raise FactoryError('NOT_FOUND','Image not found')
+            if standard and record['is_project_asset']: raise FactoryError('NOT_FOUND','Project image has no standard version')
+            expected=record['standard_checksum'] if standard else record['checksum']
+            if not standard and record['override_id']:
+                row=con.execute('SELECT blob FROM assets WHERE id=? AND project_id=?',(record['override_id'],project_id)).fetchone()
+                if not row: raise FactoryError('ASSET_CHANGED','Project image is missing')
+                data=row['blob']
+            else:
+                data=read_snapshot_file(self.settings.storage,project['baseline_id'],record['resource'],expected)
+        if digest(data)!=expected: raise FactoryError('ASSET_CHANGED','Image checksum mismatch')
+        inspect_image(data)
+        # Rasterize previews so source metadata or active formats cannot execute in the browser.
+        from PIL import Image
+        try:
+            image=Image.open(io.BytesIO(data))
+            if not full: image.thumbnail((1600,1600))
+            output=io.BytesIO()
+            image.convert('RGBA').save(output,format='PNG')
+            return output.getvalue()
+        except Exception: raise FactoryError('ASSET_INVALID','Image preview could not be generated') from None
+
+    def validation(self, actor, project_id):
+        with self.db.read(snapshot=True) as con:
+            project=self._project(con,project_id,actor)
+            _,revision,_=self._merge(con,project)
+        common=revision['diagnostics']
+        word=[]
+        if not self.settings.node or not self.settings.node_packages:
+            word.append(diagnostic('CONVERTER_RUNTIME','Word runtime is not configured','BLOCKER'))
+        else:
+            deadline=time.monotonic()+self.settings.export_timeout_seconds
+            for d in revision['documents']:
+                try:
+                    remaining=deadline-time.monotonic()
+                    if remaining<=0:
+                        word.append(diagnostic('VALIDATION_TIMEOUT','Word preflight exceeded its time budget','BLOCKER',d['file']))
+                        break
+                    converted=to_html(d['body'],self.settings.node,self.settings.node_packages,Path(__file__).with_name('markdown.cjs'),timeout=min(30,remaining))
+                    word.extend(dict(x,file=d['file'],doc_id=d['id']) for x in converted['diagnostics'])
+                    from lxml import html
+                    from .word_tables import table_plan
+                    tree=html.fragment_fromstring(converted['html'] or '<p></p>',create_parent='div')
+                    for table in tree.xpath('.//table'): table_plan(table)
+                except FactoryError as exc:
+                    word.append(diagnostic(exc.code,str(exc),'BLOCKER',d['file']))
+        return dict(edit_version=project['edit_version'],content_revision_id=revision['revision_id'],
+                    diagnostics=common,word_diagnostics=word,
+                    can_export_zip=not any(d['severity']=='BLOCKER' for d in common),
+                    can_export_docx=not any(d['severity']=='BLOCKER' for d in common+word),
+                    build_validation='not_run_no_sandbox',visual_qa='not_run')
+
+    def upload_project_image(self,actor,project_id,expected,encoded):
+        with self.db.read(snapshot=True) as con: self._project(con,project_id,actor,True)
+        with self.capacity.reserve(4*len(encoded)+1024**2):
+            try: data=base64.b64decode(encoded,validate=True)
+            except ValueError: raise FactoryError('ASSET_INVALID','Invalid base64 image') from None
+            image=inspect_image(data,max_bytes=10*1024**2)
+            extension={'PNG':'png','JPEG':'jpg','GIF':'gif','WEBP':'webp'}.get(image['format'])
+            if extension is None: raise FactoryError('ASSET_INVALID','Use PNG, JPEG, GIF or WebP')
+            asset_id=identifier('asset')
+            resource=f'static/img/projects/{project_id}/{asset_id}.{extension}'
+            with self.db.transaction() as con:
+                project=self._project(con,project_id,actor,True)
+                if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Restore the project before editing images')
+                if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; reload before uploading')
+                config=project['config']
+                config.setdefault('project_assets',[]).append(resource)
+                baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
+                images=self._assets(con,project_id);images[resource]=data
+                merge(baseline,files,config,images)
+                con.execute('INSERT INTO assets VALUES(?,?,?,?,?,?,?)',(asset_id,project_id,resource,digest(data),image['mime'],data,now()))
+                con.execute('INSERT INTO asset_overrides VALUES(?,?,?)',(project_id,resource,asset_id))
+                con.execute('UPDATE projects SET config=?,edit_version=edit_version+1,updated_at=? WHERE id=?',(encode(config),now(),project_id))
+                audit(con,actor.id,project_id,'asset.upload',asset_id)
+            return dict(asset_id=asset_id,resource=resource,url=baseline.get('base_url','/').rstrip('/')+'/'+resource[len('static/'):],
+                        checksum=digest(data),edit_version=expected+1)
+
+    def upload_asset(self, actor, project_id, expected, resource, encoded):
+        with self.db.read(snapshot=True) as con: self._project(con,project_id,actor,True)
+        with self.capacity.reserve(4*len(encoded)+1024**2):
+            return self._upload_asset(actor,project_id,expected,resource,encoded)
+
+    def _upload_asset(self, actor, project_id, expected, resource, encoded):
+        with self.db.read(snapshot=True) as con:
+            project=self._project(con,project_id,actor,True)
+            if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Restore the project before editing images')
+        resource=safe_relative(resource)
+        try: data=base64.b64decode(encoded,validate=True)
+        except ValueError: raise FactoryError('ASSET_INVALID','Invalid base64 image') from None
+        if len(data)>10*1024*1024: raise FactoryError('ASSET_LIMIT','Images must not exceed 10 MiB')
+        mime=inspect_image(data,max_bytes=10*1024**2)['mime']
+        with self.db.transaction() as con:
+            project=self._project(con,project_id,actor,True)
+            if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; reload before saving')
+            if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Restore the project before editing images')
+            baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
+            replacements=self._assets(con,project_id); replacements[resource]=data
+            merge(baseline,files,project['config'],replacements)
+            asset_id=identifier('asset')
+            con.execute('INSERT INTO assets VALUES(?,?,?,?,?,?,?)',(asset_id,project_id,resource,digest(data),mime,data,now()))
+            con.execute('INSERT INTO asset_overrides VALUES(?,?,?) ON CONFLICT(project_id,resource) DO UPDATE SET asset_id=excluded.asset_id',(project_id,resource,asset_id))
+            con.execute('UPDATE projects SET edit_version=edit_version+1,updated_at=? WHERE id=?',(now(),project_id))
+            audit(con,actor.id,project_id,'asset.replace',asset_id)
+        return dict(asset_id=asset_id,resource=resource,checksum=digest(data),edit_version=expected+1)
+
+    def assets(self,actor,project_id):
+        with self.db.read(snapshot=True) as con:
+            self._project(con,project_id,actor)
+            return [dict(r) for r in con.execute('SELECT a.id,a.resource,a.checksum,a.mime_type FROM asset_overrides o JOIN assets a ON a.id=o.asset_id WHERE o.project_id=?',(project_id,))]
+
+    def restore_asset(self,actor,project_id,expected,asset_id):
+        with self.db.transaction() as con:
+            project=self._project(con,project_id,actor,True)
+            if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Restore the project before editing images')
+            if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; reload before saving')
+            row=con.execute('SELECT resource FROM asset_overrides WHERE project_id=? AND asset_id=?',(project_id,asset_id)).fetchone()
+            if row and row['resource'] in project['config'].get('project_assets',[]):
+                raise FactoryError('ASSET_NO_STANDARD','Project image has no standard version to restore')
+            changed=con.execute('DELETE FROM asset_overrides WHERE project_id=? AND asset_id=?',(project_id,asset_id)).rowcount
+            if not changed: raise FactoryError('NOT_FOUND','Current asset override not found')
+            con.execute('UPDATE projects SET edit_version=edit_version+1,updated_at=? WHERE id=?',(now(),project_id))
+            audit(con,actor.id,project_id,'asset.restore',asset_id)
+        return {'edit_version':expected+1,'restored':True}
+
+    def enqueue(self, actor, project_id, expected, outputs):
+        with self.db.read(snapshot=True) as con: self._project(con,project_id,actor,True)
+        with self.capacity.reserve(1024**3+64*1024**2):
+            return self._enqueue(actor,project_id,expected,outputs)
+
+    def _enqueue(self, actor, project_id, expected, outputs):
+        with self.db.transaction() as con:
+            self._queue_available(con)
+            project=self._project(con,project_id,actor,True)
+            if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Restore the project before exporting')
+            if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; reload before exporting')
+            _,revision,files=self._merge(con,project)
+            if any(d['severity']=='BLOCKER' for d in revision['diagnostics']): raise FactoryError('VALIDATION_BLOCKED','Resolve blocking project diagnostics')
+            snapshot_id=identifier('snapshot')
+            directory=self.settings.storage/'revisions'; directory.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=directory,prefix='freeze-') as tmp:
+                stage=Path(tmp)/'snapshot'; stage.mkdir()
+                atomic_json(stage/'revision.json',revision)
+                with zipfile.ZipFile(stage/'files.zip','w',zipfile.ZIP_DEFLATED) as z:
+                    for key,data in sorted(files.items()): z.writestr(key,data)
+                publish_directory(stage,directory/snapshot_id)
+            self.capacity.check()
+            con.execute('INSERT INTO revisions VALUES(?,?,?,?,?,?,?)', (snapshot_id,project_id,expected,revision['revision_id'],encode(revision),encode(project['config']),now()))
+            job_id=self._insert_job(con,project_id,snapshot_id,outputs)
+            audit(con,actor.id,project_id,'export.enqueue',job_id)
+        return self.job(actor,job_id)
+
+    def _queue_available(self,con):
+        if con.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]>=self.settings.max_pending_jobs:
+            raise FactoryError('JOB_QUEUE_FULL','Export queue has reached its configured capacity')
+
+    def _insert_job(self,con,project_id,snapshot_id,outputs,parent=None):
+        self._queue_available(con)
+        job_id=identifier('job')
+        outputs=list(dict.fromkeys(outputs))
+        con.execute('INSERT INTO jobs(id,project_id,revision_id,outputs,state,parent_id,created_at) VALUES(?,?,?,?,?,?,?)',
+                    (job_id,project_id,snapshot_id,encode(outputs),'queued',parent,now()))
+        con.executemany('INSERT INTO artifacts(job_id,kind,state) VALUES(?,?,?)',[(job_id,k,'queued') for k in outputs])
+        return job_id
+
+    def _job(self,con,actor,job_id,write=False):
+        row=con.execute('SELECT * FROM jobs WHERE id=?',(job_id,)).fetchone()
+        if not row: raise FactoryError('NOT_FOUND','Export job not found')
+        self._project(con,row['project_id'],actor,write)
+        result=decode(row,'outputs','result','error')
+        result.pop('claim',None); result.pop('lease_until',None)
+        result['artifacts']=[{k:v for k,v in decode(a,'error').items() if k!='file'} for a in con.execute('SELECT * FROM artifacts WHERE job_id=?',(job_id,))]
+        return result
+
+    def job(self,actor,job_id):
+        with self.db.read(snapshot=True) as con: return self._job(con,actor,job_id)
+
+    def history(self,actor,project_id):
+        with self.db.read(snapshot=True) as con:
+            self._project(con,project_id,actor)
+            return [self._job(con,actor,r['id']) for r in con.execute('SELECT id FROM jobs WHERE project_id=? ORDER BY created_at DESC',(project_id,))]
+
+    def revisions(self,actor,project_id):
+        with self.db.read(snapshot=True) as con:
+            self._project(con,project_id,actor)
+            result=[]
+            for row in con.execute('SELECT id,edit_version,content_revision_id,created_at,manifest FROM revisions WHERE project_id=? ORDER BY created_at DESC,id DESC',(project_id,)):
+                item=dict(row); manifest=json.loads(item.pop('manifest'))
+                item['delivery']=manifest.get('delivery',{})
+                item['baseline_id']=manifest['baseline_id']
+                item['word_template']=manifest.get('word_template')
+                item['jobs']=[dict(job) for job in con.execute('SELECT id,state,created_at FROM jobs WHERE revision_id=? ORDER BY created_at DESC',(item['id'],))]
+                result.append(item)
+            return result
+
+    def retry(self,actor,job_id,outputs=None):
+        with self.db.transaction() as con:
+            old=self._job(con,actor,job_id,True)
+            if old['state'] in ('queued','running'): raise FactoryError('JOB_BUSY','Job is still in progress')
+            failed=[a['kind'] for a in old['artifacts'] if a['state']=='failed']
+            requested=outputs or failed
+            if not requested or set(requested)-set(failed): raise FactoryError('RETRY_INVALID','Only failed artifacts can be retried')
+            new_id=self._insert_job(con,old['project_id'],old['revision_id'],requested,job_id)
+            audit(con,actor.id,old['project_id'],'export.retry',new_id)
+        return self.job(actor,new_id)
+
+    def compare_revisions(self,actor,project_id,before,after):
+        if any(not re.fullmatch(r'snapshot_[0-9a-f]{32}',value) for value in (before,after)):
+            raise FactoryError('INVALID_ID','Invalid snapshot identifier')
+        manifests=[]
+        with self.db.read(snapshot=True) as con:
+            self._project(con,project_id,actor)
+            for identifier_value in (before,after):
+                row=con.execute('SELECT manifest FROM revisions WHERE id=? AND project_id=?',(identifier_value,project_id)).fetchone()
+                if not row: raise FactoryError('NOT_FOUND','Snapshot not found in this project')
+                manifests.append(json.loads(row['manifest']))
+        left,right=manifests
+        old={d['id']:d for d in left['documents']};new={d['id']:d for d in right['documents']}
+        chapters=[]
+        for doc_id in sorted(old.keys()|new.keys()):
+            a,b=old.get(doc_id),new.get(doc_id)
+            state='added' if a is None else 'removed' if b is None else 'modified' if a['sha256']!=b['sha256'] else 'unchanged'
+            moved=bool(a and b and a['order']!=b['order'])
+            if state!='unchanged' or moved:
+                item=b or a
+                chapters.append({'id':doc_id,'title':item['title'],'file':item['file'],'state':state,'order_changed':moved})
+        image_keys={key for key in left['files'].keys()|right['files'].keys() if key.lower().endswith(('.png','.jpg','.jpeg','.gif','.webp','.bmp','.tif','.tiff'))}
+        return {'project_id':project_id,'before':before,'after':after,'chapters':chapters,
+                'images':[{'resource':key,'before_sha256':left['files'].get(key),'after_sha256':right['files'].get(key)} for key in sorted(image_keys) if left['files'].get(key)!=right['files'].get(key)],
+                'delivery':{'before':left.get('delivery',{}),'after':right.get('delivery',{})},
+                'template_changed':left.get('word_template')!=right.get('word_template'),
+                'baseline_changed':left['baseline_id']!=right['baseline_id']}
+
+    def artifact(self,actor,job_id,kind):
+        with self.db.read(snapshot=True) as con:
+            self._job(con,actor,job_id)
+            row=con.execute('SELECT * FROM artifacts WHERE job_id=? AND kind=?',(job_id,kind)).fetchone()
+        if row and row['state']=='expired': raise FactoryError('ARTIFACT_EXPIRED','Artifact expired under administrator retention policy')
+        if not row or row['state']!='succeeded': raise FactoryError('ARTIFACT_NOT_READY','Artifact is not available')
+        relative=safe_relative(row['file'])
+        path=self.settings.storage/relative
+        if not path.is_file() or path.is_symlink() or digest(path.read_bytes())!=row['checksum']:
+            raise FactoryError('ARTIFACT_CHANGED','Artifact checksum mismatch')
+        return path
+
+    def frozen_quality_report(self,actor,job_id):
+        with self.db.read(snapshot=True) as con: job=self._job(con,actor,job_id)
+        if job['state'] in ('queued','running'): raise FactoryError('ARTIFACT_NOT_READY','Export is still running')
+        result=job.get('result') or {}
+        if not result.get('quality_report_sha256'): raise FactoryError('NOT_FOUND','This batch has no frozen report')
+        batch=result.get('id','')
+        if not re.fullmatch(r'job_[0-9a-f]{32}',batch): raise FactoryError('INVALID_ID','Invalid batch id')
+        path=self.settings.storage/'exports'/batch/'quality-report.json'
+        if not path.exists(): raise FactoryError('ARTIFACT_EXPIRED','Frozen report is no longer retained')
+        if path.is_symlink() or digest(path.read_bytes())!=result['quality_report_sha256']:
+            raise FactoryError('ARTIFACT_CHANGED','Frozen report checksum mismatch')
+        return path
+

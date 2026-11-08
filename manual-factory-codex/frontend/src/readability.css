@@ -1,0 +1,15 @@
+/* Dense workspace chrome still needs readable labels at ordinary zoom. */
+.tree-document{font-size:12px;padding-top:10px;padding-bottom:10px}
+.tree-module h4,.document-tabs button,.property-section h4,.pane-heading h3{font-size:12px}
+.rich-document,.preview-document{font-size:14px;line-height:1.95}
+.rich-document pre,.preview-document pre,.rich-document table,.preview-document table{font-size:12px}
+.property-section p,.property-section code,.property-section>label,.property-note,.save-status,.document-footer{font-size:11px}
+.property-section .button,.tree-filter button,.tree-filter select,.preview-note{font-size:11px}
+.project-name b,.source-card p,.page-heading p,.button{font-size:13px}
+.baseline-label,.project-row time,.project-name small,.app-sidebar nav button{font-size:12px}
+.field,.field input,.field select,.field textarea{font-size:13px}
+.field small,.modal p.muted,.export-intro p,.export-formats small,.export-submit p,.artifact-error,.diagnostic,.artifact{font-size:11px}
+.badge,.job header b,.export-formats b,.job header small{font-size:11px}
+.editor-toolbar button{height:32px;width:32px}
+@media(max-width:900px){.app-sidebar nav button{font-size:0}}
+@media(max-width:640px){.document-tabs button,.save-status,.heading-actions .button{font-size:10px}.tree-document{font-size:12px}.rich-document,.preview-document{font-size:13px}.editor-heading h1{font-size:19px}}

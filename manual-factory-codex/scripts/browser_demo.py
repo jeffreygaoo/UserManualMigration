@@ -1,0 +1,67 @@
+"""Run the built workbench with ephemeral authentication and real browser tests."""
+import argparse
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+import time
+import httpx
+from tests.support import fixture,png
+
+p=argparse.ArgumentParser()
+p.add_argument('--work',type=Path,required=True)
+p.add_argument('--node',required=True)
+p.add_argument('--node-packages',required=True)
+p.add_argument('--playwright-module',required=True)
+p.add_argument('--scenario',choices=['workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring'],default='workbench')
+a=p.parse_args()
+if a.work.exists(): raise SystemExit('Choose a new browser-test work directory')
+a.work=a.work.resolve(); source=fixture(a.work/'source')
+(source/'docs/guide/complex.mdx').write_text('---\ntitle: "Complex fixture"\nslug: /complex\nsidebar_position: 2\n---\n\n<DemoWidget />\n',encoding='utf-8')
+if a.scenario=='scope-replace':
+    (source/'docs/guide/complex.mdx').write_text('---\ntitle: "Complex fixture"\nslug: /complex\nsidebar_position: 2\n---\n\n<DemoWidget title="standard">\nstandard component text.\n{"standard"}\n</DemoWidget>\n',encoding='utf-8')
+    folder=source/'docs/guide/nested'
+    folder.mkdir()
+    (folder/'child.md').write_text('---\ntitle: "Nested child"\nslug: /nested-child\n---\n\nstandard child text standard.\n',encoding='utf-8')
+    (folder/'other.md').write_text('---\ntitle: "Nested other"\nslug: /nested-other\n---\n\nOther nested text.\n',encoding='utf-8')
+replacement=a.work/'replacement.png'; replacement.write_bytes(png('#46745a'))
+if a.scenario=='asset-gallery':
+    from PIL import Image
+    Image.new('RGB',(3000,800),'#46745a').save(source/'static/img/screen.png')
+    (source/'static/img/other.png').write_bytes(png('#6c7291'))
+    (source/'static/img/unused.png').write_bytes(png('#b7924f'))
+    nested=source/'docs/guide/nested';nested.mkdir()
+    (nested/'child.md').write_text('---\ntitle: Nested article\nslug: /nested\n---\n\n![shared](/img/screen.png)\n',encoding='utf-8')
+    (source/'docs/billing/price.md').write_text('---\ntitle: Billing\nslug: /billing\n---\n\n![billing](/img/other.png)\n',encoding='utf-8')
+token=secrets.token_urlsafe(32)
+viewer_token=secrets.token_urlsafe(32)
+env={**os.environ,'MF_STORAGE':str(a.work/'storage'),'MF_ALLOWED_ROOTS':json.dumps([str(source)]),
+     'MF_ACCOUNTS':json.dumps([{'id':'browser-admin','role':'admin','token':token},{'id':'browser-viewer','role':'viewer','token':viewer_token}]),'MF_NODE':a.node,'MF_NODE_PACKAGES':a.node_packages,
+     'FACTORY_PLAYWRIGHT_MODULE':a.playwright_module}
+with socket.socket() as sock: sock.bind(('127.0.0.1',0)); port=sock.getsockname()[1]
+flags=getattr(subprocess,'CREATE_NO_WINDOW',0)
+server=subprocess.Popen([sys.executable,'-m','uvicorn','manual_factory.api:create_app','--factory','--host','127.0.0.1','--port',str(port),'--no-access-log'],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,creationflags=flags)
+worker=subprocess.Popen([sys.executable,'-m','manual_factory.worker','--poll-seconds','.2'],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,creationflags=flags)
+try:
+    url=f'http://127.0.0.1:{port}'
+    with httpx.Client(trust_env=False) as client:
+        deadline=time.monotonic()+15
+        while True:
+            try:
+                if client.get(url+'/health').status_code==200: break
+            except httpx.ConnectError: pass
+            if time.monotonic()>deadline: raise RuntimeError('API did not start')
+            time.sleep(.1)
+    payload=json.dumps({'url':url,'token':token,'viewerToken':viewer_token,'source':str(source),'work':str(a.work),'replacement':str(replacement)})
+    print('Preview URL: '+url,flush=True)
+    result=subprocess.run([a.node,'frontend/e2e/'+a.scenario+'.cjs'],input=payload,text=True,encoding='utf-8',env=env,capture_output=True,timeout=180,creationflags=flags)
+    print(result.stdout)
+    if result.returncode: print(result.stderr); raise SystemExit(result.returncode)
+finally:
+    for process in (worker,server):
+        process.terminate()
+        try: process.communicate(timeout=5)
+        except subprocess.TimeoutExpired: process.kill(); process.communicate()
