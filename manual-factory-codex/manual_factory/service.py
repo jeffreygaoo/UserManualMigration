@@ -34,11 +34,11 @@ class Service:
         self.db = Database(settings.storage)
         self.capacity = Capacity(settings)
         from .ai_writing import AIWriting
-        self.ai = AIWriting(settings.storage)
+        self.ai = AIWriting(settings.storage,settings.ai_hosts)
         from .template_manager import TemplateManager
         self.templates = TemplateManager(self)
 
-    def ai_generate(self, actor, project_id, values):
+    def ai_generate(self, actor, project_id, values, on_event=None, cancel=None):
         with self.db.read() as con:
             project = self._project(con, project_id, actor, write=True)
             if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Project archived')
@@ -54,16 +54,27 @@ class Service:
             source = document['draft_content']
         elif values.get('doc_id'):
             raise FactoryError('INPUT_INVALID','New article generation cannot target an existing document')
-        check_secret([values['prompt'],values['title']])
+        references=[]
+        for doc_id in dict.fromkeys(values.get('reference_ids',[])):
+            reference=self.document(actor,project_id,doc_id)
+            if reference['removed']:raise FactoryError('DOCUMENT_UNKNOWN','Reference article is outside the delivery scope')
+            if reference['edit_version']!=values['expected_revision']:raise FactoryError('REVISION_CONFLICT','Reference article changed')
+            from .ai_writing import mask_body
+            text,tokens=mask_body(frontmatter(reference['draft_content'])[1])
+            for token,_ in tokens:text=text.replace(token,'')
+            references.append(text)
+        reference_text='\n\n'.join(references)
+        if len(reference_text)>20000:raise FactoryError('AI_REFERENCE_LIMIT','Select fewer or shorter reference articles')
+        check_secret([values['prompt'],values['title'],source,reference_text])
         if re.search(r'\bsk-[A-Za-z0-9_-]{16,}',values['prompt']+(source or '')):
             raise FactoryError('SECRET_DETECTED','Remove credentials from the prompt or article')
-        result = self.ai.generate(actor, values['prompt'], values['title'], source)
+        result = self.ai.generate(actor, values['prompt'], values['title'], source,references=reference_text,on_event=on_event,cancel=cancel)
         # Never keep a database transaction open across a remote model request.
         with self.db.read() as con:
             current = self._project(con,project_id,actor,write=True)
             if current['edit_version']!=values['expected_revision'] or current['status']=='archived':
                 raise FactoryError('REVISION_CONFLICT','Project changed during generation; regenerate from the latest article')
-        return dict(result, expected_revision=values['expected_revision'], doc_id=values.get('doc_id'))
+        return dict(result, expected_revision=values['expected_revision'], doc_id=values.get('doc_id'),original_content=source or '')
 
     @staticmethod
     def require_role(actor, *roles):

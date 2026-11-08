@@ -4,7 +4,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Path as ApiPath, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -18,6 +18,7 @@ ProjectId=Annotated[str,ApiPath(pattern=r'^prj_[0-9a-f]{32}$')]
 JobId=Annotated[str,ApiPath(pattern=r'^job_[0-9a-f]{32}$')]
 DocId=Annotated[str,ApiPath(pattern=r'^(doc|new)_[0-9a-f]{32}$')]
 BaseId=Annotated[str,ApiPath(pattern=r'^base_[0-9a-f]{32}$')]
+DraftId=Annotated[str,ApiPath(pattern=r'^aid_[0-9a-f]{32}$')]
 
 
 class BodyLimitMiddleware:
@@ -96,7 +97,7 @@ def create_app(settings=None):
     @router.put('/ai/config')
     def configure_ai(body:s.AIConfig,actor:Actor)->dict[str,Any]:
         service.require_role(actor,'admin','editor')
-        return service.ai.configure(actor,body.api_key,body.model)
+        return service.ai.configure(actor,body.api_key,body.model,body.provider,body.base_url)
 
     @router.delete('/ai/config')
     def clear_ai(actor:Actor)->dict[str,Any]:
@@ -111,6 +112,41 @@ def create_app(settings=None):
     @router.post('/projects/{project_id}/ai/generate')
     def generate_ai(project_id:ProjectId,body:s.AIGenerate,actor:Actor)->dict[str,Any]:
         return service.ai_generate(actor,project_id,body.model_dump())
+
+    @router.post('/projects/{project_id}/ai/stream')
+    def stream_ai(project_id:ProjectId,body:s.AIGenerate,request:Request,actor:Actor):
+        from .ai_stream import events
+        with service.db.read() as con:service._project(con,project_id,actor,True)
+        return StreamingResponse(events(service,actor,project_id,body.model_dump(),request),media_type='text/event-stream',
+            headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+
+    @router.post('/projects/{project_id}/ai/batch/apply')
+    def apply_ai_batch(project_id:ProjectId,body:s.AIBatchApply,actor:Actor)->s.ProjectResponse:
+        ids=[c.doc_id for c in body.candidates]
+        if None in ids or len(set(ids))!=len(ids) or any(c.expected_revision!=body.expected_revision for c in body.candidates):
+            raise FactoryError('INPUT_INVALID','Choose distinct existing articles from the same project revision')
+        return service.mutate(actor,project_id,body.expected_revision,'operations',
+            [{'op':'OVERRIDE','doc_id':c.doc_id,'content':c.content} for c in body.candidates])
+
+    @router.get('/projects/{project_id}/ai/drafts')
+    def ai_drafts(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]:
+        from .ai_drafts import AIDrafts
+        return AIDrafts(service).list(actor,project_id)
+
+    @router.get('/projects/{project_id}/ai/drafts/{draft_id}')
+    def ai_draft(project_id:ProjectId,draft_id:DraftId,actor:Actor)->dict[str,Any]:
+        from .ai_drafts import AIDrafts
+        return AIDrafts(service).list(actor,project_id,draft_id)
+
+    @router.put('/projects/{project_id}/ai/drafts')
+    def save_ai_draft(project_id:ProjectId,body:s.AIDraftSave,actor:Actor)->dict[str,Any]:
+        from .ai_drafts import AIDrafts
+        return AIDrafts(service).save(actor,project_id,body.model_dump())
+
+    @router.delete('/projects/{project_id}/ai/drafts/{draft_id}')
+    def delete_ai_draft(project_id:ProjectId,draft_id:DraftId,body:s.AIDraftDelete,actor:Actor)->dict[str,bool]:
+        from .ai_drafts import AIDrafts
+        return AIDrafts(service).delete(actor,project_id,draft_id,body.draft_version)
 
     @router.get('/system/storage')
     def storage_status(actor:Actor)->dict[str,int]:

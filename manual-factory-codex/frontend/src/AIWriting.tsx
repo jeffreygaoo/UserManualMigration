@@ -1,38 +1,79 @@
-import { useEffect, useState } from 'react';
-import { Api } from './api';
+import { useEffect, useRef, useState } from 'react';
+import { Api, ApiError } from './api';
 import { Button, Busy, ErrorBox, Field } from './ui';
 import { safeHtml, labelModule } from './content';
+import type { Chapter } from './types';
 
-export type AIStatus={configured:boolean;provider:string;model:string;credential_storage:string};
-export type AIResult={content:string;expected_revision:number;doc_id:string|null;model:string};
-type Props={api:Api;kind:string;projectId:string;revision:number;docId?:string;title:string;source:string;modules:string[];status:AIStatus|null;onStatus:(s:AIStatus)=>void;onApply:(r:AIResult,title:string,module:string)=>Promise<boolean>;onClose:()=>void};
+export type AIStatus={configured:boolean;provider:string;model:string;credential_storage:string;base_url?:string;custom_hosts?:string[]};
+export type AIResult={content:string;expected_revision:number;doc_id:string|null;model:string;provider?:string;segments?:number;original_content?:string};
+type Mode='new'|'rewrite'|'batch';
+type Draft={draft_id:string;draft_version:number;mode:Mode;title:string;module:string;prompt:string;doc_id:string|null;reference_ids:string[];document_ids:string[];candidates:AIResult[];updated_at?:string};
+type Props={api:Api;kind:string;projectId:string;revision:number;docId?:string;title:string;source:string;modules:string[];chapters:Chapter[];status:AIStatus|null;onStatus:(s:AIStatus)=>void;onApply:(r:AIResult,title:string,module:string)=>Promise<boolean>;onApplyMany:(r:AIResult[])=>Promise<boolean>;onClose:()=>void};
+const defaults:Record<string,{url:string;model:string;name:string}>={deepseek:{url:'https://api.deepseek.com',model:'deepseek-flash',name:'DeepSeek'},qwen:{url:'https://dashscope.aliyuncs.com/compatible-mode/v1',model:'qwen-plus',name:'通义千问'},custom:{url:'',model:'',name:'自定义兼容服务'}};
 export default function AIWriting(p:Props){
-    const [key,setKey]=useState(''),[model,setModel]=useState(p.status?.model||'deepseek-flash');
-    const [prompt,setPrompt]=useState(''),[title,setTitle]=useState(p.kind==='ai-rewrite'?p.title:''),[module,setModule]=useState(p.modules[0]||'custom');
-    const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[result,setResult]=useState<AIResult|null>(null),[preview,setPreview]=useState(false);
-    const config=p.kind==='ai-config';
-    useEffect(()=>{let live=true;p.api.get<AIStatus>('/ai/config').then(s=>{if(live){p.onStatus(s);setModel(s.model);}}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[p.api]);
-    async function run(task:()=>Promise<void>){setBusy(true);setError('');setNotice('');try{await task();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+    const [key,setKey]=useState(''),[model,setModel]=useState(p.status?.model||'deepseek-flash'),[provider,setProvider]=useState(p.status?.provider||'deepseek'),[baseUrl,setBaseUrl]=useState(p.status?.base_url||defaults.deepseek.url);
+    const [mode,setMode]=useState<Mode>(p.kind==='ai-rewrite'?'rewrite':p.kind==='ai-batch'?'batch':'new');
+    const [prompt,setPrompt]=useState(''),[title,setTitle]=useState(p.kind==='ai-rewrite'?p.title:''),[module,setModule]=useState(p.modules[0]||'custom'),[docId,setDocId]=useState(p.docId||'');
+    const [refs,setRefs]=useState<string[]>([]),[targets,setTargets]=useState<string[]>([]),[streaming,setStreaming]=useState(true);
+    const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[results,setResults]=useState<AIResult[]>([]),[active,setActive]=useState(0),[chosen,setChosen]=useState<Set<string>>(new Set()),[preview,setPreview]=useState(false);
+    const [liveText,setLiveText]=useState(''),[progress,setProgress]=useState(''),[failures,setFailures]=useState<string[]>([]),[drafts,setDrafts]=useState<Draft[]>([]),[draftMeta,setDraftMeta]=useState<{draft_id:string;draft_version:number}|null>(null);
+    const controller=useRef<AbortController|null>(null),config=p.kind==='ai-config';
+    const prefix=`/projects/${p.projectId}/ai`;
+    async function listDrafts(){setDrafts(await p.api.get<Draft[]>(prefix+'/drafts'));}
+    useEffect(()=>{let live=true;p.api.get<AIStatus>('/ai/config').then(s=>{if(live){p.onStatus(s);setModel(s.model);setProvider(s.provider);setBaseUrl(s.base_url||defaults[s.provider]?.url||'');}}).catch(e=>{if(live)setError(e.message);});if(!config)void listDrafts().catch(e=>setError(e.message));return()=>{live=false;controller.current?.abort();};},[p.api,p.projectId]);
+    async function run(task:()=>Promise<void>){setBusy(true);setError('');setNotice('');try{await task();}catch(e){if((e as Error).name==='AbortError')setNotice('已停止生成。已完成的候选仍保留，文章未修改。');else setError((e as Error).message);}finally{setBusy(false);controller.current=null;}}
+    function changeMode(value:Mode){setMode(value);setResults([]);setActive(0);setDraftMeta(null);setDocId(p.docId||'');setTitle(value==='rewrite'?p.title:'');setLiveText('');}
+    async function generate(){await run(async()=>{
+        const ids=mode==='batch'?targets:[mode==='rewrite'?docId:''];
+        if(!ids.length)throw new Error('请先选择要改写的文章。');
+        controller.current=new AbortController();const signal=controller.current.signal;const generated:AIResult[]=[],failed:string[]=[];
+        setResults([]);setFailures([]);setActive(0);setChosen(new Set());
+        for(let i=0;i<ids.length;i++){
+            if(signal.aborted)throw new DOMException('Stopped','AbortError');
+            setLiveText('');const article=p.chapters.find(c=>c.id===ids[i]);const label=mode==='batch'?`${i+1}/${ids.length} ${article?.title||''}`:title;
+            setProgress(label);
+            try{
+                const body={expected_revision:p.revision,mode:mode==='new'?'new':'rewrite',prompt,title:mode==='batch'?article?.title||'':title,doc_id:ids[i]||null,reference_ids:refs};
+                const result=streaming?await p.api.stream<AIResult>(prefix+'/stream',body,event=>{if(event.type==='delta')setLiveText(t=>t+(event.text||''));if(event.type==='progress')setProgress(`${label} · 分段 ${event.segment}/${event.segments}`);},signal):await p.api.send<AIResult>(prefix+'/generate','POST',body);
+                generated.push(result);setResults([...generated]);setChosen(new Set(generated.map((r,n)=>r.doc_id||String(n))));
+            }catch(e){if(signal.aborted||mode!=='batch'||['AI_AUTH','AI_BALANCE','AI_NOT_CONFIGURED','REVISION_CONFLICT','FORBIDDEN','AI_ENDPOINT_DENIED'].includes((e as ApiError).code))throw e;failed.push(`${article?.title||ids[i]}：${(e as Error).message}`);setFailures([...failed]);}
+        }
+        setLiveText('');setProgress('');setNotice(`已生成 ${generated.length} 篇候选${failed.length?`，${failed.length} 篇未完成`:''}。文章尚未修改，可保存草稿或核对后采用。`);
+    });}
+    async function saveDraft(){await run(async()=>{const saved=await p.api.send<{draft_id:string;draft_version:number}>(prefix+'/drafts','PUT',{...draftMeta,mode,title,module,prompt,doc_id:mode==='rewrite'?docId:null,reference_ids:refs,document_ids:targets,candidates:results});setDraftMeta(saved);await listDrafts();setNotice('候选草稿已保存，可关闭窗口或刷新后继续。');});}
+    async function restoreDraft(id:string){await run(async()=>{const d=await p.api.get<Draft>(prefix+'/drafts/'+id);setMode(d.mode);setTitle(d.title);setModule(d.module);setPrompt(d.prompt);setDocId(d.doc_id||p.docId||'');setRefs(d.reference_ids);setTargets(d.document_ids);setResults(d.candidates);setActive(0);setChosen(new Set(d.candidates.map((r,n)=>r.doc_id||String(n))));setDraftMeta({draft_id:d.draft_id,draft_version:d.draft_version});setLiveText('');setNotice('草稿已载入。项目已变化时请重新生成，再采用。');});}
+    const result=results[active],stale=results.some(r=>r.expected_revision!==p.revision);
     return <div className="ai-writing">
-        {config?<><p>为当前账户配置 DeepSeek。密钥保存后不会回显，也不会进入项目或导出文件。</p><p className="muted">{p.status?.credential_storage==='windows_credential_manager'?'密钥由 Windows 凭据管理器保存，重启后仍可使用。':'当前环境仅在服务内存中保留密钥，服务重启后需重新填写。'}</p>
-            <form onSubmit={e=>{e.preventDefault();void run(async()=>{const s=await p.api.send<AIStatus>('/ai/config','PUT',{api_key:key,model});setKey('');p.onStatus(s);setNotice('配置已保存，可测试连接。');});}}>
-                <Field label="服务商"><input value="DeepSeek" readOnly/></Field>
-                <Field label="模型名称" hint="默认 deepseek-flash，也可填写该账户可用的其他 DeepSeek 模型名称。"><input required maxLength={100} pattern="[A-Za-z0-9_.-]+" value={model} onChange={e=>setModel(e.target.value)}/></Field>
-                <Field label="API Key"><input type="password" autoComplete="off" required minLength={16} maxLength={256} value={key} placeholder={p.status?.configured?'已配置；填写新密钥可替换':'请输入 API Key'} onChange={e=>setKey(e.target.value)}/></Field>
-                <div className="form-footer"><Button disabled={busy||!key.trim()} kind="primary">保存配置</Button><Button type="button" disabled={busy||!p.status?.configured} onClick={()=>void run(async()=>{await p.api.send('/ai/test','POST',{});setNotice('连接成功。');})}>测试连接</Button><Button type="button" disabled={busy||!p.status?.configured} onClick={()=>void run(async()=>{p.onStatus(await p.api.send<AIStatus>('/ai/config','DELETE',{}));setKey('');setNotice('密钥已移除，AI 写作已停用。');})}>移除密钥</Button></div>
+        {config?<><p>配置当前账户使用的模型服务。密钥保存后不回显，也不进入项目或导出文件。</p><p className="muted">{p.status?.credential_storage==='windows_credential_manager'?'密钥由 Windows 凭据管理器保存，重启后仍可使用。':'当前环境仅在服务内存中保留密钥，重启后需重新填写。'}</p>
+            <form onSubmit={e=>{e.preventDefault();void run(async()=>{const s=await p.api.send<AIStatus>('/ai/config','PUT',{api_key:key,model,provider,base_url:baseUrl});setKey('');p.onStatus(s);setNotice('配置已保存，可测试连接。');});}}>
+                <Field label="服务商"><select value={provider} disabled={busy} onChange={e=>{const v=e.target.value;setProvider(v);setModel(defaults[v].model);setBaseUrl(defaults[v].url);setKey('');}}>{Object.entries(defaults).map(([id,d])=><option key={id} value={id}>{d.name}</option>)}</select></Field>
+                <Field label="模型名称"><input required maxLength={100} pattern="[A-Za-z0-9_./:-]+" value={model} onChange={e=>setModel(e.target.value)}/></Field>
+                {provider==='custom'&&<Field label="API Base URL" hint={`填写基础地址，不包含 /chat/completions。当前允许的主机：${p.status?.custom_hosts?.join('、')||'尚未配置，请联系管理员添加。'}`}><input type="url" required maxLength={2048} value={baseUrl} onChange={e=>setBaseUrl(e.target.value)}/></Field>}
+                <Field label="API Key" hint="同一服务修改模型时可留空沿用密钥；切换服务或地址需重新填写。"><input type="password" autoComplete="off" minLength={16} maxLength={512} value={key} placeholder={p.status?.configured?'已配置，可填写新密钥替换':'请输入 API Key'} onChange={e=>setKey(e.target.value)}/></Field>
+                <div className="form-footer"><Button disabled={busy} kind="primary">保存配置</Button><Button type="button" disabled={busy||!p.status?.configured} onClick={()=>void run(async()=>{await p.api.send('/ai/test','POST',{});setNotice('连接成功。');})}>测试连接</Button><Button type="button" disabled={busy||!p.status?.configured} onClick={()=>void run(async()=>{p.onStatus(await p.api.send<AIStatus>('/ai/config','DELETE',{}));setKey('');setNotice('密钥已移除，AI 写作已停用。');})}>移除密钥</Button></div>
             </form></>:<>
-            <p>{p.kind==='ai-rewrite'?'根据提示词改写当前已保存文章。代码、图片引用、链接目标、变量和组件语法由系统保留。':'填写标题、目录和写作要求，生成一篇新文章。'}</p>
-            <p className="muted">生成时会将提示词{p.kind==='ai-rewrite'?'和文章中可改写的文字':''}发送给 DeepSeek。候选内容采用后才写入项目。</p>
-            {!p.status?.configured&&<p className="notice">尚未配置 API Key，AI 写作不可用。请先打开“AI 配置”。</p>}
-            <form onSubmit={e=>{e.preventDefault();void run(async()=>{setResult(null);const r=await p.api.send<AIResult>(`/projects/${p.projectId}/ai/generate`,'POST',{expected_revision:p.revision,mode:p.kind==='ai-rewrite'?'rewrite':'new',prompt,title,doc_id:p.kind==='ai-rewrite'?p.docId:null});setResult(r);});}}>
-                <Field label="文章标题"><input required maxLength={200} value={title} readOnly={p.kind==='ai-rewrite'||!!result} onChange={e=>setTitle(e.target.value)}/></Field>
-                {p.kind==='ai-new'&&<Field label="所属目录"><select value={module} disabled={busy||!!result} onChange={e=>setModule(e.target.value)}>{[...new Set([...p.modules,'custom'])].map(m=><option key={m} value={m}>{labelModule(m)}</option>)}</select></Field>}
-                <Field label="写作要求" hint="写明目标读者、已有事实、文章结构和语气；缺少的信息会标注为待补充。"><textarea required rows={5} maxLength={8000} disabled={busy} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={p.kind==='ai-rewrite'?'例如：保留原有步骤，改为简洁易懂的操作说明，解释专业术语。':'例如：为首次使用者编写资源申请指南。已知流程：……；包含前提条件、操作步骤和注意事项。'}/></Field>
-                <Button kind="primary" disabled={busy||!p.status?.configured||!prompt.trim()||!title.trim()}>{result?'重新生成':'生成候选文章'}</Button>
+            <details className="ai-drafts" open={p.kind==='ai-drafts'}><summary>我的候选草稿（{drafts.length}）</summary><p className="muted">仅当前账户可见，不影响正式文章。草稿可手动保存，关闭前请保存需要保留的内容。</p>{drafts.map(d=><div className="ai-draft-row" key={d.draft_id}><span>{d.title||'批量改写草稿'} · {d.mode==='batch'?'批量':d.mode==='new'?'新增':'改写'}</span><Button disabled={busy} onClick={()=>void restoreDraft(d.draft_id)}>载入草稿</Button><Button disabled={busy} onClick={()=>void run(async()=>{await p.api.send(prefix+'/drafts/'+d.draft_id,'DELETE',{draft_version:d.draft_version});if(draftMeta?.draft_id===d.draft_id)setDraftMeta(null);await listDrafts();setNotice('草稿已删除。');})}>删除草稿</Button></div>)}</details>
+            <Field label="写作方式"><select value={mode} disabled={busy} onChange={e=>changeMode(e.target.value as Mode)}><option value="new">新增文章</option><option value="rewrite" disabled={!p.docId}>改写当前文章</option><option value="batch">批量改写文章</option></select></Field>
+            <p>{mode==='new'?'填写标题、目录和要求，生成后核对内容再创建文章。':'代码、图片引用、链接目标、变量和组件语法由系统保护，长文章自动分段。'}</p>
+            <p className="muted">生成会将提示词、可改写正文及勾选的参考文章文字发送至{defaults[p.status?.provider||'deepseek']?.name||'配置的模型服务'}。每篇可能分多次调用；停止后不再开始下一篇，已发出的请求仍可能产生费用。</p>
+            {!p.status?.configured&&<p className="notice">尚未配置 API Key，AI 生成不可用。已保存草稿仍可载入。</p>}
+            <form onSubmit={e=>{e.preventDefault();void generate();}}>
+                {mode!=='batch'&&<Field label="文章标题"><input required maxLength={200} value={title} readOnly={mode==='rewrite'||!!results.length} onChange={e=>setTitle(e.target.value)}/></Field>}
+                {mode==='new'&&<Field label="所属目录"><select value={module} disabled={busy||!!results.length} onChange={e=>setModule(e.target.value)}>{[...new Set([...p.modules,'custom'])].map(m=><option key={m} value={m}>{labelModule(m)}</option>)}</select></Field>}
+                {mode==='batch'&&<details open><summary>选择改写文章（{targets.length}/10）</summary><div className="ai-article-choices">{p.chapters.map(c=><label className="check-line" key={c.id}><input type="checkbox" checked={targets.includes(c.id)} disabled={busy||(!targets.includes(c.id)&&targets.length>=10)} onChange={e=>setTargets(v=>e.target.checked?[...v,c.id]:v.filter(id=>id!==c.id))}/>{c.title}</label>)}</div></details>}
+                <details><summary>参考文章（{refs.length}/5）</summary><div className="ai-article-choices">{p.chapters.map(c=><label className="check-line" key={c.id}><input type="checkbox" checked={refs.includes(c.id)} disabled={busy||(!refs.includes(c.id)&&refs.length>=5)} onChange={e=>setRefs(v=>e.target.checked?[...v,c.id]:v.filter(id=>id!==c.id))}/>{c.title}</label>)}</div></details>
+                <Field label="写作要求" hint="说明目标读者、已有事实、结构和语气；缺少信息应标注待补充。"><textarea required rows={5} maxLength={8000} disabled={busy} value={prompt} onChange={e=>setPrompt(e.target.value)}/></Field>
+                <label className="check-line"><input type="checkbox" checked={streaming} disabled={busy} onChange={e=>setStreaming(e.target.checked)}/>流式显示生成过程</label>
+                <div className="form-footer"><Button kind="primary" disabled={busy||!p.status?.configured||!prompt.trim()||(mode==='batch'?!targets.length:!title.trim())}>{results.length?'重新生成':'生成候选文章'}</Button><Button type="button" disabled={busy||(!prompt.trim()&&!results.length)} onClick={()=>void saveDraft()}>保存候选草稿</Button>{busy&&controller.current&&<Button type="button" onClick={()=>controller.current?.abort()}>停止生成</Button>}</div>
             </form>
-            {result&&<section className="ai-result"><h3>候选文章</h3><p className="muted">请核对事实和步骤；可修改候选源码后采用。关闭窗口将放弃候选内容。</p><div className="form-footer"><Button aria-pressed={!preview} disabled={busy} onClick={()=>setPreview(false)}>查看源码</Button><Button aria-pressed={preview} disabled={busy} onClick={()=>setPreview(true)}>预览候选</Button></div>
-                {preview?<div className="preview-document" dangerouslySetInnerHTML={{__html:safeHtml(result.content,'docs/ai.md',{},'/')}}/>:<div className="ai-diff">{p.kind==='ai-rewrite'&&<Field label="原文章"><textarea rows={16} readOnly value={p.source}/></Field>}<Field label="候选内容"><textarea rows={16} disabled={busy} value={result.content} onChange={e=>setResult({...result,content:e.target.value})}/></Field></div>}
-                <Button kind="primary" disabled={busy||!result.content.trim()} onClick={()=>void run(async()=>{if(await p.onApply(result,title,module))p.onClose();})}>{p.kind==='ai-rewrite'?'采用并保存改写':'采用并创建文章'}</Button></section>}
+            {busy&&progress&&<p role="status">{progress}</p>}{busy&&liveText&&<pre className="ai-live" aria-label="生成中的文字">{liveText.replace(/MFKEEP[0-9a-f]*(?:X\d*(?:END)?)?/g,'【保留片段】')}</pre>}
+            {failures.map((failure,i)=><ErrorBox key={i} error={failure}/>)}
+            {result&&<section className="ai-result"><h3>候选文章</h3><p className="muted">候选尚未修改项目。可编辑、保存草稿，核对后采用。</p>{stale&&<p className="notice">项目已变化，候选保留但不可直接采用，请重新生成。</p>}
+                {mode==='batch'&&<div className="ai-candidate-list">{results.map((r,i)=><label className="check-line" key={r.doc_id||i}><input type="checkbox" disabled={busy} checked={chosen.has(r.doc_id||String(i))} onChange={e=>setChosen(v=>{const next=new Set(v),id=r.doc_id||String(i);if(e.target.checked)next.add(id);else next.delete(id);return next;})}/><button type="button" onClick={()=>setActive(i)}>{p.chapters.find(c=>c.id===r.doc_id)?.title||`候选 ${i+1}`}</button></label>)}</div>}
+                <div className="form-footer"><Button aria-pressed={!preview} onClick={()=>setPreview(false)}>查看源码</Button><Button aria-pressed={preview} onClick={()=>setPreview(true)}>预览候选</Button></div>
+                {preview?<div className="preview-document" dangerouslySetInnerHTML={{__html:safeHtml(result.content,'docs/ai.md',{},'/')}}/>:<div className="ai-diff">{mode!=='new'&&<Field label="原文章"><textarea rows={16} readOnly value={result.original_content??p.source}/></Field>}<Field label="候选内容"><textarea rows={16} disabled={busy} value={result.content} onChange={e=>setResults(v=>v.map((r,i)=>i===active?{...r,content:e.target.value}:r))}/></Field></div>}
+                <Button kind="primary" disabled={busy||stale||!result.content.trim()||(mode==='batch'&&!chosen.size)} onClick={()=>void run(async()=>{const success=mode==='batch'?await p.onApplyMany(results.filter((r,i)=>chosen.has(r.doc_id||String(i)))):await p.onApply(result,title,module);if(success)p.onClose();})}>{mode==='batch'?`采用选中的 ${chosen.size} 篇改写`:mode==='rewrite'?'采用并保存改写':'采用并创建文章'}</Button>
+            </section>}
             </>}
         {busy&&<Busy text="正在处理，请稍候…"/>}<ErrorBox error={error}/>{notice&&<p role="status">{notice}</p>}
     </div>;
