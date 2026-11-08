@@ -120,6 +120,32 @@ def create_app(settings=None):
     @router.get('/system/overview')
     def system_overview(actor:Actor)->dict[str,Any]: return service.system_overview(actor)
 
+    @router.get('/word-templates')
+    def word_templates(actor:Actor)->dict[str,Any]: return service.templates.list(actor)
+
+    @router.post('/word-templates',status_code=201)
+    def create_word_template(body:s.CreateWordTemplate,actor:Actor)->dict[str,Any]:
+        return service.templates.create(actor,body.model_dump())
+
+    @router.get('/word-templates/{template_id}/download')
+    def download_word_template(template_id:s.TemplateId,actor:Actor):
+        _,data=service.templates.resolve(template_id)
+        return Response(data,media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            headers={'Content-Disposition':'attachment; filename="word-style-reference.docx"'})
+
+    @router.post('/word-templates/{template_id}/sample')
+    def word_template_sample(template_id:s.TemplateId,actor:Actor):
+        return Response(service.templates.sample(actor,template_id),media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            headers={'Content-Disposition':'attachment; filename="word-template-sample.docx"'})
+
+    @router.put('/word-templates/{template_id}/availability')
+    def word_template_availability(template_id:s.TemplateId,body:s.TemplateAvailability,actor:Actor)->dict[str,Any]:
+        return service.templates.availability(actor,template_id,body.active)
+
+    @router.put('/projects/{project_id}/word-template')
+    def select_word_template(project_id:ProjectId,body:s.WordTemplateSelection,actor:Actor)->s.ProjectResponse:
+        return service.mutate(actor,project_id,body.expected_revision,'word_template',body.template_id)
+
     @router.post('/sources/import/local',status_code=201)
     def import_local(body:s.LocalImport,actor:Actor)->dict[str,Any]:
         return service.import_source(actor,body.display_name,'local',{'directory':body.directory})

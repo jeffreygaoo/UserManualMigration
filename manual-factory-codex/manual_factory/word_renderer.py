@@ -17,12 +17,12 @@ from .overlay import resolve_resource
 from .word_templates import open_template, load_template
 
 
-def render_word(revision, files, target, convert):
+def render_word(revision, files, target, convert, template_data=None):
     if revision['word_template']['renderer_version']==2:
         from .word_renderer_v2 import render_word as render_old
         return render_old(revision,files,target,convert)
-    identity, _ = load_template(revision['word_template'])
-    doc = open_template(identity)
+    identity, _ = load_template(revision['word_template'],template_data)
+    doc = open_template(identity,template_data)
     metadata = revision.get('word_metadata', {})
     delivery=revision.get('delivery',{})
     version_text='；'.join(label+delivery[key] for key,label in (('manual_version','手册版本：'),('release_date','发布日期：'),('platform_version','适用平台版本：')) if delivery.get(key))

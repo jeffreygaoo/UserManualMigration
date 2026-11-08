@@ -181,7 +181,7 @@ def merge(baseline, source_files, project, assets=None, render=True):
                     documents=final, files=checksums(files), variables=project.get("variables", {}), diagnostics=diagnostics,
                     base_url=baseline.get("base_url", "/"))
     from .word_templates import current_template
-    revision['word_template'] = current_template()
+    revision['word_template'] = project.get('word_template') or current_template()
     revision['word_metadata'] = {key:project.get(key,'') for key in ('customer','platform_name')}
     revision['delivery'] = project.get('delivery',{})
     revision["revision_id"] = "rev_" + digest(canonical(revision))[:32]

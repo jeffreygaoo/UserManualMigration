@@ -1,4 +1,7 @@
 const messages: Record<string, string> = {
+    WORD_TEMPLATE_INVALID:'模板格式或样式设置不受支持，请检查文件和填写内容。', WORD_TEMPLATE_LIMIT:'模板文件超过 2 MiB，请缩小文件后再上传。',
+    WORD_TEMPLATE_MISSING:'模板版本不存在或冻结文件缺失，请检查模板存储。', WORD_TEMPLATE_CHANGED:'模板校验失败，已停止生成，请检查模板文件是否被修改。',
+    WORD_TEMPLATE_ARCHIVED:'该模板已停用，请选择其他版本。',
     AI_NOT_CONFIGURED:'请先配置 API Key，再使用 AI 写作。', AI_KEY_INVALID:'API Key 格式不正确，请重新填写。',
     AI_AUTH:'模型服务拒绝了密钥，请检查 API Key 是否有效。', AI_BALANCE:'模型账户余额不足，请充值后重试。',
     AI_RATE_LIMIT:'模型服务请求频繁，请稍后重试。', AI_PROVIDER_ERROR:'模型服务暂时不可用，或模型名称不正确。请检查配置后重试。',

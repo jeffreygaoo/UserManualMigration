@@ -46,6 +46,11 @@ CREATE TABLE IF NOT EXISTS audit_events(
  id TEXT PRIMARY KEY, actor TEXT NOT NULL, project_id TEXT, action TEXT NOT NULL, object_ref TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(state,created_at);
 CREATE INDEX IF NOT EXISTS jobs_project ON jobs(project_id,created_at);
+CREATE TABLE IF NOT EXISTS word_template_versions(
+ id TEXT PRIMARY KEY, family TEXT NOT NULL, version INTEGER NOT NULL, name TEXT NOT NULL,
+ parent_id TEXT, settings TEXT NOT NULL, blob BLOB NOT NULL, sha256 TEXT NOT NULL,
+ created_by TEXT NOT NULL, created_at TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,
+ UNIQUE(family,version));
 """
 
 
