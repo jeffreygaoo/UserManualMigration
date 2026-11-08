@@ -4,6 +4,8 @@
 
 ## 当前实施状态
 
+2026-11-08 已新增可选 AI 写作：配置 DeepSeek 密钥后按提示词新增或改写文章，候选预览后采用；无密钥禁用。使用与验证见 [AI 写作](docs/AI_WRITING.md)。
+
 2026-11-05 已新增 Phase 0 CLI 原型，29 项自动测试通过；已导入 83 篇真实文档并验证源目录不变，完成真实章节 ZIP/DOCX 生成演示。隔离 Docusaurus 构建、Word 视觉验收和远程 Git 服务实测尚未完成，Phase 0 尚未全部验收。
 
 开发使用见 [运行说明](docs/USAGE.md)，验证结果见 [POC 报告](docs/POC_REPORT.md)，技术取舍见 [决策记录](docs/DECISIONS.md)。下文保留原设计基线。

@@ -1,4 +1,11 @@
 const messages: Record<string, string> = {
+    AI_NOT_CONFIGURED:'请先配置 API Key，再使用 AI 写作。', AI_KEY_INVALID:'API Key 格式不正确，请重新填写。',
+    AI_AUTH:'模型服务拒绝了密钥，请检查 API Key 是否有效。', AI_BALANCE:'模型账户余额不足，请充值后重试。',
+    AI_RATE_LIMIT:'模型服务请求频繁，请稍后重试。', AI_PROVIDER_ERROR:'模型服务暂时不可用，或模型名称不正确。请检查配置后重试。',
+    AI_TIMEOUT:'模型响应超时，文章未修改。可缩短要求后重试。', AI_NETWORK:'无法连接模型服务，请检查网络。',
+    AI_BUSY:'已有 AI 请求正在执行，请等待完成后再试。', AI_OUTPUT_INVALID:'生成结果为空、不完整或格式不正确，请缩短要求后重新生成。',
+    AI_STRUCTURE_CHANGED:'模型改动了受保护语法，结果未采用。请简化要求后重新生成。',
+    AI_INPUT_LIMIT:'文章过长，暂不能整篇改写。', AI_CREDENTIAL_STORE:'无法访问系统凭据管理器，请检查当前 Windows 用户环境。',
     UNAUTHORIZED: '访问凭证无效或已过期，请重新连接。', FORBIDDEN: '当前账户没有执行此操作的权限。', NOT_FOUND: '内容不存在，或你没有访问权限。',
     REVISION_CONFLICT: '其他操作已更新项目。你的修改仍保留，请先重新载入服务器版本，再决定如何合并。',
     PATH_DENIED: '该目录不在管理员允许导入的范围内。', SOURCE_MISSING: '运行服务的电脑上找不到这个目录。',

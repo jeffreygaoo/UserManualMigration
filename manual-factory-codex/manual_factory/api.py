@@ -90,6 +90,28 @@ def create_app(settings=None):
     @router.get('/me')
     def me(actor:Actor)->dict[str,str]: return {'id':actor.id,'role':actor.role}
 
+    @router.get('/ai/config')
+    def ai_config(actor:Actor)->dict[str,Any]: return service.ai.status(actor)
+
+    @router.put('/ai/config')
+    def configure_ai(body:s.AIConfig,actor:Actor)->dict[str,Any]:
+        service.require_role(actor,'admin','editor')
+        return service.ai.configure(actor,body.api_key,body.model)
+
+    @router.delete('/ai/config')
+    def clear_ai(actor:Actor)->dict[str,Any]:
+        service.require_role(actor,'admin','editor')
+        return service.ai.clear(actor)
+
+    @router.post('/ai/test')
+    def test_ai(actor:Actor)->dict[str,Any]:
+        service.require_role(actor,'admin','editor')
+        return service.ai.generate(actor,'',test=True)
+
+    @router.post('/projects/{project_id}/ai/generate')
+    def generate_ai(project_id:ProjectId,body:s.AIGenerate,actor:Actor)->dict[str,Any]:
+        return service.ai_generate(actor,project_id,body.model_dump())
+
     @router.get('/system/storage')
     def storage_status(actor:Actor)->dict[str,int]:
         service.require_role(actor,'admin')
