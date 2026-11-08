@@ -24,7 +24,7 @@ def encode(value):
 
 
 def check_secret(value):
-    if re.search(r"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----|(?:ghp_|github_pat_)[A-Za-z0-9_]{20,}", encode(value)):
+    if re.search(r"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----|(?:ghp_|github_pat_)[A-Za-z0-9_]{20,}|\bsk-[A-Za-z0-9_-]{16,}", encode(value)):
         raise FactoryError("SECRET_DETECTED", "Potential credential detected; operation rejected")
 
 
@@ -33,6 +33,35 @@ class Service:
         self.settings = settings
         self.db = Database(settings.storage)
         self.capacity = Capacity(settings)
+        from .ai_writing import AIWriting
+        self.ai = AIWriting(settings.storage)
+
+    def ai_generate(self, actor, project_id, values):
+        with self.db.read() as con:
+            project = self._project(con, project_id, actor, write=True)
+            if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Project archived')
+            if project['edit_version']!=values['expected_revision']:
+                raise FactoryError('REVISION_CONFLICT','Project changed; reload before generating')
+        source = None
+        if values['mode']=='rewrite':
+            if not values.get('doc_id'): raise FactoryError('INPUT_INVALID','Select an article to rewrite')
+            document = self.document(actor, project_id, values['doc_id'])
+            if document['removed']: raise FactoryError('DOCUMENT_UNKNOWN','Article is outside the delivery scope')
+            if document['edit_version']!=values['expected_revision']:
+                raise FactoryError('REVISION_CONFLICT','Article changed; reload before generating')
+            source = document['draft_content']
+        elif values.get('doc_id'):
+            raise FactoryError('INPUT_INVALID','New article generation cannot target an existing document')
+        check_secret([values['prompt'],values['title']])
+        if re.search(r'\bsk-[A-Za-z0-9_-]{16,}',values['prompt']+(source or '')):
+            raise FactoryError('SECRET_DETECTED','Remove credentials from the prompt or article')
+        result = self.ai.generate(actor, values['prompt'], values['title'], source)
+        # Never keep a database transaction open across a remote model request.
+        with self.db.read() as con:
+            current = self._project(con,project_id,actor,write=True)
+            if current['edit_version']!=values['expected_revision'] or current['status']=='archived':
+                raise FactoryError('REVISION_CONFLICT','Project changed during generation; regenerate from the latest article')
+        return dict(result, expected_revision=values['expected_revision'], doc_id=values.get('doc_id'))
 
     @staticmethod
     def require_role(actor, *roles):

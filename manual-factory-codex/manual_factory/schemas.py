@@ -38,6 +38,18 @@ class EditDocument(Versioned):
     content: Annotated[str, Field(max_length=1024*1024)]
 
 
+class AIConfig(Input):
+    api_key: Annotated[str, Field(min_length=16, max_length=256, repr=False)]
+    model: Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_.-]{1,100}$')] = 'deepseek-flash'
+
+
+class AIGenerate(Versioned):
+    mode: Literal['new','rewrite']
+    prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
+    title: Annotated[str, Field(max_length=200)] = ''
+    doc_id: DocId | None = None
+
+
 class Delivery(Versioned):
     manual_version: Annotated[str, Field(max_length=80)] = ''
     release_date: Annotated[str, StringConstraints(pattern=r'^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$')] = ''
