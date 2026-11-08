@@ -14,10 +14,10 @@ def all_drafts(baseline,config):
         identifier=op['doc_id']
         if op['op']=='ADD':
             meta,body=frontmatter(op['content'])
-            documents[identifier]=dict(id=identifier,file=op['file'],title=meta.get('title','新增章节'),body=body)
+            documents[identifier]=dict(id=identifier,file=op['file'],title=meta.get('title','新增章节'),body=body,meta=meta)
         elif op['op']=='OVERRIDE':
             meta,body=frontmatter(op['content'])
-            documents[identifier]={**documents[identifier],'body':body,'title':meta.get('title',documents[identifier]['title'])}
+            documents[identifier]={**documents[identifier],'body':body,'title':meta.get('title',documents[identifier]['title']),'meta':{**documents[identifier].get('meta',{}),**meta}}
         elif op['op']=='RESTORE' and identifier in originals: documents[identifier]=dict(originals[identifier])
     return list(documents.values())
 

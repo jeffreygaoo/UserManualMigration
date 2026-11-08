@@ -1,3 +1,4 @@
+import ImageCleanup from './ImageCleanup';
 import { useEffect, useState } from 'react';
 import { ImagePlus, RotateCcw, Search } from 'lucide-react';
 import { Api } from './api';
@@ -21,13 +22,15 @@ function Thumbnail({ api, project, asset, standard = false, onOpen }: {
         URL.revokeObjectURL(object); }; }, [api, project, asset.id, checksum, original, attempt]);
     return <div className="image-thumbnail">{error ? <div className="image-load-error"><span role="status">{error}</span><button type="button" onClick={()=>setAttempt(n=>n+1)}>重试图片</button></div> : url ? <button className="thumbnail-open" type="button" aria-label={`${standard ? '放大标准图片' : '放大项目图片'} ${asset.resource}`} title="点击放大预览" onClick={onOpen}><img alt={standard ? '标准截图' : '项目截图'} src={url} onError={()=>setError('图片预览显示失败，请重试。')}/><span>点击放大</span></button> : <span>正在加载图片…</span>}</div>;
 }
-export default function Images({ api, project, assets, disabled, onReplace, onRestore, version, currentId }: {
+export default function Images({ api, project, assets, disabled, onReplace, onRestore, version, currentId, onSelect, onCleanup }: {
     api: Api;
     project: string;
     assets: ImageAsset[];
     disabled: boolean;
     version: number;
     currentId?: string;
+    onSelect?: (asset:ImageAsset)=>Promise<void>;
+    onCleanup: (payload:object)=>Promise<boolean>;
     onReplace: (asset: ImageAsset, file: File) => Promise<void>;
     onRestore: (asset: ImageAsset) => Promise<void>;
 }) {
@@ -50,6 +53,6 @@ export default function Images({ api, project, assets, disabled, onReplace, onRe
         {!!currentId&&<Button disabled={!usage||!chapters.has(currentId)} onClick={()=>{setDirectory('all');setChapter(currentId);setQuery('');setLimit(8);}}>只看当前文章</Button>}
         {!usage&&!usageError&&<p role="status">正在读取文章图片引用…</p>}<ErrorBox error={usageError}/>{usageError&&<Button onClick={()=>setReload(n=>n+1)}>重试文章筛选</Button>}
         {usage&&<p className="muted">共 {filtered.length} 张资源。引用关系来自已保存文章；动态图片表达式可能无法识别。</p>}
-        {!filtered.length ? <Empty title="没有匹配的图片">请尝试其他文章、目录或搜索条件。</Empty> : <div className="image-grid">{filtered.slice(0, limit).map(asset => <article className="image-card" key={asset.id}><div className="image-pair">{!asset.is_project_asset && <div><small>标准截图</small><Thumbnail api={api} project={project} asset={asset} standard onOpen={()=>setPreview({asset,standard:true})}/></div>}<div><small>{asset.is_project_asset ? '项目上传图片' : asset.override_id ? '项目替换图' : '沿用标准'}</small><Thumbnail api={api} project={project} asset={asset} onOpen={()=>setPreview({asset,standard:false})}/></div></div><p title={asset.resource}>{asset.resource}</p>{usage&&<div className="image-article-refs"><small>引用文章：</small>{(usage.by_resource[asset.resource]||[]).length?(usage.by_resource[asset.resource]||[]).map(id=><button type="button" key={id} onClick={()=>{setDirectory('all');setChapter(id);setLimit(8);}}>{chapters.get(id)?.title}{chapters.get(id)?.included?'':'（未纳入交付）'}</button>):<small>未被文章引用</small>}</div>}<div className="image-actions"><label className={`button ${disabled ? 'disabled' : ''}`}><ImagePlus size={15}/>选择替换图片<input aria-label={`替换 ${asset.resource}`} type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={disabled} onChange={e => { const file = e.target.files?.[0]; if (file)
-        void onReplace(asset, file); e.target.value = ''; }}/></label>{asset.override_id && !asset.is_project_asset && <Button disabled={disabled} onClick={() => void onRestore(asset)}><RotateCcw size={14}/>恢复标准</Button>}</div></article>)}</div>}{filtered.length > limit && <Button onClick={() => setLimit(v => v + 8)}>继续加载（还有 {filtered.length - limit} 张）</Button>}{preview&&<ImagePreview api={api} project={project} asset={preview.asset} standard={preview.standard} onClose={()=>setPreview(null)}/>}</div>;
+        {!onSelect&&<ImageCleanup api={api} project={project} version={version} disabled={disabled} apply={onCleanup}/>}{!filtered.length ? <Empty title="没有匹配的图片">请尝试其他文章、目录或搜索条件。</Empty> : <div className="image-grid">{filtered.slice(0, limit).map(asset => <article className="image-card" key={asset.id}><div className="image-pair">{!asset.is_project_asset && <div><small>标准截图</small><Thumbnail api={api} project={project} asset={asset} standard onOpen={()=>setPreview({asset,standard:true})}/></div>}<div><small>{asset.is_project_asset ? '项目上传图片' : asset.override_id ? '项目替换图' : '沿用标准'}</small><Thumbnail api={api} project={project} asset={asset} onOpen={()=>setPreview({asset,standard:false})}/></div></div><p title={asset.resource}>{asset.resource}</p>{usage&&<div className="image-article-refs"><small>引用文章：</small>{(usage.by_resource[asset.resource]||[]).length?(usage.by_resource[asset.resource]||[]).map(id=><button type="button" key={id} onClick={()=>{setDirectory('all');setChapter(id);setLimit(8);}}>{chapters.get(id)?.title}{chapters.get(id)?.included?'':'（未纳入交付）'}</button>):<small>未被文章引用</small>}</div>}<div className="image-actions">{onSelect&&<Button disabled={disabled} kind="primary" onClick={()=>void onSelect(asset)}>插入这张图片</Button>}{!onSelect&&<label className={`button ${disabled ? 'disabled' : ''}`}><ImagePlus size={15}/>选择替换图片<input aria-label={`替换 ${asset.resource}`} type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={disabled} onChange={e => { const file = e.target.files?.[0]; if (file)
+        void onReplace(asset, file); e.target.value = ''; }}/></label>}{!onSelect && asset.override_id && !asset.is_project_asset && <Button disabled={disabled} onClick={() => void onRestore(asset)}><RotateCcw size={14}/>恢复标准</Button>}</div></article>)}</div>}{filtered.length > limit && <Button onClick={() => setLimit(v => v + 8)}>继续加载（还有 {filtered.length - limit} 张）</Button>} {preview&&<ImagePreview catalog={assets} api={api} project={project} asset={preview.asset} standard={preview.standard} onClose={()=>setPreview(null)}/>}</div>;
 }

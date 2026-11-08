@@ -35,6 +35,7 @@ export function safeHtml(text: string, file: string, images: Record<string, stri
             const original = node.getAttribute('src') || '';
             const key = resourceFor(file, original, base);
             const src = key ? images[key] : null;
+            if(key)node.setAttribute('data-image-resource',key);
             node.removeAttribute('srcset');
             if (src?.startsWith('blob:'))
                 node.setAttribute('src', src);

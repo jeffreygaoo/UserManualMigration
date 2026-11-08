@@ -99,6 +99,7 @@ export type ImageAsset = {
     standard_checksum: string | null;
     override_id: string | null;
     is_project_asset?: boolean;
+    original_candidate_id?: string | null;
 };
 export type UploadedImage = { asset_id: string; resource: string; url: string; checksum: string; edit_version: number };
 export type Artifact = {

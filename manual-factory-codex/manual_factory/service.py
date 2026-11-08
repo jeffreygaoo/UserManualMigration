@@ -322,6 +322,42 @@ class Service:
                 usage.setdefault(resource,[]).append(document['id'])
         return dict(edit_version=project['edit_version'],chapters=chapters,by_resource=usage)
 
+    def image_reference(self,actor,project_id,image_id,doc_id,expected):
+        from urllib.parse import quote
+        import posixpath
+        with self.db.read(snapshot=True) as con:
+            project=self._project(con,project_id,actor,True)
+            if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Project archived')
+            if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; reload images')
+            _,revision,_=self._merge(con,project)
+            document=next((d for d in revision['documents'] if d['id']==doc_id),None)
+            record=next((a for a in self._asset_catalog(con,project) if a['id']==image_id),None)
+            if not document or not record: raise FactoryError('NOT_FOUND','Image or article unavailable')
+            resource=record['resource']
+            url=revision.get('base_url','/').rstrip('/')+'/'+resource[7:] if resource.startswith('static/') else posixpath.relpath(resource,posixpath.dirname(document['file']))
+            return dict(asset_id=record['override_id'] or record['id'],resource=resource,url=quote(url,safe='/@-_.~'),checksum=record['checksum'],edit_version=expected)
+
+    def cleanup_images(self,actor,project_id,expected,resources=None):
+        from .image_cleanup import cleanup_plan
+        # A write transaction makes preview validation and removal indivisible.
+        with self.db.transaction() as con:
+            project=self._project(con,project_id,actor,True)
+            if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Project archived')
+            if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; preview cleanup again')
+            baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
+            records={r['resource']:dict(r) for r in con.execute('SELECT a.resource,length(a.blob) AS bytes FROM assets a JOIN asset_overrides o ON a.id=o.asset_id WHERE o.project_id=?',(project_id,))}
+            report=cleanup_plan(baseline,files,project['config'],records)
+            if resources is None: return dict(report,edit_version=expected)
+            chosen=set(resources)
+            if not chosen or chosen-{r['resource'] for r in report['candidates']}:
+                raise FactoryError('IMAGE_CLEANUP_BLOCKED','Only unused registered project images can be removed')
+            config=project['config'];config['project_assets']=[r for r in config.get('project_assets',[]) if r not in chosen]
+            for resource in chosen: con.execute('DELETE FROM asset_overrides WHERE project_id=? AND resource=?',(project_id,resource))
+            project['config']=config;self._merge(con,project)
+            con.execute('UPDATE projects SET config=?,edit_version=edit_version+1,updated_at=? WHERE id=?',(encode(config),now(),project_id))
+            audit(con,actor.id,project_id,'images.cleanup',project_id)
+        return dict(removed_count=len(chosen),history_preserved=True,physical_bytes_reclaimed=0,edit_version=expected+1)
+
     def asset_catalog(self,actor,project_id):
         with self.db.read(snapshot=True) as con:
             project=self._project(con,project_id,actor)
@@ -339,6 +375,10 @@ class Service:
             if not record: raise FactoryError('ASSET_CHANGED','Project image is missing')
             catalog.append(dict(id='image_'+digest((project['baseline_id']+'|'+resource).encode())[:32],resource=resource,
                                 checksum=record['checksum'],standard_checksum=None,override_id=record['id'],is_project_asset=True))
+        paths={a['resource']:a['id'] for a in catalog}
+        for asset in catalog:
+            candidate=re.sub(r'_thumb(?=\.[^.]+$)','',asset['resource'],flags=re.I)
+            asset['original_candidate_id']=paths.get(candidate) if candidate!=asset['resource'] else None
         return catalog
 
     def asset_content(self,actor,project_id,image_id,standard=False,full=False):
