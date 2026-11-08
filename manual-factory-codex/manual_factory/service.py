@@ -35,6 +35,8 @@ class Service:
         self.capacity = Capacity(settings)
         from .ai_writing import AIWriting
         self.ai = AIWriting(settings.storage)
+        from .template_manager import TemplateManager
+        self.templates = TemplateManager(self)
 
     def ai_generate(self, actor, project_id, values):
         with self.db.read() as con:
@@ -88,6 +90,10 @@ class Service:
     def _merge(self, con, project):
         baseline, files = read_snapshot(self.settings.storage, project['baseline_id'])
         config = {**project['config'], 'customer':project['customer'], 'platform_name':project['platform_name']}
+        if config.get('word_template'):
+            from .word_templates import load_template
+            _,template_data=self.templates.resolve(config['word_template']['id'],con)
+            load_template(config['word_template'],template_data)
         revision, files = merge(baseline, files, config, self._assets(con, project['id']))
         return baseline, revision, files
 
@@ -212,6 +218,11 @@ class Service:
                 if any(any(ord(c)<32 for c in text) for text in value.values()):
                     raise FactoryError('DELIVERY_INVALID','Delivery fields must be single-line text')
                 config['delivery']=value
+            elif kind == 'word_template':
+                identity,_=self.templates.resolve(value,con)
+                row=con.execute('SELECT active FROM word_template_versions WHERE id=?',(value,)).fetchone()
+                if row and not row['active']:raise FactoryError('WORD_TEMPLATE_ARCHIVED','This template is unavailable for new selections')
+                config['word_template']=identity
             if len(config['operations'])>5000: raise FactoryError('OPERATION_LIMIT','Project has reached the operation limit')
             project['config'] = config
             self._merge(con,project)  # Reject unknown identities, collisions and invalid variables before commit.
@@ -556,6 +567,10 @@ class Service:
             with tempfile.TemporaryDirectory(dir=directory,prefix='freeze-') as tmp:
                 stage=Path(tmp)/'snapshot'; stage.mkdir()
                 atomic_json(stage/'revision.json',revision)
+                if revision.get('word_template',{}).get('id','').startswith('wt_'):
+                    identity,template_data=self.templates.resolve(revision['word_template']['id'],con)
+                    if identity!=revision['word_template']:raise FactoryError('WORD_TEMPLATE_CHANGED','Selected template changed')
+                    (stage/'word-template.docx').write_bytes(template_data)
                 with zipfile.ZipFile(stage/'files.zip','w',zipfile.ZIP_DEFLATED) as z:
                     for key,data in sorted(files.items()): z.writestr(key,data)
                 publish_directory(stage,directory/snapshot_id)

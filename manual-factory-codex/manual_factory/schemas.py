@@ -50,6 +50,49 @@ class AIGenerate(Versioned):
     doc_id: DocId | None = None
 
 
+TemplateId = Annotated[str,StringConstraints(pattern=r'^(manual-zh-v[1-9][0-9]*|wt_[0-9a-f]{32})$')]
+FontName = Annotated[str,StringConstraints(pattern=r'^[^\x00-\x1f<>]{1,80}$')]
+
+
+class WordStyle(Input):
+    font: FontName
+    latin_font: FontName
+    size: Annotated[float,Field(ge=8,le=36)]
+    bold: bool
+    color: Annotated[str,StringConstraints(pattern=r'^[0-9A-Fa-f]{6}$')]
+    space_after: Annotated[float,Field(ge=0,le=36)]
+    line_spacing: Annotated[float,Field(ge=1,le=2.5)]
+
+
+class WordPage(Input):
+    width: Annotated[float,Field(ge=18,le=32)]
+    height: Annotated[float,Field(ge=18,le=45)]
+    top: Annotated[float,Field(ge=.5,le=5)]
+    bottom: Annotated[float,Field(ge=.5,le=5)]
+    left: Annotated[float,Field(ge=.5,le=5)]
+    right: Annotated[float,Field(ge=.5,le=5)]
+
+
+class WordSettings(Input):
+    page: WordPage
+    styles: dict[str,WordStyle]
+
+
+class CreateWordTemplate(Input):
+    name: Name
+    parent_id: TemplateId | None = None
+    settings: WordSettings | None = None
+    data_base64: Annotated[str,Field(max_length=2796204)] | None = None
+
+
+class WordTemplateSelection(Versioned):
+    template_id: TemplateId
+
+
+class TemplateAvailability(Input):
+    active: bool
+
+
 class Delivery(Versioned):
     manual_version: Annotated[str, Field(max_length=80)] = ''
     release_date: Annotated[str, StringConstraints(pattern=r'^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$')] = ''
@@ -158,6 +201,7 @@ class ErrorResponse(BaseModel):
 
 
 class ProjectConfig(BaseModel):
+    word_template: dict[str,Any] | None = None
     routes: dict[str,str] = Field(default_factory=dict)
     route_aliases: dict[str,str] = Field(default_factory=dict)
     replacement_undo: dict[str,Any] | None = None

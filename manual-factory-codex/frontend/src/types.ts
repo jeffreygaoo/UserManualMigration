@@ -20,6 +20,7 @@ export type Project = {
     updated_at: string;
     can_write: boolean;
     config: {
+        word_template?: {id:string;sha256:string;renderer_version:number}|null;
         name: string;
         baseline_id: string;
         variables: Record<string, string>;

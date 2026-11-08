@@ -12,8 +12,13 @@ CURRENT = 'manual-zh-v3'
 RENDERER = 3
 
 
-def load_template(identity=None):
+def load_template(identity=None, data=None):
     identifier = (identity or {}).get('id', CURRENT)
+    if re.fullmatch(r'wt_[0-9a-f]{32}',identifier):
+        if data is None: raise FactoryError('WORD_TEMPLATE_MISSING','Frozen custom Word template is unavailable')
+        actual={'id':identifier,'sha256':digest(data),'renderer_version':RENDERER}
+        if actual!=identity: raise FactoryError('WORD_TEMPLATE_CHANGED','Custom Word template checksum changed')
+        return actual,data
     if not re.fullmatch(r'manual-zh-v[1-9][0-9]*', identifier):
         raise FactoryError('WORD_TEMPLATE_INVALID', 'Unknown Word template identifier')
     try:
@@ -32,7 +37,7 @@ def current_template():
     return load_template()[0]
 
 
-def open_template(identity):
+def open_template(identity, data=None):
     from docx import Document
-    _, data = load_template(identity)
+    _, data = load_template(identity,data)
     return Document(io.BytesIO(data))
