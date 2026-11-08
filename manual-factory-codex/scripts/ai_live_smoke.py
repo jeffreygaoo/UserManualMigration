@@ -21,15 +21,18 @@ def main():
             ai.configure(actor,key,'deepseek-flash')
             key=None
             connected=ai.generate(actor,'',test=True)['connected']
-            new=ai.generate(actor,'已知事实：用户在文章编辑页修改正文，点击保存。仅根据事实写一个简短步骤说明。',title='编辑文章')
+            new_events=[]
+            new=ai.generate(actor,'已知事实：用户在文章编辑页修改正文，点击保存。仅根据事实写一个简短步骤说明。',title='编辑文章',on_event=new_events.append)
             source='---\ntitle: 编辑文章\nslug: /editor\n---\n\n用户在文章编辑页修改正文，然后点击保存。\n\n![截图](/img/editor.png)\n\n<Note>保存后检查正文。</Note>\n\n```text\n示例内容\n```\n'
-            rewritten=ai.generate(actor,'将正文改写为清晰简洁的操作步骤。所有 MFKEEP 占位符逐个原样保留且顺序不变。',title='编辑文章',source=source)
+            rewrite_events=[]
+            rewritten=ai.generate(actor,'将正文改写为清晰简洁的操作步骤。所有 MFKEEP 占位符逐个原样保留且顺序不变。',title='编辑文章',source=source,on_event=rewrite_events.append)
             assert frontmatter(source)[0]==frontmatter(rewritten['content'])[0]
             for fragment in ['![截图](/img/editor.png)','<Note>','</Note>','```text\n示例内容\n```']:
                 assert fragment in rewritten['content']
             print(json.dumps(dict(connection=connected,new_article=bool(new['content']),rewrite=True,
                 protected_fragments_preserved=True,model=new['model'],new_characters=len(new['content']),
-                rewrite_characters=len(rewritten['content'])),ensure_ascii=False))
+                rewrite_characters=len(rewritten['content']),streaming=True,
+                delta_events=sum(e['type']=='delta' for e in new_events+rewrite_events)),ensure_ascii=False))
         finally:
             ai.clear(actor)
             print('Temporary credential removed')

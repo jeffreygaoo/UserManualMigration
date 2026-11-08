@@ -39,8 +39,10 @@ class EditDocument(Versioned):
 
 
 class AIConfig(Input):
-    api_key: Annotated[str, Field(min_length=16, max_length=256, repr=False)]
-    model: Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_.-]{1,100}$')] = 'deepseek-flash'
+    api_key: Annotated[str, Field(max_length=512, repr=False)] = ''
+    model: Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_./:-]{1,100}$')] = 'deepseek-flash'
+    provider: Literal['deepseek','qwen','custom'] = 'deepseek'
+    base_url: Annotated[str,Field(max_length=2048)] = ''
 
 
 class AIGenerate(Versioned):
@@ -48,6 +50,38 @@ class AIGenerate(Versioned):
     prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
     title: Annotated[str, Field(max_length=200)] = ''
     doc_id: DocId | None = None
+    reference_ids: Annotated[list[DocId],Field(max_length=5)] = []
+
+
+class AICandidate(Input):
+    doc_id: DocId | None = None
+    content: Annotated[str,Field(min_length=1,max_length=1024*1024)]
+    expected_revision: Annotated[int,Field(ge=1)]
+    model: Annotated[str,Field(max_length=100)] = ''
+    provider: Annotated[str,Field(max_length=40)] = ''
+    segments: Annotated[int,Field(ge=1,le=20)] = 1
+    original_content: Annotated[str,Field(max_length=1024*1024)] = ''
+
+
+class AIBatchApply(Versioned):
+    candidates: Annotated[list[AICandidate],Field(min_length=1,max_length=10)]
+
+
+class AIDraftSave(Input):
+    draft_id: Annotated[str,StringConstraints(pattern=r'^aid_[0-9a-f]{32}$')] | None = None
+    draft_version: Annotated[int,Field(ge=1)] | None = None
+    mode: Literal['new','rewrite','batch']
+    title: Annotated[str,Field(max_length=200)] = ''
+    module: Annotated[str,Field(max_length=500)] = 'custom'
+    prompt: Annotated[str,Field(max_length=8000)] = ''
+    doc_id: DocId | None = None
+    reference_ids: Annotated[list[DocId],Field(max_length=5)] = []
+    document_ids: Annotated[list[DocId],Field(max_length=10)] = []
+    candidates: Annotated[list[AICandidate],Field(max_length=10)] = []
+
+
+class AIDraftDelete(Input):
+    draft_version: Annotated[int,Field(ge=1)]
 
 
 TemplateId = Annotated[str,StringConstraints(pattern=r'^(manual-zh-v[1-9][0-9]*|wt_[0-9a-f]{32})$')]

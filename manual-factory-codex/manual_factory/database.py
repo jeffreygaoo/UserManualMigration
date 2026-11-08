@@ -51,6 +51,10 @@ CREATE TABLE IF NOT EXISTS word_template_versions(
  parent_id TEXT, settings TEXT NOT NULL, blob BLOB NOT NULL, sha256 TEXT NOT NULL,
  created_by TEXT NOT NULL, created_at TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,
  UNIQUE(family,version));
+CREATE TABLE IF NOT EXISTS ai_drafts(
+ id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), actor TEXT NOT NULL,
+ payload TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ai_drafts_owner ON ai_drafts(project_id,actor);
 """
 
 
