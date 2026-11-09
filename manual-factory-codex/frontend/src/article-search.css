@@ -8,5 +8,11 @@
 ::highlight(article-search-current){background:#f8b850;color:#162c20;text-decoration:underline}
 .source-editor textarea::selection{background:#f8b850;color:#162c20}
 .article-search-body{min-width:0}
+.source-input-shell{position:relative;margin-top:12px;background:#fbfcf8;border-radius:6px}
+.source-editor .source-input-shell textarea{position:relative;z-index:1;display:block;margin:0;background:transparent;caret-color:#243d2c}
+.source-search-highlights{position:absolute;z-index:0;overflow:hidden;pointer-events:none;border-radius:4px}
+.source-search-text{box-sizing:border-box;white-space:pre-wrap;overflow-wrap:break-word;color:transparent;transform-origin:top left}
+.source-search-text mark{padding:0;margin:0;border:0;font:inherit;letter-spacing:inherit;word-spacing:inherit;color:transparent;background:#fff0a3}
+.source-search-text mark.source-search-current{background:#f8b850}
 @supports(overflow:clip){.editor-page .workbench{overflow:clip}}
 @media(max-width:640px){.article-search{margin:0 12px 12px}.article-search>label:first-child{flex-basis:100%}}
