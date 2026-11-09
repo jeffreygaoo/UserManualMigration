@@ -113,6 +113,7 @@ export type Artifact = {
     } | null;
 };
 export type Job = {
+    result?: {deletion?: {cleanup_pending: boolean}} | null;
     id: string;
     project_id: string;
     revision_id: string;

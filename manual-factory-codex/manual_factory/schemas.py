@@ -41,6 +41,15 @@ class GitServerSave(Input):
     expected_version: Annotated[int,Field(ge=0)] = 0
 
 
+class DeliveryDeletionPreview(Input):
+    job_ids: Annotated[list[Annotated[str,StringConstraints(pattern=r'^job_[0-9a-f]{32}$')]],Field(min_length=1,max_length=100)]
+
+
+class DeliveryDeletionApply(DeliveryDeletionPreview):
+    confirmation: Annotated[str,Field(max_length=100)]
+    plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]
+
+
 class CreateProject(Input):
     name: Name
     baseline_id: BaselineId
@@ -287,7 +296,7 @@ class ProjectResponse(BaseModel):
 class ArtifactResponse(BaseModel):
     job_id: str
     kind: Literal['zip','docx']
-    state: Literal['queued','running','succeeded','failed','expired']
+    state: Literal['queued','running','succeeded','failed','expired','deleted']
     checksum: str|None = None
     error: ErrorDetail|None = None
 
@@ -297,7 +306,7 @@ class JobResponse(BaseModel):
     project_id: str
     revision_id: str
     outputs: list[Literal['zip','docx']]
-    state: Literal['queued','running','succeeded','partial_success','failed']
+    state: Literal['queued','running','succeeded','partial_success','failed','deleted']
     parent_id: str|None = None
     result: dict[str,Any]|None = None
     error: ErrorDetail|None = None
