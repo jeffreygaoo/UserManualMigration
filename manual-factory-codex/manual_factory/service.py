@@ -391,7 +391,7 @@ class Service:
             record=next((a for a in self._asset_catalog(con,project) if a['id']==image_id),None)
             if not document or not record: raise FactoryError('NOT_FOUND','Image or article unavailable')
             resource=record['resource']
-            url=revision.get('base_url','/').rstrip('/')+'/'+resource[7:] if resource.startswith('static/') else posixpath.relpath(resource,posixpath.dirname(document['file']))
+            url='/'+resource[7:] if resource.startswith('static/') else posixpath.relpath(resource,posixpath.dirname(document['file']))
             return dict(asset_id=record['override_id'] or record['id'],resource=resource,url=quote(url,safe='/@-_.~'),checksum=record['checksum'],edit_version=expected)
 
     def cleanup_images(self,actor,project_id,expected,resources=None):
@@ -516,7 +516,7 @@ class Service:
                 con.execute('INSERT INTO asset_overrides VALUES(?,?,?)',(project_id,resource,asset_id))
                 con.execute('UPDATE projects SET config=?,edit_version=edit_version+1,updated_at=? WHERE id=?',(encode(config),now(),project_id))
                 audit(con,actor.id,project_id,'asset.upload',asset_id)
-            return dict(asset_id=asset_id,resource=resource,url=baseline.get('base_url','/').rstrip('/')+'/'+resource[len('static/'):],
+            return dict(asset_id=asset_id,resource=resource,url='/'+resource[len('static/'):],
                         checksum=digest(data),edit_version=expected+1)
 
     def upload_asset(self, actor, project_id, expected, resource, encoded):

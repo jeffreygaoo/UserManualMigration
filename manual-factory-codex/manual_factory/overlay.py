@@ -109,8 +109,13 @@ def merge(baseline, source_files, project, assets=None, render=True):
         if docs[identifier]['slug']!=slug and docs[identifier]['state'] not in ('removed','added'): docs[identifier]['state']='overridden'
         docs[identifier]['slug']=validate_slug(slug);docs[identifier]['meta']['slug']=validate_slug(slug)
     targets={identifier:d['slug'] for identifier,d in docs.items()}
+    from .static_links import normalize_static_links
     for document in docs.values():
         body=rewrite_links(document['body'],project.get('route_aliases',{}),targets,baseline.get('base_url','/'))
+        normalized=normalize_static_links(body,baseline.get('base_url','/'),set(source_files)|set(assets or {})) if render else body
+        if normalized!=body:
+            diagnostics.append(diagnostic('STATIC_LINK_NORMALIZED','Removed deployment baseUrl from Markdown static asset links','WARNING',document['file']))
+        body=normalized
         if body!=document['body'] and document['state'] not in ('removed','added'): document['state']='overridden'
         document['body']=body
     excluded=set(project.get('excluded_document_ids',[]))

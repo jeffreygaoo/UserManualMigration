@@ -16,10 +16,13 @@ p.add_argument('--work',type=Path,required=True)
 p.add_argument('--node',required=True)
 p.add_argument('--node-packages',required=True)
 p.add_argument('--playwright-module',required=True)
+p.add_argument('--base-url',choices=['/','/help/'],default='/')
 p.add_argument('--scenario',choices=['workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements','private-git','git-servers','delivery-deletion'],default='workbench')
 a=p.parse_args()
 if a.work.exists(): raise SystemExit('Choose a new browser-test work directory')
 a.work=a.work.resolve(); source=fixture(a.work/'source')
+config=source/'docusaurus.config.js'
+config.write_text(config.read_text().replace("baseUrl:'/'","baseUrl:"+repr(a.base_url)),encoding='utf-8')
 (source/'docs/guide/complex.mdx').write_text('---\ntitle: "Complex fixture"\nslug: /complex\nsidebar_position: 2\n---\n\n<DemoWidget />\n',encoding='utf-8')
 if a.scenario=='scope-replace':
     (source/'docs/guide/complex.mdx').write_text('---\ntitle: "Complex fixture"\nslug: /complex\nsidebar_position: 2\n---\n\n<DemoWidget title="standard">\nstandard component text.\n{"standard"}\n</DemoWidget>\n',encoding='utf-8')

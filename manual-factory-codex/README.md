@@ -4,6 +4,8 @@
 
 ## 当前实施状态
 
+2026-11-09 修复非根路径部署时图片引用提前拼接 `baseUrl` 导致的构建失败。上传、复用返回 `/img/...`；重新生成交付时规范已有错误 Markdown 静态资源引用。旧包需重新生成，见 [图片路径说明](docs/STATIC_IMAGE_PATHS.md)。
+
 2026-11-09 已新增左侧“Git 服务配置”页面，支持即时维护公司 GitLab 等 HTTPS 主机、端口、启用状态及内部 CA，详见 [使用说明](docs/GIT_SERVICE_SETTINGS.md)。
 
 2026-11-09 已支持私有 HTTPS Git 仓库凭据管理与访问验证，入口在标准手册源的 Git 导入表单。使用及验证见 [私有仓库说明](docs/PRIVATE_GIT.md)。
