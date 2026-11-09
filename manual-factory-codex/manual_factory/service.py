@@ -39,6 +39,8 @@ class Service:
         self.templates = TemplateManager(self)
         from .git_credentials import GitCredentials
         self.git_credentials=GitCredentials(self)
+        from .git_servers import GitServers
+        self.git_servers=GitServers(self)
 
     def ai_generate(self, actor, project_id, values, on_event=None, cancel=None):
         with self.db.read() as con:
@@ -121,8 +123,9 @@ class Service:
             baseline = import_local(reference['directory'], self.settings.storage, self.settings.allowed_roots)
         else:
             credential=self.git_credentials.get(actor,reference['repository_url'])
+            server=self.git_servers.resolve(reference['repository_url'])
             baseline = import_git(reference['repository_url'], reference['ref'], self.settings.storage,
-                                  self.settings.git_hosts, self.settings.git,credential=credential)
+                                  self.git_servers.allowed_hosts(), self.settings.git,credential=credential,ca_pem=server['ca_pem'])
         self.capacity.check()
         with self.db.transaction() as con:
             existing = con.execute('SELECT source_id FROM baselines WHERE id=?', (baseline['id'],)).fetchone()

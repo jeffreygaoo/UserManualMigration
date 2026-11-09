@@ -194,6 +194,12 @@ def create_app(settings=None):
     def git_credential(body:s.GitCredential,actor:Actor)->dict[str,Any]:
         return service.git_credentials.save(actor,body.repository_url,body.username,body.token)
 
+    @router.get('/system/git-servers')
+    def git_servers(actor:Actor)->list[dict[str,Any]]:return service.git_servers.list(actor)
+
+    @router.put('/system/git-servers')
+    def save_git_server(body:s.GitServerSave,actor:Actor)->dict[str,Any]:return service.git_servers.save(actor,body.model_dump())
+
     @router.post('/sources/git/status')
     def git_credential_status(body:s.GitAccess,actor:Actor)->dict[str,Any]:return service.git_credentials.status(actor,body.repository_url)
 

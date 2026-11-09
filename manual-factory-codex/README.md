@@ -4,6 +4,8 @@
 
 ## 当前实施状态
 
+2026-11-09 已新增左侧“Git 服务配置”页面，支持即时维护公司 GitLab 等 HTTPS 主机、端口、启用状态及内部 CA，详见 [使用说明](docs/GIT_SERVICE_SETTINGS.md)。
+
 2026-11-09 已支持私有 HTTPS Git 仓库凭据管理与访问验证，入口在标准手册源的 Git 导入表单。使用及验证见 [私有仓库说明](docs/PRIVATE_GIT.md)。
 
 2026-11-08 AI 写作深化已支持多模型服务、流式生成、长文章分段、参考文章、批量改写及候选草稿保存恢复，详见 [功能与验证](docs/AI_WRITING_ENHANCEMENTS.md)。
