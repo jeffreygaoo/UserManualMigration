@@ -27,6 +27,7 @@ class Settings:
     storage_quota_bytes: int = 10 * 1024**3
     min_free_bytes: int = 256 * 1024**2
     max_pending_jobs: int = 20
+    ai_hosts: tuple[str, ...] = ()
 
     def __post_init__(self):
         object.__setattr__(self, "storage", Path(self.storage).resolve())
@@ -46,6 +47,7 @@ class Settings:
         return cls(storage=Path(os.environ.get("MF_STORAGE", "storage")),
             allowed_roots=tuple(Path(p) for p in json.loads(os.environ.get("MF_ALLOWED_ROOTS", "[]"))),
             git_hosts=tuple(json.loads(os.environ.get("MF_GIT_HOSTS", "[]"))),
+            ai_hosts=tuple(json.loads(os.environ.get('MF_AI_HOSTS','[]'))),
             accounts=tuple((a["token"], Principal(a["id"], a["role"])) for a in accounts),
             node=Path(os.environ["MF_NODE"]) if os.environ.get("MF_NODE") else None,
             node_packages=Path(os.environ["MF_NODE_PACKAGES"]) if os.environ.get("MF_NODE_PACKAGES") else None,

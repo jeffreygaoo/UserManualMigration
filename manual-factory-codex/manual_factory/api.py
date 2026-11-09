@@ -4,7 +4,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Path as ApiPath, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -18,6 +18,7 @@ ProjectId=Annotated[str,ApiPath(pattern=r'^prj_[0-9a-f]{32}$')]
 JobId=Annotated[str,ApiPath(pattern=r'^job_[0-9a-f]{32}$')]
 DocId=Annotated[str,ApiPath(pattern=r'^(doc|new)_[0-9a-f]{32}$')]
 BaseId=Annotated[str,ApiPath(pattern=r'^base_[0-9a-f]{32}$')]
+DraftId=Annotated[str,ApiPath(pattern=r'^aid_[0-9a-f]{32}$')]
 
 
 class BodyLimitMiddleware:
@@ -96,7 +97,7 @@ def create_app(settings=None):
     @router.put('/ai/config')
     def configure_ai(body:s.AIConfig,actor:Actor)->dict[str,Any]:
         service.require_role(actor,'admin','editor')
-        return service.ai.configure(actor,body.api_key,body.model)
+        return service.ai.configure(actor,body.api_key,body.model,body.provider,body.base_url)
 
     @router.delete('/ai/config')
     def clear_ai(actor:Actor)->dict[str,Any]:
@@ -112,6 +113,41 @@ def create_app(settings=None):
     def generate_ai(project_id:ProjectId,body:s.AIGenerate,actor:Actor)->dict[str,Any]:
         return service.ai_generate(actor,project_id,body.model_dump())
 
+    @router.post('/projects/{project_id}/ai/stream')
+    def stream_ai(project_id:ProjectId,body:s.AIGenerate,request:Request,actor:Actor):
+        from .ai_stream import events
+        with service.db.read() as con:service._project(con,project_id,actor,True)
+        return StreamingResponse(events(service,actor,project_id,body.model_dump(),request),media_type='text/event-stream',
+            headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+
+    @router.post('/projects/{project_id}/ai/batch/apply')
+    def apply_ai_batch(project_id:ProjectId,body:s.AIBatchApply,actor:Actor)->s.ProjectResponse:
+        ids=[c.doc_id for c in body.candidates]
+        if None in ids or len(set(ids))!=len(ids) or any(c.expected_revision!=body.expected_revision for c in body.candidates):
+            raise FactoryError('INPUT_INVALID','Choose distinct existing articles from the same project revision')
+        return service.mutate(actor,project_id,body.expected_revision,'operations',
+            [{'op':'OVERRIDE','doc_id':c.doc_id,'content':c.content} for c in body.candidates])
+
+    @router.get('/projects/{project_id}/ai/drafts')
+    def ai_drafts(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]:
+        from .ai_drafts import AIDrafts
+        return AIDrafts(service).list(actor,project_id)
+
+    @router.get('/projects/{project_id}/ai/drafts/{draft_id}')
+    def ai_draft(project_id:ProjectId,draft_id:DraftId,actor:Actor)->dict[str,Any]:
+        from .ai_drafts import AIDrafts
+        return AIDrafts(service).list(actor,project_id,draft_id)
+
+    @router.put('/projects/{project_id}/ai/drafts')
+    def save_ai_draft(project_id:ProjectId,body:s.AIDraftSave,actor:Actor)->dict[str,Any]:
+        from .ai_drafts import AIDrafts
+        return AIDrafts(service).save(actor,project_id,body.model_dump())
+
+    @router.delete('/projects/{project_id}/ai/drafts/{draft_id}')
+    def delete_ai_draft(project_id:ProjectId,draft_id:DraftId,body:s.AIDraftDelete,actor:Actor)->dict[str,bool]:
+        from .ai_drafts import AIDrafts
+        return AIDrafts(service).delete(actor,project_id,draft_id,body.draft_version)
+
     @router.get('/system/storage')
     def storage_status(actor:Actor)->dict[str,int]:
         service.require_role(actor,'admin')
@@ -120,6 +156,32 @@ def create_app(settings=None):
     @router.get('/system/overview')
     def system_overview(actor:Actor)->dict[str,Any]: return service.system_overview(actor)
 
+    @router.get('/word-templates')
+    def word_templates(actor:Actor)->dict[str,Any]: return service.templates.list(actor)
+
+    @router.post('/word-templates',status_code=201)
+    def create_word_template(body:s.CreateWordTemplate,actor:Actor)->dict[str,Any]:
+        return service.templates.create(actor,body.model_dump())
+
+    @router.get('/word-templates/{template_id}/download')
+    def download_word_template(template_id:s.TemplateId,actor:Actor):
+        _,data=service.templates.resolve(template_id)
+        return Response(data,media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            headers={'Content-Disposition':'attachment; filename="word-style-reference.docx"'})
+
+    @router.post('/word-templates/{template_id}/sample')
+    def word_template_sample(template_id:s.TemplateId,actor:Actor):
+        return Response(service.templates.sample(actor,template_id),media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            headers={'Content-Disposition':'attachment; filename="word-template-sample.docx"'})
+
+    @router.put('/word-templates/{template_id}/availability')
+    def word_template_availability(template_id:s.TemplateId,body:s.TemplateAvailability,actor:Actor)->dict[str,Any]:
+        return service.templates.availability(actor,template_id,body.active)
+
+    @router.put('/projects/{project_id}/word-template')
+    def select_word_template(project_id:ProjectId,body:s.WordTemplateSelection,actor:Actor)->s.ProjectResponse:
+        return service.mutate(actor,project_id,body.expected_revision,'word_template',body.template_id)
+
     @router.post('/sources/import/local',status_code=201)
     def import_local(body:s.LocalImport,actor:Actor)->dict[str,Any]:
         return service.import_source(actor,body.display_name,'local',{'directory':body.directory})
@@ -127,6 +189,19 @@ def create_app(settings=None):
     @router.post('/sources/import/git',status_code=201)
     def import_git(body:s.GitImport,actor:Actor)->dict[str,Any]:
         return service.import_source(actor,body.display_name,'git',{'repository_url':body.repository_url,'ref':body.ref})
+
+    @router.post('/sources/git/credential')
+    def git_credential(body:s.GitCredential,actor:Actor)->dict[str,Any]:
+        return service.git_credentials.save(actor,body.repository_url,body.username,body.token)
+
+    @router.post('/sources/git/status')
+    def git_credential_status(body:s.GitAccess,actor:Actor)->dict[str,Any]:return service.git_credentials.status(actor,body.repository_url)
+
+    @router.post('/sources/git/credential/remove')
+    def remove_git_credential(body:s.GitAccess,actor:Actor)->dict[str,Any]:return service.git_credentials.clear(actor,body.repository_url)
+
+    @router.post('/sources/git/validate')
+    def validate_git_access(body:s.GitAccess,actor:Actor)->dict[str,Any]:return service.git_credentials.validate(actor,body.repository_url,body.ref)
 
     @router.get('/sources')
     def sources(actor:Actor)->list[dict[str,Any]]: return service.sources(actor)

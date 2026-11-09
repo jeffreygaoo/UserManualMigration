@@ -1,4 +1,4 @@
-"""Start a persistent loopback trial; credentials go only to memory and clipboard."""
+"""Start a loopback trial; credentials use the Windows vault and optional clipboard."""
 import json
 import os
 from pathlib import Path
@@ -11,6 +11,8 @@ import time
 import httpx
 
 root=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(root))
+from manual_factory.ai_credentials import CredentialStore
 work=root/'.local'
 work.mkdir(exist_ok=True)
 port=8765
@@ -18,9 +20,13 @@ with socket.socket() as probe:
     probe.bind(('127.0.0.1',port))
 runtime=Path('C:/Users/leinao/.cache/codex-runtimes/codex-primary-runtime/dependencies')
 source=Path('D:/Codex/UserManual/exports/heros-portal-docs-original-961cbea1-20261029')
-token=os.environ.pop('MF_TRIAL_TOKEN',None) or secrets.token_urlsafe(32)
+vault=CredentialStore(work/'trial-login-credential')
+saved=vault.read('trial-admin') if vault.persistent else None
+token=os.environ.pop('MF_TRIAL_TOKEN',None) or (saved or {}).get('token') or secrets.token_urlsafe(32)
 if not re.fullmatch(r'[A-Za-z0-9_-]{24,256}',token): raise RuntimeError('Invalid in-memory trial credential')
+if vault.persistent:vault.write('trial-admin',{'token':token})
 env={**os.environ,'MF_STORAGE':str(work/'trial-storage'),'MF_ALLOWED_ROOTS':json.dumps([str(source)]),
+     'MF_GIT_HOSTS':os.environ.get('MF_GIT_HOSTS',json.dumps(['github.com'])),
      'MF_ACCOUNTS':json.dumps([{'id':'trial-admin','role':'admin','token':token}]),
      'MF_NODE':str(runtime/'node/bin/node.exe'),'MF_NODE_PACKAGES':str(runtime/'node/node_modules')}
 flags=subprocess.CREATE_NO_WINDOW|subprocess.CREATE_NEW_PROCESS_GROUP
@@ -38,9 +44,11 @@ with httpx.Client(base_url=url,headers={'Authorization':'Bearer '+token},trust_e
         if process.poll() is not None: raise RuntimeError('Service exited; inspect .local/trial-service.log')
         time.sleep(.2)
     else: raise RuntimeError('Service startup timed out')
-    subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
-                    '$credentialText=[Console]::In.ReadToEnd(); Set-Clipboard -Value $credentialText'],
-                   input=token,text=True,check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+    clipboard=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
+                    '$credentialText=[Console]::In.ReadToEnd(); for($attempt=0;$attempt -lt 12;$attempt++){try{Set-Clipboard -Value $credentialText -ErrorAction Stop;exit 0}catch{Start-Sleep -Milliseconds 150}};exit 1'],
+                   input=token,text=True,capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW)
+    status['credential_copied']=clipboard.returncode==0
+    if not status['credential_copied']:status['credential_copy_command']='.venv/Scripts/python.exe scripts/copy-trial-credential.py'
     baselines=client.get('/api/v1/baselines');baselines.raise_for_status()
     entries=baselines.json()
     if not entries:

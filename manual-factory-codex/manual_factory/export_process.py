@@ -24,7 +24,9 @@ def execute(storage,job_id,node=None,packages=None):
         if canonical(disk)!=canonical(revision): raise FactoryError('REVISION_CHANGED','Frozen manifest changed')
         files=read_archive(directory/'files.zip')
         baseline,_=read_snapshot(storage,revision['baseline_id'])
-        return export_batch(storage,baseline,revision,files,json.loads(job['outputs']),node,packages)
+        template_path=directory/'word-template.docx'
+        template_data=template_path.read_bytes() if template_path.exists() and template_path.stat().st_size<=2*1024**2 else None
+        return export_batch(storage,baseline,revision,files,json.loads(job['outputs']),node,packages,template_data)
     finally: con.close()
 
 

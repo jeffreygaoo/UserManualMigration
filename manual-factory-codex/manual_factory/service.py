@@ -34,9 +34,13 @@ class Service:
         self.db = Database(settings.storage)
         self.capacity = Capacity(settings)
         from .ai_writing import AIWriting
-        self.ai = AIWriting(settings.storage)
+        self.ai = AIWriting(settings.storage,settings.ai_hosts)
+        from .template_manager import TemplateManager
+        self.templates = TemplateManager(self)
+        from .git_credentials import GitCredentials
+        self.git_credentials=GitCredentials(self)
 
-    def ai_generate(self, actor, project_id, values):
+    def ai_generate(self, actor, project_id, values, on_event=None, cancel=None):
         with self.db.read() as con:
             project = self._project(con, project_id, actor, write=True)
             if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Project archived')
@@ -52,16 +56,27 @@ class Service:
             source = document['draft_content']
         elif values.get('doc_id'):
             raise FactoryError('INPUT_INVALID','New article generation cannot target an existing document')
-        check_secret([values['prompt'],values['title']])
+        references=[]
+        for doc_id in dict.fromkeys(values.get('reference_ids',[])):
+            reference=self.document(actor,project_id,doc_id)
+            if reference['removed']:raise FactoryError('DOCUMENT_UNKNOWN','Reference article is outside the delivery scope')
+            if reference['edit_version']!=values['expected_revision']:raise FactoryError('REVISION_CONFLICT','Reference article changed')
+            from .ai_writing import mask_body
+            text,tokens=mask_body(frontmatter(reference['draft_content'])[1])
+            for token,_ in tokens:text=text.replace(token,'')
+            references.append(text)
+        reference_text='\n\n'.join(references)
+        if len(reference_text)>20000:raise FactoryError('AI_REFERENCE_LIMIT','Select fewer or shorter reference articles')
+        check_secret([values['prompt'],values['title'],source,reference_text])
         if re.search(r'\bsk-[A-Za-z0-9_-]{16,}',values['prompt']+(source or '')):
             raise FactoryError('SECRET_DETECTED','Remove credentials from the prompt or article')
-        result = self.ai.generate(actor, values['prompt'], values['title'], source)
+        result = self.ai.generate(actor, values['prompt'], values['title'], source,references=reference_text,on_event=on_event,cancel=cancel)
         # Never keep a database transaction open across a remote model request.
         with self.db.read() as con:
             current = self._project(con,project_id,actor,write=True)
             if current['edit_version']!=values['expected_revision'] or current['status']=='archived':
                 raise FactoryError('REVISION_CONFLICT','Project changed during generation; regenerate from the latest article')
-        return dict(result, expected_revision=values['expected_revision'], doc_id=values.get('doc_id'))
+        return dict(result, expected_revision=values['expected_revision'], doc_id=values.get('doc_id'),original_content=source or '')
 
     @staticmethod
     def require_role(actor, *roles):
@@ -88,6 +103,10 @@ class Service:
     def _merge(self, con, project):
         baseline, files = read_snapshot(self.settings.storage, project['baseline_id'])
         config = {**project['config'], 'customer':project['customer'], 'platform_name':project['platform_name']}
+        if config.get('word_template'):
+            from .word_templates import load_template
+            _,template_data=self.templates.resolve(config['word_template']['id'],con)
+            load_template(config['word_template'],template_data)
         revision, files = merge(baseline, files, config, self._assets(con, project['id']))
         return baseline, revision, files
 
@@ -101,8 +120,9 @@ class Service:
         if kind == 'local':
             baseline = import_local(reference['directory'], self.settings.storage, self.settings.allowed_roots)
         else:
+            credential=self.git_credentials.get(actor,reference['repository_url'])
             baseline = import_git(reference['repository_url'], reference['ref'], self.settings.storage,
-                                  self.settings.git_hosts, self.settings.git)
+                                  self.settings.git_hosts, self.settings.git,credential=credential)
         self.capacity.check()
         with self.db.transaction() as con:
             existing = con.execute('SELECT source_id FROM baselines WHERE id=?', (baseline['id'],)).fetchone()
@@ -212,6 +232,11 @@ class Service:
                 if any(any(ord(c)<32 for c in text) for text in value.values()):
                     raise FactoryError('DELIVERY_INVALID','Delivery fields must be single-line text')
                 config['delivery']=value
+            elif kind == 'word_template':
+                identity,_=self.templates.resolve(value,con)
+                row=con.execute('SELECT active FROM word_template_versions WHERE id=?',(value,)).fetchone()
+                if row and not row['active']:raise FactoryError('WORD_TEMPLATE_ARCHIVED','This template is unavailable for new selections')
+                config['word_template']=identity
             if len(config['operations'])>5000: raise FactoryError('OPERATION_LIMIT','Project has reached the operation limit')
             project['config'] = config
             self._merge(con,project)  # Reject unknown identities, collisions and invalid variables before commit.
@@ -556,6 +581,10 @@ class Service:
             with tempfile.TemporaryDirectory(dir=directory,prefix='freeze-') as tmp:
                 stage=Path(tmp)/'snapshot'; stage.mkdir()
                 atomic_json(stage/'revision.json',revision)
+                if revision.get('word_template',{}).get('id','').startswith('wt_'):
+                    identity,template_data=self.templates.resolve(revision['word_template']['id'],con)
+                    if identity!=revision['word_template']:raise FactoryError('WORD_TEMPLATE_CHANGED','Selected template changed')
+                    (stage/'word-template.docx').write_bytes(template_data)
                 with zipfile.ZipFile(stage/'files.zip','w',zipfile.ZIP_DEFLATED) as z:
                     for key,data in sorted(files.items()): z.writestr(key,data)
                 publish_directory(stage,directory/snapshot_id)

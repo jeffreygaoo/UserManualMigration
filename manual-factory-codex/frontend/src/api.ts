@@ -1,4 +1,10 @@
 const messages: Record<string, string> = {
+    AI_ENDPOINT_DENIED:'该地址尚未获准使用。请使用 DeepSeek、通义千问，或由管理员配置允许的自定义 HTTPS 主机。',
+    AI_REFERENCE_LIMIT:'参考文章内容过多，请减少篇数或选择较短的文章。', AI_CANCELLED:'已停止生成，文章未修改。',
+    AI_DRAFT_LIMIT:'草稿达到数量或大小上限，请删除不再需要的候选后重试。', AI_DRAFT_CONFLICT:'其他窗口已修改这份草稿，请重新载入或另存一份。',
+    WORD_TEMPLATE_INVALID:'模板格式或样式设置不受支持，请检查文件和填写内容。', WORD_TEMPLATE_LIMIT:'模板文件超过 2 MiB，请缩小文件后再上传。',
+    WORD_TEMPLATE_MISSING:'模板版本不存在或冻结文件缺失，请检查模板存储。', WORD_TEMPLATE_CHANGED:'模板校验失败，已停止生成，请检查模板文件是否被修改。',
+    WORD_TEMPLATE_ARCHIVED:'该模板已停用，请选择其他版本。',
     AI_NOT_CONFIGURED:'请先配置 API Key，再使用 AI 写作。', AI_KEY_INVALID:'API Key 格式不正确，请重新填写。',
     AI_AUTH:'模型服务拒绝了密钥，请检查 API Key 是否有效。', AI_BALANCE:'模型账户余额不足，请充值后重试。',
     AI_RATE_LIMIT:'模型服务请求频繁，请稍后重试。', AI_PROVIDER_ERROR:'模型服务暂时不可用，或模型名称不正确。请检查配置后重试。',
@@ -10,7 +16,8 @@ const messages: Record<string, string> = {
     REVISION_CONFLICT: '其他操作已更新项目。你的修改仍保留，请先重新载入服务器版本，再决定如何合并。',
     PATH_DENIED: '该目录不在管理员允许导入的范围内。', SOURCE_MISSING: '运行服务的电脑上找不到这个目录。',
     GIT_HOST_DENIED: '该 Git 主机尚未获得管理员授权。', GIT_URL_DENIED: '请使用不含凭据的 HTTPS Git 地址。',
-    GIT_FETCH_FAILED: 'Git 拉取失败，请检查仓库地址、版本和网络；当前不支持私有凭据。',
+    GIT_FETCH_FAILED: 'Git 访问失败，请检查仓库地址、分支或提交、网络，以及令牌的有效期和读取权限。',
+    GIT_CREDENTIAL_INVALID:'Git 凭据格式不正确，用户名不能含冒号，凭据不能含换行。',
     VALIDATION_BLOCKED: '项目存在阻断问题，请先查看内容检查。', INPUT_INVALID: '填写内容不符合要求，请检查必填项和字段格式。',
     ASSET_INVALID: '图片无效或已损坏，请选择有效的 PNG、JPEG、GIF 或 WebP。', ASSET_LIMIT: '图片超过允许的大小。',
     PROJECT_ARCHIVED: '项目已归档，请先恢复项目。', SECRET_DETECTED: '内容疑似包含凭据，已停止保存。',
@@ -39,6 +46,7 @@ export class Api {
             response = await fetch('/api/v1' + path, { ...init, headers: { Authorization: 'Bearer ' + this.token, ...init.headers } });
         }
         catch {
+            if(init.signal?.aborted)throw new DOMException('Generation stopped','AbortError');
             throw new ApiError('NETWORK_ERROR', 0, '连接失败，请确认后端服务正在运行。');
         }
         if (!response.ok) {
@@ -49,6 +57,17 @@ export class Api {
     }
     async get<T>(path: string) { return (await this.raw(path)).json() as Promise<T>; }
     async send<T>(path: string, method: string, data: unknown) { return (await this.raw(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })).json() as Promise<T>; }
+    async stream<T>(path:string,data:unknown,onEvent:(event:{type:string;text?:string;segment?:number;segments?:number})=>void,signal:AbortSignal):Promise<T>{
+        const response=await this.raw(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
+        if(!response.body)throw new ApiError('AI_NETWORK',0,'无法读取生成结果。');
+        const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',result:T|undefined;
+        try{while(true){const {value,done}=await reader.read();buffer+=decoder.decode(value,{stream:!done});buffer=buffer.replace(/\r\n/g,'\n');
+            let end:number;while((end=buffer.indexOf('\n\n'))>=0){const frame=buffer.slice(0,end);buffer=buffer.slice(end+2);const data=frame.split('\n').filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trimStart()).join('\n');if(!data)continue;
+                const event=JSON.parse(data);if(event.type==='error')throw new ApiError(event.error.code,400,event.error.message);if(event.type==='complete')result=event.result as T;else onEvent(event);
+            }if(done)break;
+        }if(!result)throw new ApiError('AI_OUTPUT_INVALID',0,'生成中断，未返回完整候选文章。');return result;
+        }finally{await reader.cancel().catch(()=>{});}
+    }
     async image(project: string, id: string, standard = false, checksum = '', retry = false, full = false): Promise<Blob> {
         const key=JSON.stringify([project,id,standard,checksum,full]);
         if (retry && this.imageCache.has(key)) { this.imageBytes-=this.imageCache.get(key)!.size;this.imageCache.delete(key); }

@@ -21,6 +21,17 @@ class GitImport(Input):
     ref: Annotated[str, Field(min_length=1, max_length=200)] = "HEAD"
 
 
+class GitAccess(Input):
+    repository_url: Annotated[str,Field(min_length=1,max_length=2048)]
+    ref: Annotated[str,Field(min_length=1,max_length=200)] = 'HEAD'
+
+
+class GitCredential(Input):
+    repository_url: Annotated[str,Field(min_length=1,max_length=2048)]
+    username: Annotated[str,StringConstraints(strip_whitespace=True,min_length=1,max_length=200)] = 'oauth2'
+    token: Annotated[str,Field(min_length=8,max_length=512,repr=False)]
+
+
 class CreateProject(Input):
     name: Name
     baseline_id: BaselineId
@@ -39,8 +50,10 @@ class EditDocument(Versioned):
 
 
 class AIConfig(Input):
-    api_key: Annotated[str, Field(min_length=16, max_length=256, repr=False)]
-    model: Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_.-]{1,100}$')] = 'deepseek-flash'
+    api_key: Annotated[str, Field(max_length=512, repr=False)] = ''
+    model: Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_./:-]{1,100}$')] = 'deepseek-flash'
+    provider: Literal['deepseek','qwen','custom'] = 'deepseek'
+    base_url: Annotated[str,Field(max_length=2048)] = ''
 
 
 class AIGenerate(Versioned):
@@ -48,6 +61,81 @@ class AIGenerate(Versioned):
     prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
     title: Annotated[str, Field(max_length=200)] = ''
     doc_id: DocId | None = None
+    reference_ids: Annotated[list[DocId],Field(max_length=5)] = []
+
+
+class AICandidate(Input):
+    doc_id: DocId | None = None
+    content: Annotated[str,Field(min_length=1,max_length=1024*1024)]
+    expected_revision: Annotated[int,Field(ge=1)]
+    model: Annotated[str,Field(max_length=100)] = ''
+    provider: Annotated[str,Field(max_length=40)] = ''
+    segments: Annotated[int,Field(ge=1,le=20)] = 1
+    original_content: Annotated[str,Field(max_length=1024*1024)] = ''
+
+
+class AIBatchApply(Versioned):
+    candidates: Annotated[list[AICandidate],Field(min_length=1,max_length=10)]
+
+
+class AIDraftSave(Input):
+    draft_id: Annotated[str,StringConstraints(pattern=r'^aid_[0-9a-f]{32}$')] | None = None
+    draft_version: Annotated[int,Field(ge=1)] | None = None
+    mode: Literal['new','rewrite','batch']
+    title: Annotated[str,Field(max_length=200)] = ''
+    module: Annotated[str,Field(max_length=500)] = 'custom'
+    prompt: Annotated[str,Field(max_length=8000)] = ''
+    doc_id: DocId | None = None
+    reference_ids: Annotated[list[DocId],Field(max_length=5)] = []
+    document_ids: Annotated[list[DocId],Field(max_length=10)] = []
+    candidates: Annotated[list[AICandidate],Field(max_length=10)] = []
+
+
+class AIDraftDelete(Input):
+    draft_version: Annotated[int,Field(ge=1)]
+
+
+TemplateId = Annotated[str,StringConstraints(pattern=r'^(manual-zh-v[1-9][0-9]*|wt_[0-9a-f]{32})$')]
+FontName = Annotated[str,StringConstraints(pattern=r'^[^\x00-\x1f<>]{1,80}$')]
+
+
+class WordStyle(Input):
+    font: FontName
+    latin_font: FontName
+    size: Annotated[float,Field(ge=8,le=36)]
+    bold: bool
+    color: Annotated[str,StringConstraints(pattern=r'^[0-9A-Fa-f]{6}$')]
+    space_after: Annotated[float,Field(ge=0,le=36)]
+    line_spacing: Annotated[float,Field(ge=1,le=2.5)]
+
+
+class WordPage(Input):
+    width: Annotated[float,Field(ge=18,le=32)]
+    height: Annotated[float,Field(ge=18,le=45)]
+    top: Annotated[float,Field(ge=.5,le=5)]
+    bottom: Annotated[float,Field(ge=.5,le=5)]
+    left: Annotated[float,Field(ge=.5,le=5)]
+    right: Annotated[float,Field(ge=.5,le=5)]
+
+
+class WordSettings(Input):
+    page: WordPage
+    styles: dict[str,WordStyle]
+
+
+class CreateWordTemplate(Input):
+    name: Name
+    parent_id: TemplateId | None = None
+    settings: WordSettings | None = None
+    data_base64: Annotated[str,Field(max_length=2796204)] | None = None
+
+
+class WordTemplateSelection(Versioned):
+    template_id: TemplateId
+
+
+class TemplateAvailability(Input):
+    active: bool
 
 
 class Delivery(Versioned):
@@ -158,6 +246,7 @@ class ErrorResponse(BaseModel):
 
 
 class ProjectConfig(BaseModel):
+    word_template: dict[str,Any] | None = None
     routes: dict[str,str] = Field(default_factory=dict)
     route_aliases: dict[str,str] = Field(default_factory=dict)
     replacement_undo: dict[str,Any] | None = None

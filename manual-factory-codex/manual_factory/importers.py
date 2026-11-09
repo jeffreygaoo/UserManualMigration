@@ -47,7 +47,7 @@ def import_local(directory, storage, allowed_roots, provenance=None):
     return manifest
 
 
-def import_git(url, ref, storage, allowed_hosts=(), git="git", local_git_roots=()):
+def import_git(url, ref, storage, allowed_hosts=(), git="git", local_git_roots=(), credential=None, validate_only=False):
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -55,6 +55,7 @@ def import_git(url, ref, storage, allowed_hosts=(), git="git", local_git_roots=(
         raise FactoryError("GIT_URL_DENIED", "Invalid Git URL") from None
     local = parsed.scheme == "file"
     if local:
+        if credential:raise FactoryError('GIT_URL_DENIED','Credentials are only supported for HTTPS repositories')
         if parsed.netloc or parsed.query or parsed.fragment:
             raise FactoryError("GIT_URL_DENIED", "Only local file repositories are supported")
         # Explicit offline test adapter only; disabled by default and not exposed as a remote URL.
@@ -78,6 +79,14 @@ def import_git(url, ref, storage, allowed_hosts=(), git="git", local_git_roots=(
               "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"]
     if local:
         common += ["-c", "protocol.file.allow=always"]
+    if credential:
+        import base64
+        username,token=credential['username'],credential['token']
+        if ':' in username or any(ord(c)<32 or ord(c)==127 for c in username+token):
+            raise FactoryError('GIT_CREDENTIAL_INVALID','Invalid Git credentials')
+        # Repository-scoped header lives only in this child environment, never argv/config.
+        value=base64.b64encode((username+':'+token).encode()).decode()
+        env.update(GIT_CONFIG_COUNT='1',GIT_CONFIG_KEY_0='http.'+clone_url+'.extraHeader',GIT_CONFIG_VALUE_0='Authorization: Basic '+value)
     def run(args):
         try:
             return subprocess.run(common + args, env=env, check=True, capture_output=True, timeout=90).stdout.decode().strip()
@@ -91,5 +100,6 @@ def import_git(url, ref, storage, allowed_hosts=(), git="git", local_git_roots=(
         run(["init", str(repo)])
         run(["-C", str(repo), "fetch", "--depth=1", "--no-tags", clone_url, ref])
         commit = run(["-C", str(repo), "rev-parse", "FETCH_HEAD^{commit}"])
+        if validate_only:return {'accessible':True,'resolved_revision':commit}
         run(["-C", str(repo), "checkout", "--detach", commit])
         return import_local(repo, storage, [repo], {"type": "git", "resolved_revision": commit})

@@ -18,3 +18,11 @@
 .image-cleanup{margin-top:22px;border-top:1px solid #dce6de;padding-top:12px}.image-cleanup p{font-size:13px;line-height:1.6}.image-cleanup .check-line{overflow-wrap:anywhere;font-size:12px}.image-cleanup summary{cursor:pointer;color:#315d49}.image-candidate{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0}.image-candidate span{font-size:12px;color:#d4e3d8}.image-candidate .button{background:#eaf4ee;color:#173d2e}.preview-document img{cursor:zoom-in}.rich-document img{cursor:zoom-in}
 
 .ai-writing textarea{width:100%;resize:vertical;font-family:inherit;line-height:1.6}.ai-result{margin-top:24px;border-top:1px solid var(--line,#ddd);padding-top:16px}.ai-diff{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}.ai-diff textarea{font-family:monospace;font-size:13px}.ai-writing .form-footer{flex-wrap:wrap}
+
+.template-page-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.template-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:16px 0}.word-templates form{border-top:1px solid var(--line,#ddd);margin-top:20px;padding-top:16px}.word-templates .form-footer{flex-wrap:wrap}
+
+.tree-module-toggle{display:flex;align-items:center;gap:6px;width:100%;padding:0;text-align:left;background:transparent;border:0;color:inherit;font:inherit;cursor:pointer}.tree-module-toggle:focus-visible{outline:2px solid #46745a;outline-offset:4px;border-radius:2px}.tree-module-toggle svg{flex-shrink:0;transition:transform .15s}
+
+.ai-article-choices{max-height:180px;overflow:auto;padding:8px;border:1px solid #dfe7dc;border-radius:6px}.ai-writing details{margin:14px 0}.ai-writing summary{cursor:pointer;font-weight:600}.ai-draft-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.ai-draft-row>span{flex:1}.ai-live{max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f6f3;border-radius:6px;padding:12px}.ai-candidate-list{max-height:160px;overflow:auto}
+
+.heading-actions{flex-wrap:wrap;justify-content:flex-end}

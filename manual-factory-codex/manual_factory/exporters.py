@@ -24,11 +24,11 @@ def to_html(body, node, package_root, adapter, timeout=30):
     return json.loads(result.stdout)
 
 
-def word_export(revision, files, target, node, package_root):
+def word_export(revision, files, target, node, package_root, template_data=None):
     if revision.get('word_template'):
         from .word_renderer import render_word
         adapter = Path(__file__).with_name('markdown.cjs')
-        return render_word(revision, files, target, lambda body: to_html(body,node,package_root,adapter))
+        return render_word(revision, files, target, lambda body: to_html(body,node,package_root,adapter),template_data)
     return _legacy_word_export(revision,files,target,node,package_root)
 
 
@@ -129,7 +129,7 @@ def _legacy_word_export(revision, files, target, node, package_root):
     return dict(documents=index, images=image_count, diagnostics=diagnostics, visual_qa="not_run", toc="update_in_word")
 
 
-def export_batch(storage, baseline, revision, files, outputs, node=None, package_root=None):
+def export_batch(storage, baseline, revision, files, outputs, node=None, package_root=None, template_data=None):
     identity_input = {k:v for k,v in revision.items() if k != 'revision_id'}
     if revision.get('revision_id') != 'rev_' + digest(canonical(identity_input))[:32]:
         raise FactoryError('REVISION_CHANGED', 'Frozen revision manifest checksum mismatch')
@@ -145,6 +145,7 @@ def export_batch(storage, baseline, revision, files, outputs, node=None, package
     with tempfile.TemporaryDirectory(dir=root, prefix="export-") as tmp:
         stage = Path(tmp) / "batch"; stage.mkdir()
         atomic_json(stage / "revision.json", revision)
+        if template_data is not None:(stage/'word-template.docx').write_bytes(template_data)
         result = dict(id=job_id, revision_id=revision["revision_id"], baseline_id=baseline["id"], artifacts={},
                       diagnostics=revision["diagnostics"], build_validation="not_run_no_sandbox")
         # Persist the exact frozen inputs so future retries do not consult mutable project files.
@@ -161,7 +162,7 @@ def export_batch(storage, baseline, revision, files, outputs, node=None, package
                 else:
                     if not node or not package_root:
                         raise FactoryError("CONVERTER_RUNTIME", "DOCX requires trusted Node executable and package directory")
-                    result["word_report"] = word_export(revision, files, target, node, package_root)
+                    result["word_report"] = word_export(revision, files, target, node, package_root,template_data)
                 result["artifacts"][kind] = dict(state="succeeded", file=target.name, sha256=digest(target.read_bytes()))
             except Exception as exc:
                 target.unlink(missing_ok=True)
@@ -215,4 +216,6 @@ def retry_batch(storage, job_id, outputs=None, node=None, package_root=None):
     requested = outputs or [k for k,v in previous["artifacts"].items() if v["state"] == "failed"]
     if not requested:
         raise FactoryError("NOTHING_TO_RETRY", "All requested artifacts already succeeded")
-    return export_batch(storage, baseline, revision, files, requested, node, package_root)
+    template_path=batch/'word-template.docx'
+    template_data=template_path.read_bytes() if template_path.exists() and template_path.stat().st_size<=2*1024**2 else None
+    return export_batch(storage, baseline, revision, files, requested, node, package_root,template_data)
