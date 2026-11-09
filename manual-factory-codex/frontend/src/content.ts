@@ -57,4 +57,4 @@ export function safeHtml(text: string, file: string, images: Record<string, stri
     return purifier.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'iframe', 'form', 'input', 'button', 'video', 'audio', 'source'], FORBID_ATTR: ['style', 'srcset'] });
 }
 export function labelModule(name: string) { return name === '__root__' ? '概览' : name.replace(/^\d+-/, ''); }
-export const stateNames: Record<string, string> = { inherited: '沿用标准', overridden: '已定制', added: '新增', removed: '已移除', queued: '排队中', running: '生成中', succeeded: '已完成', partial_success: '部分成功', failed: '生成失败', expired: '已过期' };
+export const stateNames: Record<string, string> = { inherited: '沿用标准', overridden: '已定制', added: '新增', removed: '已移除', queued: '排队中', running: '生成中', succeeded: '已完成', partial_success: '部分成功', failed: '生成失败', deleted: '已删除', expired: '已过期' };

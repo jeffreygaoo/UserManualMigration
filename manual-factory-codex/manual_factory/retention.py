@@ -51,7 +51,7 @@ def plan(storage,older_days=30,keep_last=3,orphan_days=7):
         if batch:
             if not re.fullmatch(r'job_[0-9a-f]{32}',batch): raise FactoryError('RETENTION_INVALID','Invalid stored batch identifier')
             all_exports.add(batch)
-        if job['state'] in ('queued','running') or not batch: continue
+        if job['state'] in ('queued','running','deleted') or not batch: continue
         if job['state'] in ('succeeded','partial_success'):
             count=seen.get(job['project_id'],0); seen[job['project_id']]=count+1
             if count<keep_last: continue

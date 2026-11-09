@@ -643,6 +643,7 @@ class Service:
     def retry(self,actor,job_id,outputs=None):
         with self.db.transaction() as con:
             old=self._job(con,actor,job_id,True)
+            if old['state']=='deleted':raise FactoryError('ARTIFACT_DELETED','Delivery batch was deleted')
             if old['state'] in ('queued','running'): raise FactoryError('JOB_BUSY','Job is still in progress')
             failed=[a['kind'] for a in old['artifacts'] if a['state']=='failed']
             requested=outputs or failed
@@ -680,7 +681,8 @@ class Service:
 
     def artifact(self,actor,job_id,kind):
         with self.db.read(snapshot=True) as con:
-            self._job(con,actor,job_id)
+            job=self._job(con,actor,job_id)
+            if job['state']=='deleted':raise FactoryError('ARTIFACT_DELETED','Delivery batch was deleted')
             row=con.execute('SELECT * FROM artifacts WHERE job_id=? AND kind=?',(job_id,kind)).fetchone()
         if row and row['state']=='expired': raise FactoryError('ARTIFACT_EXPIRED','Artifact expired under administrator retention policy')
         if not row or row['state']!='succeeded': raise FactoryError('ARTIFACT_NOT_READY','Artifact is not available')
@@ -692,6 +694,7 @@ class Service:
 
     def frozen_quality_report(self,actor,job_id):
         with self.db.read(snapshot=True) as con: job=self._job(con,actor,job_id)
+        if job['state']=='deleted':raise FactoryError('ARTIFACT_DELETED','Delivery batch was deleted')
         if job['state'] in ('queued','running'): raise FactoryError('ARTIFACT_NOT_READY','Export is still running')
         result=job.get('result') or {}
         if not result.get('quality_report_sha256'): raise FactoryError('NOT_FOUND','This batch has no frozen report')

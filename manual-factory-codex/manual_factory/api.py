@@ -55,7 +55,7 @@ def create_app(settings=None):
     async def domain_error(request,exc):
         status={'UNAUTHORIZED':401,'FORBIDDEN':403,'NOT_FOUND':404,'REVISION_CONFLICT':409,
                 'JOB_BUSY':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
-                'ARTIFACT_EXPIRED':410,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
+                'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
         return JSONResponse({'error':exc.as_dict()},status_code=status)
 
     @app.exception_handler(RequestValidationError)
@@ -340,6 +340,16 @@ def create_app(settings=None):
 
     @router.get('/projects/{project_id}/exports')
     def history(project_id:ProjectId,actor:Actor)->list[s.JobResponse]: return service.history(actor,project_id)
+
+    @router.post('/projects/{project_id}/exports/deletion-preview')
+    def preview_delivery_deletion(project_id:ProjectId,body:s.DeliveryDeletionPreview,actor:Actor)->dict[str,Any]:
+        from .delivery_deletion import DeliveryDeletion
+        return DeliveryDeletion(service).preview(actor,project_id,body.job_ids)
+
+    @router.post('/projects/{project_id}/exports/delete')
+    def delete_deliveries(project_id:ProjectId,body:s.DeliveryDeletionApply,actor:Actor)->dict[str,Any]:
+        from .delivery_deletion import DeliveryDeletion
+        return DeliveryDeletion(service).delete(actor,project_id,body.job_ids,body.confirmation,body.plan_token)
 
     @router.get('/projects/{project_id}/revisions')
     def revisions(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]: return service.revisions(actor,project_id)

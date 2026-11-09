@@ -1,3 +1,4 @@
+import DeleteDeliveries from './DeleteDeliveries';
 import { useEffect, useState } from 'react';
 import FrozenReports from './FrozenReports';
 import { Check, Download, FileArchive, FileText, RefreshCw } from 'lucide-react';
@@ -54,6 +55,6 @@ export default function Exports({ api, project, onNavigate }: {
         onNavigate(d.file); }}><Badge tone={d.severity === 'BLOCKER' ? 'orange' : 'neutral'}>{d.severity === 'BLOCKER' ? '阻断' : '提示'}</Badge><span><b>{d.message}</b>{d.file && <small>{d.file}</small>}</span></button>)}{!diagnostics.some(d => d.severity !== 'INFO') && <div className="check-clear"><Check size={18}/>没有发现阻断或兼容性提示。</div>}</div></>}
     <div className="export-submit"><p>内容检查不等同于站点构建或 Word 排版验收。</p><Button kind="primary" disabled={!writable || checking || blocked || busy} onClick={() => void generate()}>{busy ? '提交中…' : '生成交付文件'}<Download size={17}/></Button></div>
     <div className="check-heading"><h4>生成历史</h4><span className="muted">每次生成独立保存</span></div>{!jobs.length ? <Empty title="尚未生成交付文件">完成检查后，选择需要的格式开始生成。</Empty> : <div className="job-list">{jobs.map(j => <article className="job" key={j.id}><header><div><b>{new Date(j.created_at).toLocaleString('zh-CN')}</b><small>{j.revision_id.slice(0, 22)}…</small></div><Badge tone={j.state === 'succeeded' ? 'green' : ['failed', 'partial_success'].includes(j.state) ? 'orange' : 'neutral'}>{stateNames[j.state] || j.state}</Badge></header>{j.artifacts.map(a => <div className="artifact" key={a.kind}><span>{a.kind === 'zip' ? <FileArchive size={18}/> : <FileText size={18}/>} {a.kind === 'zip' ? '源码 ZIP' : 'Word DOCX'}</span><span className="muted">{stateNames[a.state] || a.state}</span>{a.state === 'succeeded' && <Button onClick={() => void api.download(j.id, a.kind).catch(e => setError(e.message))}><Download size={14}/>下载 {a.kind.toUpperCase()}</Button>}{a.error && <small className="artifact-error">{a.error.message}</small>}</div>)}{j.error && <ErrorBox error={j.error.message}/>} {writable && ['failed', 'partial_success'].includes(j.state) && <Button disabled={busy} onClick={() => void retry(j.id)}><RefreshCw size={14}/>仅重试失败文件</Button>}{j.state === 'queued' && <p className="muted">等待 worker 处理。持续排队时请联系管理员检查 worker。</p>}</article>)}</div>}
-    <FrozenReports api={api} jobs={jobs}/>
+    <FrozenReports api={api} jobs={jobs}/>{project.can_write && <DeleteDeliveries api={api} projectId={project.id} jobs={jobs} onDone={history}/>}
   </div>;
 }
