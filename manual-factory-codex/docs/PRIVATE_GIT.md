@@ -18,13 +18,13 @@ Windows 凭据保存到当前系统用户的凭据管理器，应用数据库、
 
 Git 使用仓库 URL 范围的 HTTPS Basic Authorization 头，通过子进程环境配置传递，不放入命令参数、URL 或 `.git/config`。禁用系统/全局 Git 配置、凭据助手、交互提示、代理和重定向；不使用机器上其他 Git 账号自动尝试登录。技术依据见 [Git 官方配置文档](https://git-scm.com/docs/git-config.html)。
 
-仍只支持管理员允许主机上的 HTTPS 443 地址。标准服务通过 `MF_GIT_HOSTS` 配置主机列表；本机试用启动默认允许 `github.com`，可用环境变量覆盖，例如：
+已支持在左侧“Git 服务配置”页面维护 HTTPS 主机、端口和内部 CA，保存后立即生效，详见 [配置说明](GIT_SERVICE_SETTINGS.md)。`MF_GIT_HOSTS` 仍作为初始默认列表，本机试用默认允许 `github.com`，也可用环境变量配置，例如：
 
 ```powershell
 $env:MF_GIT_HOSTS='["github.com","git.example.com"]'
 ```
 
-修改后重启服务。此设置不含凭据，不会允许 URL 中的账号密码、查询串或其他协议。现阶段不支持 SSH 私钥、Git LFS 内容获取、子模块认证、证书校验绕过或凭据自动续期。浅拉取有现有命令超时和存储预算检查，但不等同于 Clone 过程的操作系统硬磁盘配额。
+环境变量修改后需重启，页面修改无需重启。此设置不含凭据，不会允许 URL 中的账号密码、查询串或其他协议。现阶段不支持 SSH 私钥、Git LFS 内容获取、子模块认证、证书校验绕过或凭据自动续期。浅拉取有现有命令超时和存储预算检查，但不等同于 Clone 过程的操作系统硬磁盘配额。
 
 ## 验证结果
 

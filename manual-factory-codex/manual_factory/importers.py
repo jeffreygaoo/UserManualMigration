@@ -47,7 +47,7 @@ def import_local(directory, storage, allowed_roots, provenance=None):
     return manifest
 
 
-def import_git(url, ref, storage, allowed_hosts=(), git="git", local_git_roots=(), credential=None, validate_only=False):
+def import_git(url, ref, storage, allowed_hosts=(), git="git", local_git_roots=(), credential=None, validate_only=False, ca_pem=''):
     try:
         parsed = urlsplit(url)
         port = parsed.port
@@ -63,9 +63,10 @@ def import_git(url, ref, storage, allowed_hosts=(), git="git", local_git_roots=(
         repository = authorized(url2pathname(parsed.path), local_git_roots)
         clone_url = str(repository)
     else:
-        if parsed.scheme != "https" or parsed.username or parsed.password or parsed.query or parsed.fragment or port not in (None, 443) or any(ord(c) < 33 for c in url):
-            raise FactoryError("GIT_URL_DENIED", "Use credential-free HTTPS on port 443")
-        if not parsed.hostname or parsed.hostname.lower() not in {h.lower() for h in allowed_hosts}:
+        if parsed.scheme != "https" or parsed.username or parsed.password or parsed.query or parsed.fragment or any(ord(c) < 33 for c in url):
+            raise FactoryError("GIT_URL_DENIED", "Use credential-free HTTPS")
+        key=(parsed.hostname or '').lower()+(':'+str(port) if port not in (None,443) else '')
+        if not parsed.hostname or key not in {h.lower() for h in allowed_hosts}:
             raise FactoryError("GIT_HOST_DENIED", "Git host is not in the administrator allowlist")
         clone_url = url
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/\-]{0,199}", ref) or ".." in ref or "@{" in ref:
@@ -96,6 +97,10 @@ def import_git(url, ref, storage, allowed_hosts=(), git="git", local_git_roots=(
     temp_root = storage_path.parent / (storage_path.name + "-import-tmp")
     temp_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=temp_root, prefix="manual-git-") as tmp:
+        if ca_pem:
+            ca_file=Path(tmp)/'trusted-ca.pem';ca_file.write_text(ca_pem,encoding='ascii')
+            env['GIT_SSL_CAINFO']=str(ca_file)
+            common += ['-c','http.schannelUseSSLCAInfo=true']
         repo = Path(tmp) / "repo"
         run(["init", str(repo)])
         run(["-C", str(repo), "fetch", "--depth=1", "--no-tags", clone_url, ref])

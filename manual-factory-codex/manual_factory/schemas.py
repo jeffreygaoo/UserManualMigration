@@ -32,6 +32,15 @@ class GitCredential(Input):
     token: Annotated[str,Field(min_length=8,max_length=512,repr=False)]
 
 
+class GitServerSave(Input):
+    host: Annotated[str,Field(min_length=1,max_length=253)]
+    port: Annotated[int,Field(ge=1,le=65535)] = 443
+    name: Name
+    enabled: bool = True
+    ca_pem: Annotated[str,Field(max_length=65536)] = ''
+    expected_version: Annotated[int,Field(ge=0)] = 0
+
+
 class CreateProject(Input):
     name: Name
     baseline_id: BaselineId
