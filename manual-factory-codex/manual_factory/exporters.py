@@ -175,6 +175,7 @@ def export_batch(storage, baseline, revision, files, outputs, node=None, package
         for kind,artifact in result['artifacts'].items():
             if artifact['state']=='failed': issues.append(dict(artifact['error'],scope=kind,severity='BLOCKER'))
         quality={'schema_version':1,'batch_id':job_id,'content_revision_id':revision['revision_id'],
+                 'reference_risk_acceptance':revision.get('reference_risk_acceptance'),
                  'baseline_id':baseline['id'],'project_name':revision['project_name'],'delivery':revision.get('delivery',{}),
                  'summary':{level:sum(i.get('severity')==level for i in issues) for level in ('BLOCKER','WARNING','INFO')},
                  'issues':issues,'outputs':result['artifacts'],'build_validation':result['build_validation'],

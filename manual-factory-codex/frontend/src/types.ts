@@ -80,6 +80,11 @@ export type Manifest = {
     diagnostics: Diagnostic[];
 };
 export type Diagnostic = {
+    source_title?: string;
+    line?: number;
+    target?: string;
+    target_title?: string;
+    link_text?: string;
     code: string;
     message: string;
     severity: 'BLOCKER' | 'WARNING' | 'INFO';
@@ -87,6 +92,8 @@ export type Diagnostic = {
     doc_id?: string;
 };
 export type Validation = {
+    reference_risks: Diagnostic[];
+    reference_confirmation: string;
     edit_version: number;
     can_export_zip: boolean;
     can_export_docx: boolean;

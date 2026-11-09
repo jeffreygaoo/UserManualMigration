@@ -239,6 +239,7 @@ class AssetUpload(ProjectImageUpload):
 
 class ExportRequest(Versioned):
     outputs: Annotated[list[Literal["zip", "docx"]], Field(min_length=1, max_length=2)] = ["zip", "docx"]
+    reference_confirmation: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')] | None = None
 
 
 class RetryRequest(Input):

@@ -464,6 +464,7 @@ class Service:
         except Exception: raise FactoryError('ASSET_INVALID','Image preview could not be generated') from None
 
     def validation(self, actor, project_id):
+        from .reference_risks import risks,confirmation_token
         with self.db.read(snapshot=True) as con:
             project=self._project(con,project_id,actor)
             _,revision,_=self._merge(con,project)
@@ -488,6 +489,7 @@ class Service:
                 except FactoryError as exc:
                     word.append(diagnostic(exc.code,str(exc),'BLOCKER',d['file']))
         return dict(edit_version=project['edit_version'],content_revision_id=revision['revision_id'],
+                    reference_risks=risks(revision),reference_confirmation=confirmation_token(revision),
                     diagnostics=common,word_diagnostics=word,
                     can_export_zip=not any(d['severity']=='BLOCKER' for d in common),
                     can_export_docx=not any(d['severity']=='BLOCKER' for d in common+word),
@@ -566,12 +568,12 @@ class Service:
             audit(con,actor.id,project_id,'asset.restore',asset_id)
         return {'edit_version':expected+1,'restored':True}
 
-    def enqueue(self, actor, project_id, expected, outputs):
+    def enqueue(self, actor, project_id, expected, outputs,reference_confirmation=None):
         with self.db.read(snapshot=True) as con: self._project(con,project_id,actor,True)
         with self.capacity.reserve(1024**3+64*1024**2):
-            return self._enqueue(actor,project_id,expected,outputs)
+            return self._enqueue(actor,project_id,expected,outputs,reference_confirmation)
 
-    def _enqueue(self, actor, project_id, expected, outputs):
+    def _enqueue(self, actor, project_id, expected, outputs,reference_confirmation=None):
         with self.db.transaction() as con:
             self._queue_available(con)
             project=self._project(con,project_id,actor,True)
@@ -579,6 +581,13 @@ class Service:
             if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; reload before exporting')
             _,revision,files=self._merge(con,project)
             if any(d['severity']=='BLOCKER' for d in revision['diagnostics']): raise FactoryError('VALIDATION_BLOCKED','Resolve blocking project diagnostics')
+            from .reference_risks import risks,confirmation_token
+            if risks(revision):
+                if reference_confirmation!=confirmation_token(revision):
+                    raise FactoryError('REFERENCE_CONFIRMATION_REQUIRED','Chapter reference risks require a fresh preview and explicit confirmation')
+                revision['reference_risk_acceptance']=dict(actor=actor.id,accepted_at=now(),edit_version=expected,
+                    confirmation=reference_confirmation,issues=risks(revision))
+                revision['revision_id']='rev_'+digest(canonical({k:v for k,v in revision.items() if k!='revision_id'}))[:32]
             snapshot_id=identifier('snapshot')
             directory=self.settings.storage/'revisions'; directory.mkdir(exist_ok=True)
             with tempfile.TemporaryDirectory(dir=directory,prefix='freeze-') as tmp:

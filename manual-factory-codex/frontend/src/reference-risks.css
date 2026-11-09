@@ -1,0 +1,7 @@
+.reference-confirmation{font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+.reference-confirmation p{margin:0 0 14px;font-size:14px}
+.reference-build-warning{padding:12px 15px;background:#fff5e5;border:1px solid #e8d3ad;border-radius:7px;color:#80551b}
+.reference-risk-list{max-height:38vh;overflow:auto;padding:0 4px}
+.reference-risk-list article{padding:14px 0;border-bottom:1px solid #e4ebdf}
+.reference-risk-list article p{margin:6px 0}
+.reference-confirmation .form-footer{justify-content:flex-start;flex-wrap:wrap}
