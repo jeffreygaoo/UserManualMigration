@@ -303,6 +303,8 @@ class ApiTests(unittest.TestCase):
         self.request('POST','/sources/import/local',{'display_name':'x','directory':str(self.source),'allow_root':str(self.root)},'a',422)
 
     def test_git_import_is_registered(self):
+        self.settings=replace(self.settings,git_hosts=('example.invalid',))
+        self.service.settings=self.settings
         from manual_factory.storage import read_snapshot
         manifest,_=read_snapshot(self.settings.storage,self.baseline)
         with patch('manual_factory.service.import_git',return_value=manifest) as mocked:

@@ -26,6 +26,7 @@ token=os.environ.pop('MF_TRIAL_TOKEN',None) or (saved or {}).get('token') or sec
 if not re.fullmatch(r'[A-Za-z0-9_-]{24,256}',token): raise RuntimeError('Invalid in-memory trial credential')
 if vault.persistent:vault.write('trial-admin',{'token':token})
 env={**os.environ,'MF_STORAGE':str(work/'trial-storage'),'MF_ALLOWED_ROOTS':json.dumps([str(source)]),
+     'MF_GIT_HOSTS':os.environ.get('MF_GIT_HOSTS',json.dumps(['github.com'])),
      'MF_ACCOUNTS':json.dumps([{'id':'trial-admin','role':'admin','token':token}]),
      'MF_NODE':str(runtime/'node/bin/node.exe'),'MF_NODE_PACKAGES':str(runtime/'node/node_modules')}
 flags=subprocess.CREATE_NO_WINDOW|subprocess.CREATE_NEW_PROCESS_GROUP

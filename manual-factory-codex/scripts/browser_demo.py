@@ -16,7 +16,7 @@ p.add_argument('--work',type=Path,required=True)
 p.add_argument('--node',required=True)
 p.add_argument('--node-packages',required=True)
 p.add_argument('--playwright-module',required=True)
-p.add_argument('--scenario',choices=['workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements'],default='workbench')
+p.add_argument('--scenario',choices=['workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements','private-git'],default='workbench')
 a=p.parse_args()
 if a.work.exists(): raise SystemExit('Choose a new browser-test work directory')
 a.work=a.work.resolve(); source=fixture(a.work/'source')
@@ -42,6 +42,7 @@ viewer_token=secrets.token_urlsafe(32)
 env={**os.environ,'MF_STORAGE':str(a.work/'storage'),'MF_ALLOWED_ROOTS':json.dumps([str(source)]),
      'MF_ACCOUNTS':json.dumps([{'id':'browser-admin','role':'admin','token':token},{'id':'browser-viewer','role':'viewer','token':viewer_token}]),'MF_NODE':a.node,'MF_NODE_PACKAGES':a.node_packages,
      'FACTORY_PLAYWRIGHT_MODULE':a.playwright_module}
+if a.scenario=='private-git':env['MF_GIT_HOSTS']=json.dumps(['git.example.test'])
 with socket.socket() as sock: sock.bind(('127.0.0.1',0)); port=sock.getsockname()[1]
 flags=getattr(subprocess,'CREATE_NO_WINDOW',0)
 server=subprocess.Popen([sys.executable,'-m','uvicorn','manual_factory.api:create_app','--factory','--host','127.0.0.1','--port',str(port),'--no-access-log'],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,creationflags=flags)

@@ -21,6 +21,17 @@ class GitImport(Input):
     ref: Annotated[str, Field(min_length=1, max_length=200)] = "HEAD"
 
 
+class GitAccess(Input):
+    repository_url: Annotated[str,Field(min_length=1,max_length=2048)]
+    ref: Annotated[str,Field(min_length=1,max_length=200)] = 'HEAD'
+
+
+class GitCredential(Input):
+    repository_url: Annotated[str,Field(min_length=1,max_length=2048)]
+    username: Annotated[str,StringConstraints(strip_whitespace=True,min_length=1,max_length=200)] = 'oauth2'
+    token: Annotated[str,Field(min_length=8,max_length=512,repr=False)]
+
+
 class CreateProject(Input):
     name: Name
     baseline_id: BaselineId

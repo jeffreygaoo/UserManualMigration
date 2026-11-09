@@ -4,6 +4,8 @@
 
 ## 当前实施状态
 
+2026-11-09 已支持私有 HTTPS Git 仓库凭据管理与访问验证，入口在标准手册源的 Git 导入表单。使用及验证见 [私有仓库说明](docs/PRIVATE_GIT.md)。
+
 2026-11-08 AI 写作深化已支持多模型服务、流式生成、长文章分段、参考文章、批量改写及候选草稿保存恢复，详见 [功能与验证](docs/AI_WRITING_ENHANCEMENTS.md)。
 
 2026-11-08 Word 模板管理已支持页面和常用样式编辑、DOCX 样式导入、版本留存及项目模板切换。入口为工作台“Word 模板”，见 [使用说明](docs/WORD_TEMPLATE_MANAGEMENT.md)。

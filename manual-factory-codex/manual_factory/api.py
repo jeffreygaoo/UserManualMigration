@@ -190,6 +190,19 @@ def create_app(settings=None):
     def import_git(body:s.GitImport,actor:Actor)->dict[str,Any]:
         return service.import_source(actor,body.display_name,'git',{'repository_url':body.repository_url,'ref':body.ref})
 
+    @router.post('/sources/git/credential')
+    def git_credential(body:s.GitCredential,actor:Actor)->dict[str,Any]:
+        return service.git_credentials.save(actor,body.repository_url,body.username,body.token)
+
+    @router.post('/sources/git/status')
+    def git_credential_status(body:s.GitAccess,actor:Actor)->dict[str,Any]:return service.git_credentials.status(actor,body.repository_url)
+
+    @router.post('/sources/git/credential/remove')
+    def remove_git_credential(body:s.GitAccess,actor:Actor)->dict[str,Any]:return service.git_credentials.clear(actor,body.repository_url)
+
+    @router.post('/sources/git/validate')
+    def validate_git_access(body:s.GitAccess,actor:Actor)->dict[str,Any]:return service.git_credentials.validate(actor,body.repository_url,body.ref)
+
     @router.get('/sources')
     def sources(actor:Actor)->list[dict[str,Any]]: return service.sources(actor)
 
