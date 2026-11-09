@@ -1,4 +1,5 @@
 const messages: Record<string, string> = {
+    GIT_SERVER_INVALID:'请填写不含协议和路径的有效主机名与端口。',GIT_CA_INVALID:'CA 证书无效，请提供 PEM 格式的公开证书，不要填写私钥。',
     AI_ENDPOINT_DENIED:'该地址尚未获准使用。请使用 DeepSeek、通义千问，或由管理员配置允许的自定义 HTTPS 主机。',
     AI_REFERENCE_LIMIT:'参考文章内容过多，请减少篇数或选择较短的文章。', AI_CANCELLED:'已停止生成，文章未修改。',
     AI_DRAFT_LIMIT:'草稿达到数量或大小上限，请删除不再需要的候选后重试。', AI_DRAFT_CONFLICT:'其他窗口已修改这份草稿，请重新载入或另存一份。',
@@ -12,6 +13,7 @@ const messages: Record<string, string> = {
     AI_BUSY:'已有 AI 请求正在执行，请等待完成后再试。', AI_OUTPUT_INVALID:'生成结果为空、不完整或格式不正确，请缩短要求后重新生成。',
     AI_STRUCTURE_CHANGED:'模型改动了受保护语法，结果未采用。请简化要求后重新生成。',
     AI_INPUT_LIMIT:'文章过长，暂不能整篇改写。', AI_CREDENTIAL_STORE:'无法访问系统凭据管理器，请检查当前 Windows 用户环境。',
+    DELETE_CHANGED:'删除范围已变化，请重新预览并确认。', DELETE_CONFIRMATION:'请完整输入提示的删除确认文字。', ARTIFACT_DELETED:'该批次已删除，无法下载或重试生成。',
     UNAUTHORIZED: '访问凭证无效或已过期，请重新连接。', FORBIDDEN: '当前账户没有执行此操作的权限。', NOT_FOUND: '内容不存在，或你没有访问权限。',
     REVISION_CONFLICT: '其他操作已更新项目。你的修改仍保留，请先重新载入服务器版本，再决定如何合并。',
     PATH_DENIED: '该目录不在管理员允许导入的范围内。', SOURCE_MISSING: '运行服务的电脑上找不到这个目录。',

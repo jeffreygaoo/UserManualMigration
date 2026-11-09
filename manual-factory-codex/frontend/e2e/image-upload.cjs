@@ -22,6 +22,7 @@ async function until(fn){const end=Date.now()+20000;while(Date.now()<end){if(awa
   await until(async()=>{const d=await api(`/projects/${pid}/docs/${chapter.id}`);return (d.draft_content.match(/!\[/g)||[]).length===1});
   await until(async()=>await page.locator('.rich-document img').evaluateAll(imgs=>imgs.length===1&&imgs.every(img=>img.complete&&img.naturalWidth>0&&img.src.startsWith('blob:'))));
   let content=(await api(`/projects/${pid}/docs/${chapter.id}`)).draft_content;
+  assert.ok(content.includes('](/img/projects/'));assert.ok(!content.includes('](/help/img/projects/'));
   assert.ok(content.includes('第一张图之前'));assert.ok(content.indexOf('第一张图之前')<content.indexOf('!['));steps.push('upload at cursor, automatic Markdown reference, blob preview and autosave');
   await editor.click();await page.keyboard.press('Control+End');await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');await page.keyboard.type('第二张图之前');await page.keyboard.press('Enter');
   await page.getByLabel('上传并插入图片',{exact:true}).setInputFiles(input.replacement);

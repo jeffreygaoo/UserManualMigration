@@ -39,6 +39,8 @@ class Service:
         self.templates = TemplateManager(self)
         from .git_credentials import GitCredentials
         self.git_credentials=GitCredentials(self)
+        from .git_servers import GitServers
+        self.git_servers=GitServers(self)
 
     def ai_generate(self, actor, project_id, values, on_event=None, cancel=None):
         with self.db.read() as con:
@@ -121,8 +123,9 @@ class Service:
             baseline = import_local(reference['directory'], self.settings.storage, self.settings.allowed_roots)
         else:
             credential=self.git_credentials.get(actor,reference['repository_url'])
+            server=self.git_servers.resolve(reference['repository_url'])
             baseline = import_git(reference['repository_url'], reference['ref'], self.settings.storage,
-                                  self.settings.git_hosts, self.settings.git,credential=credential)
+                                  self.git_servers.allowed_hosts(), self.settings.git,credential=credential,ca_pem=server['ca_pem'])
         self.capacity.check()
         with self.db.transaction() as con:
             existing = con.execute('SELECT source_id FROM baselines WHERE id=?', (baseline['id'],)).fetchone()
@@ -388,7 +391,7 @@ class Service:
             record=next((a for a in self._asset_catalog(con,project) if a['id']==image_id),None)
             if not document or not record: raise FactoryError('NOT_FOUND','Image or article unavailable')
             resource=record['resource']
-            url=revision.get('base_url','/').rstrip('/')+'/'+resource[7:] if resource.startswith('static/') else posixpath.relpath(resource,posixpath.dirname(document['file']))
+            url='/'+resource[7:] if resource.startswith('static/') else posixpath.relpath(resource,posixpath.dirname(document['file']))
             return dict(asset_id=record['override_id'] or record['id'],resource=resource,url=quote(url,safe='/@-_.~'),checksum=record['checksum'],edit_version=expected)
 
     def cleanup_images(self,actor,project_id,expected,resources=None):
@@ -513,7 +516,7 @@ class Service:
                 con.execute('INSERT INTO asset_overrides VALUES(?,?,?)',(project_id,resource,asset_id))
                 con.execute('UPDATE projects SET config=?,edit_version=edit_version+1,updated_at=? WHERE id=?',(encode(config),now(),project_id))
                 audit(con,actor.id,project_id,'asset.upload',asset_id)
-            return dict(asset_id=asset_id,resource=resource,url=baseline.get('base_url','/').rstrip('/')+'/'+resource[len('static/'):],
+            return dict(asset_id=asset_id,resource=resource,url='/'+resource[len('static/'):],
                         checksum=digest(data),edit_version=expected+1)
 
     def upload_asset(self, actor, project_id, expected, resource, encoded):
@@ -640,6 +643,7 @@ class Service:
     def retry(self,actor,job_id,outputs=None):
         with self.db.transaction() as con:
             old=self._job(con,actor,job_id,True)
+            if old['state']=='deleted':raise FactoryError('ARTIFACT_DELETED','Delivery batch was deleted')
             if old['state'] in ('queued','running'): raise FactoryError('JOB_BUSY','Job is still in progress')
             failed=[a['kind'] for a in old['artifacts'] if a['state']=='failed']
             requested=outputs or failed
@@ -677,7 +681,8 @@ class Service:
 
     def artifact(self,actor,job_id,kind):
         with self.db.read(snapshot=True) as con:
-            self._job(con,actor,job_id)
+            job=self._job(con,actor,job_id)
+            if job['state']=='deleted':raise FactoryError('ARTIFACT_DELETED','Delivery batch was deleted')
             row=con.execute('SELECT * FROM artifacts WHERE job_id=? AND kind=?',(job_id,kind)).fetchone()
         if row and row['state']=='expired': raise FactoryError('ARTIFACT_EXPIRED','Artifact expired under administrator retention policy')
         if not row or row['state']!='succeeded': raise FactoryError('ARTIFACT_NOT_READY','Artifact is not available')
@@ -689,6 +694,7 @@ class Service:
 
     def frozen_quality_report(self,actor,job_id):
         with self.db.read(snapshot=True) as con: job=self._job(con,actor,job_id)
+        if job['state']=='deleted':raise FactoryError('ARTIFACT_DELETED','Delivery batch was deleted')
         if job['state'] in ('queued','running'): raise FactoryError('ARTIFACT_NOT_READY','Export is still running')
         result=job.get('result') or {}
         if not result.get('quality_report_sha256'): raise FactoryError('NOT_FOUND','This batch has no frozen report')
