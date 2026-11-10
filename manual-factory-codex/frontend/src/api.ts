@@ -1,4 +1,5 @@
 const messages: Record<string, string> = {
+    USER_EXISTS:'该用户名已存在，请使用其他名称。', LOGIN_RATE_LIMIT:'登录尝试过多，请等待5分钟后重试。',
     GIT_SERVER_INVALID:'请填写不含协议和路径的有效主机名与端口。',GIT_CA_INVALID:'CA 证书无效，请提供 PEM 格式的公开证书，不要填写私钥。',
     AI_ENDPOINT_DENIED:'该地址尚未获准使用。请使用 DeepSeek、通义千问，或由管理员配置允许的自定义 HTTPS 主机。',
     AI_REFERENCE_LIMIT:'参考文章内容过多，请减少篇数或选择较短的文章。', AI_CANCELLED:'已停止生成，文章未修改。',

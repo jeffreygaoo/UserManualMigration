@@ -1,0 +1,7 @@
+import {useState} from 'react';
+import {Api} from './api';
+import {Button,Field,ErrorBox} from './ui';
+export default function Account({api,onChanged}:{api:Api;onChanged:()=>void}){
+ const [current,setCurrent]=useState(''),[password,setPassword]=useState(''),[again,setAgain]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ return <div className="page"><h1>账户设置</h1><p>修改密码后，需要重新登录。使用启动访问凭证且尚未设置密码的账户，请由管理员在用户管理中先设置密码。</p><ErrorBox error={error}/><form onSubmit={async e=>{e.preventDefault();if(password!==again){setError('两次输入的新密码不一致。');return;}setBusy(true);setError('');try{await api.send('/me/password','PUT',{current_password:current,password});setCurrent('');setPassword('');setAgain('');onChanged();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}><Field label="当前密码"><input type="password" autoComplete="current-password" required value={current} onChange={e=>setCurrent(e.target.value)}/></Field><Field label="新密码"><input type="password" autoComplete="new-password" required minLength={10} maxLength={256} value={password} onChange={e=>setPassword(e.target.value)}/></Field><Field label="再次输入新密码"><input type="password" autoComplete="new-password" required minLength={10} maxLength={256} value={again} onChange={e=>setAgain(e.target.value)}/></Field><Button kind="primary" disabled={busy}>修改密码并重新登录</Button></form></div>;
+}

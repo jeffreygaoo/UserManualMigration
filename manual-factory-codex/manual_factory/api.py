@@ -55,7 +55,7 @@ def create_app(settings=None):
     async def domain_error(request,exc):
         status={'UNAUTHORIZED':401,'FORBIDDEN':403,'NOT_FOUND':404,'REVISION_CONFLICT':409,
                 'JOB_BUSY':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
-                'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
+                'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,'LOGIN_RATE_LIMIT':429,'USER_EXISTS':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
         return JSONResponse({'error':exc.as_dict()},status_code=status)
 
     @app.exception_handler(RequestValidationError)
@@ -78,9 +78,7 @@ def create_app(settings=None):
     bearer=HTTPBearer(auto_error=False)
     def current_actor(credentials:Annotated[HTTPAuthorizationCredentials|None,Depends(bearer)]):
         token=credentials.credentials if credentials and credentials.scheme.lower()=='bearer' else ''
-        for configured,actor in settings.accounts:
-            if secrets.compare_digest(token.encode(),configured.encode()): return actor
-        raise FactoryError('UNAUTHORIZED','A configured bearer account is required')
+        return service.users.authenticate(token)
 
     Actor=Annotated[Principal,Depends(current_actor)]
     router=APIRouter(prefix='/api/v1',responses={code:{'model':s.ErrorResponse} for code in (400,401,403,404,409,410,422,429,507)})
@@ -90,6 +88,48 @@ def create_app(settings=None):
 
     @router.get('/me')
     def me(actor:Actor)->dict[str,str]: return {'id':actor.id,'role':actor.role}
+
+    @router.post('/auth/login')
+    def login(body:s.UserLogin)->dict[str,Any]:return service.users.login(body.username,body.password)
+
+    @router.post('/auth/logout')
+    def logout(actor:Actor,credentials:Annotated[HTTPAuthorizationCredentials|None,Depends(bearer)])->dict[str,Any]:
+        return service.users.logout(credentials.credentials if credentials else '')
+
+    @router.put('/me/password')
+    def own_password(body:s.OwnPassword,actor:Actor)->dict[str,Any]:
+        return service.users.reset(actor,actor.id,body.password,body.current_password)
+
+    @router.get('/users')
+    def users(actor:Actor)->list[dict[str,Any]]:return service.users.list(actor)
+
+    @router.post('/users',status_code=201)
+    def create_user(body:s.UserCreate,actor:Actor)->dict[str,Any]:return service.users.create(actor,body.username,body.password,body.role)
+
+    @router.put('/users/{user_id}')
+    def update_user(user_id:str,body:s.UserUpdate,actor:Actor)->dict[str,Any]:return service.users.update(actor,user_id,body.expected_version,body.role,body.active)
+
+    @router.put('/users/{user_id}/password')
+    def reset_password(user_id:str,body:s.UserPassword,actor:Actor)->dict[str,Any]:
+        service.require_role(actor,'admin')
+        return service.users.reset(actor,user_id,body.password)
+
+    @router.get('/projects/{project_id}/members')
+    def project_members(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]:
+        service.require_role(actor,'admin')
+        with service.db.read() as con:
+            service._project(con,project_id,actor)
+            return [dict(r) for r in con.execute('SELECT m.actor,m.access,u.username FROM memberships m LEFT JOIN users u ON u.id=m.actor WHERE m.project_id=?',(project_id,))]
+
+    @router.delete('/projects/{project_id}/members/{user_id}')
+    def remove_member(project_id:ProjectId,user_id:str,actor:Actor)->dict[str,Any]:
+        service.require_role(actor,'admin')
+        from .database import audit
+        with service.db.transaction() as con:
+            service._project(con,project_id,actor)
+            con.execute('DELETE FROM memberships WHERE project_id=? AND actor=?',(project_id,user_id))
+            audit(con,actor.id,project_id,'project.member.remove',user_id)
+        return {'removed':True}
 
     @router.get('/ai/config')
     def ai_config(actor:Actor)->dict[str,Any]: return service.ai.status(actor)
