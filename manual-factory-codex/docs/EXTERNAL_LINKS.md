@@ -17,3 +17,17 @@
 接口：GET /api/v1/projects/{project_id}/external-links（include_removed可选）；POST .../external-links/preview；POST .../external-links/apply。提交项目修订号、引用ID列表、新地址；应用时附预览指纹。见docs/openapi.json。
 
 验证：完整后端237项、最终外链专项8项、前端17项及生产构建通过；外部链接浏览器4组和原工作台28点通过，无页面错误。真实项目只读试点分别提取74处/54个网址和68处/49个网址，耗时0.88秒和0.81秒，不改写试用文章。
+
+## 网址替换模式
+
+“替换完整网址”为默认模式，将勾选引用的完整目标网址改为新地址。原有接口未传mode时保持这一行为。
+
+“替换网址前缀”分别填写原网址前缀和新网址前缀。例如原前缀https://www.bitahub.com，新前缀https://manual.company.com，原链接https://www.bitahub.com/help/4001/4115/4152?lang=zh#top会变为https://manual.company.com/help/4001/4115/4152?lang=zh#top。也可将/help目录映射到/manual目录。
+
+原、新前缀均可包含目录路径，不能包含查询参数或锚点。按协议、主机名、有效端口及目录边界匹配，主机名不区分大小写、路径区分大小写；不匹配相似域名或相似目录（如/helpful）。HTTP、HTTPS和协议相对前缀分别匹配。拼接目录时消除前缀连接处的重复斜杠。
+
+预览展示实际修改项及跳过项，前缀不匹配或替换后未变化的引用不修改；全部无匹配时提示调整条件。修改模式、原前缀、新地址或选择范围会使旧预览失效，提交时再次校验。链接文字、图片和未勾选的引用仍不修改。
+
+接口增加mode（full/prefix，默认full）及old_prefix字段；prefix模式的new_url表示新前缀。预览包含skipped列表及每项old_url/new_url。
+
+两种替换模式验证：完整后端243项、最终专项14项、前端17项及构建通过，外链浏览器6组通过，无页面错误。已更新本地服务，用户、项目、成员、编辑记录和图片与更新前备份比对一致。

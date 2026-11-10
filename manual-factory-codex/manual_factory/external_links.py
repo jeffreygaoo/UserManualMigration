@@ -3,7 +3,7 @@ import copy
 import html
 import re
 import ipaddress
-from urllib.parse import urlsplit,quote
+from urllib.parse import urlsplit,urlunsplit,quote
 from .errors import FactoryError
 from .storage import canonical,digest,read_snapshot
 from .parser import serialize_doc
@@ -29,6 +29,25 @@ def destination(url):
         elif not all(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?',label) for label in host.rstrip('.').encode('idna').decode().split('.')):raise ValueError()
     except (ValueError,UnicodeError):raise FactoryError('LINK_URL_INVALID','Invalid URL hostname')
     return quote(url,safe=':/?#[]@!$&*+,;=%-._~')
+
+def prefix_target(url,old_prefix,new_prefix):
+    """Match a parsed authority and path segment boundary, never a substring."""
+    destination(old_prefix);new_prefix=destination(new_prefix)
+    if any(c in old_prefix+new_prefix for c in '?#'):
+        raise FactoryError('LINK_PREFIX_INVALID','Prefixes cannot contain query parameters or fragments')
+    old=urlsplit(old_prefix);new=urlsplit(new_prefix);current=urlsplit(url)
+    def origin(p):
+        try:
+            return (p.scheme.lower(),p.hostname.lower(),p.port if p.port is not None else (443 if p.scheme.lower()=='https' else 80 if p.scheme.lower()=='http' else None))
+        except (ValueError,AttributeError):return None
+    if origin(current)!=origin(old) or current.username is not None or current.password is not None:return None
+    path=old.path.rstrip('/')
+    if current.path!=path and not current.path.startswith(path+'/'):return None
+    suffix=current.path[len(path):]
+    tail_start=min((i for i in (url.find('?'),url.find('#')) if i>=0),default=len(url))
+    path=new.path.rstrip('/')+suffix if suffix else new.path
+    result=urlunsplit((new.scheme,new.netloc,path,'',''))+url[tail_start:]
+    return destination(result)
 
 def escaped(text,i):return (i-len(text[:i].rstrip('\\')))%2==1
 
@@ -177,33 +196,39 @@ class ExternalLinks:
                 if len(hits)>5000:raise FactoryError('LINK_LIMIT','More than 5000 references')
             warnings.extend(dict(doc_id=doc['id'],title=doc['title'],file=doc['file'],line=text[:header+n['offset']].count('\n')+1,reason=n['reason']) for n in notes)
         return dict(edit_version=project['edit_version'],links=hits,warnings=warnings),sources
-    def preview(self,actor,pid,expected,ids,new_url):
+    def preview(self,actor,pid,expected,ids,new_url,mode='full',old_prefix=''):
         report,sources=self.scan(actor,pid,False)
         if report['edit_version']!=expected:raise FactoryError('REVISION_CONFLICT','Project changed; scan again')
         url=destination(new_url)
+        if mode not in ('full','prefix'):raise FactoryError('LINK_PREFIX_INVALID','Unsupported replacement mode')
+        if mode=='prefix':prefix_target(old_prefix,old_prefix,new_url)
         from .service import check_secret
-        check_secret(url)
+        check_secret([url,old_prefix])
         selected=set(ids);by_id={h['id']:h for h in report['links']}
         if not selected or len(selected)!=len(ids) or selected-by_id.keys():raise FactoryError('LINK_STALE','References changed; scan again')
-        matches=[];changes={}
+        matches=[];changes={};skipped=[]
         for identifier in ids:
             hit=by_id[identifier]
             if not hit['editable']:raise FactoryError('FORBIDDEN','Selected chapter cannot be edited')
-            if hit['url']==url:raise FactoryError('LINK_URL_INVALID','New URL must differ from selected URLs')
-            replacement=html.escape(url,quote=True) if hit['kind']=='attribute' else url
-            if hit['kind']=='reference':replacement='['+hit['label']+'](<'+url+'>'+(' '+hit['reference_title'] if hit.get('reference_title') else '')+')'
+            target=prefix_target(hit['url'],old_prefix,new_url) if mode=='prefix' else url
+            if target is None or (mode=='prefix' and hit['url']==target):
+                skipped.append(dict(id=identifier,title=hit['title'],line=hit['line'],url=hit['url'],reason='前缀不匹配' if target is None else '网址未变化'));continue
+            if hit['url']==target:raise FactoryError('LINK_URL_INVALID','New URL must differ from selected URLs')
+            replacement=html.escape(target,quote=True) if hit['kind']=='attribute' else target
+            if hit['kind']=='reference':replacement='['+hit['label']+'](<'+target+'>'+(' '+hit['reference_title'] if hit.get('reference_title') else '')+')'
             _,text=sources[hit['doc_id']];a=hit['offset'];b=hit['end_offset']
-            matches.append(dict(id=identifier,doc_id=hit['doc_id'],title=hit['title'],line=hit['line'],before=text[max(0,a-50):min(len(text),b+50)],after=text[max(0,a-50):a]+replacement+text[b:min(len(text),b+50)]))
+            matches.append(dict(id=identifier,doc_id=hit['doc_id'],title=hit['title'],line=hit['line'],old_url=hit['url'],new_url=target,before=text[max(0,a-50):min(len(text),b+50)],after=text[max(0,a-50):a]+replacement+text[b:min(len(text),b+50)]))
             changes.setdefault(hit['doc_id'],[]).append((a,b,replacement))
+        if not matches:raise FactoryError('LINK_NO_MATCH','No selected URL matches this prefix or requires a change')
         operations=[]
         for doc_id,edits in changes.items():
             _,text=sources[doc_id]
             for a,b,replacement in sorted(edits,reverse=True):text=text[:a]+replacement+text[b:]
             if len(text.encode())>1024**2:raise FactoryError('LINK_LIMIT','Resulting chapter exceeds 1 MiB')
             operations.append(dict(op='OVERRIDE',doc_id=doc_id,content=text))
-        token=digest(canonical([expected,ids,url,matches]))
-        return dict(edit_version=expected,matches=matches,chapter_count=len(changes),plan_token=token,new_url=url),operations
-    def apply(self,actor,pid,expected,ids,new_url,token):
-        plan,operations=self.preview(actor,pid,expected,ids,new_url)
+        token=digest(canonical([expected,ids,url,mode,old_prefix,matches,skipped]))
+        return dict(edit_version=expected,matches=matches,skipped=skipped,mode=mode,chapter_count=len(changes),plan_token=token,new_url=url),operations
+    def apply(self,actor,pid,expected,ids,new_url,token,mode='full',old_prefix=''):
+        plan,operations=self.preview(actor,pid,expected,ids,new_url,mode,old_prefix)
         if plan['plan_token']!=token:raise FactoryError('LINK_STALE','Preview changed; preview again')
         return self.service.mutate(actor,pid,expected,'replacement',operations)

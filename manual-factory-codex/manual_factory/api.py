@@ -334,12 +334,12 @@ def create_app(settings=None):
     @router.post('/projects/{project_id}/external-links/preview')
     def external_link_preview(project_id:ProjectId,body:s.ExternalLinkPreview,actor:Actor)->dict[str,Any]:
         from .external_links import ExternalLinks
-        return ExternalLinks(service).preview(actor,project_id,body.expected_revision,body.occurrence_ids,body.new_url)[0]
+        return ExternalLinks(service).preview(actor,project_id,body.expected_revision,body.occurrence_ids,body.new_url,body.mode,body.old_prefix)[0]
 
     @router.post('/projects/{project_id}/external-links/apply')
     def external_link_apply(project_id:ProjectId,body:s.ExternalLinkApply,actor:Actor)->s.ProjectResponse:
         from .external_links import ExternalLinks
-        return ExternalLinks(service).apply(actor,project_id,body.expected_revision,body.occurrence_ids,body.new_url,body.plan_token)
+        return ExternalLinks(service).apply(actor,project_id,body.expected_revision,body.occurrence_ids,body.new_url,body.plan_token,body.mode,body.old_prefix)
 
     @router.put('/projects/{project_id}/name')
     def rename_project(project_id:ProjectId,body:s.ProjectRename,actor:Actor)->s.ProjectResponse:
