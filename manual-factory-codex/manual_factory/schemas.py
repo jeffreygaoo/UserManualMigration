@@ -375,6 +375,8 @@ class ProjectRename(Input):
     expected_revision: Annotated[int,Field(ge=1)]
 
 class ExternalLinkPreview(Versioned):
+    mode: Literal['full','prefix'] = 'full'
+    old_prefix: Annotated[str,Field(max_length=2000)] = ''
     occurrence_ids: Annotated[list[Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]],Field(min_length=1,max_length=2000)]
     new_url: Annotated[str,Field(min_length=1,max_length=2000)]
 
