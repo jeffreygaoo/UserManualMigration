@@ -287,6 +287,16 @@ def create_app(settings=None):
     @router.get('/projects/{project_id}')
     def project(project_id:ProjectId,actor:Actor)->s.ProjectResponse: return service.project(actor,project_id)
 
+    @router.get('/projects/{project_id}/deletion-preview')
+    def project_deletion_preview(project_id:ProjectId,actor:Actor)->dict[str,Any]:
+        from .project_deletion import ProjectDeletion
+        return ProjectDeletion(service).preview(actor,project_id)
+
+    @router.post('/projects/{project_id}/delete')
+    def project_delete(project_id:ProjectId,body:s.ProjectDeletion,actor:Actor)->dict[str,Any]:
+        from .project_deletion import ProjectDeletion
+        return ProjectDeletion(service).delete(actor,project_id,body.confirmation,body.plan_token)
+
     @router.put('/projects/{project_id}/archive')
     def archive(project_id:ProjectId,body:s.Archive,actor:Actor)->s.ProjectResponse:
         return service.archive(actor,project_id,body.expected_revision,body.archived)

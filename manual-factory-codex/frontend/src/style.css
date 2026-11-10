@@ -28,3 +28,5 @@
 .heading-actions{flex-wrap:wrap;justify-content:flex-end}
 
 .git-server-edit{display:block;width:100%;text-align:left;color:inherit;background:none;border:0;padding:0}.source-card .form-footer{margin-top:14px;gap:8px;flex-wrap:wrap}
+
+.project-list .project-row{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 85px 95px 100px}.project-list .row-actions{display:flex;gap:8px;justify-content:flex-end}.project-list .row-actions button[title="删除项目"]{color:#a34837}@media(max-width:640px){.project-list .project-row{grid-template-columns:minmax(0,1fr) 60px 100px}.project-list .project-row>time{display:none}.project-list .project-row .row-actions button[title="删除项目"]{display:inline-flex}}

@@ -11,7 +11,7 @@ def deletion_plan(service,actor,uid,con):
     if uid==actor.id:raise FactoryError('INPUT_INVALID','Cannot delete your own account')
     if row['active'] and row['role']=='admin' and con.execute("SELECT count(*) FROM users WHERE active=1 AND role='admin' AND deleted_at IS NULL").fetchone()[0]<=1:
         raise FactoryError('INPUT_INVALID','An active administrator must remain')
-    projects=[dict(r) for r in con.execute('SELECT id,name FROM projects WHERE owner=? ORDER BY id',(uid,))]
+    projects=[dict(r) for r in con.execute("SELECT id,name FROM projects WHERE owner=? AND status!='deleted' ORDER BY id",(uid,))]
     memberships=[dict(r) for r in con.execute('SELECT project_id,access FROM memberships WHERE actor=? ORDER BY project_id',(uid,))]
     user=service.users.public(row)
     return dict(user=user,owned_projects=projects,membership_count=len(memberships),confirmation='删除用户 '+row['username'],

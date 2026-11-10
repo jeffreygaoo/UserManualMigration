@@ -22,8 +22,13 @@ class Worker:
         self.service=Service(settings)
         self.db=self.service.db
         self.lease_seconds=lease_seconds
+        self._last_cleanup=0
 
     def claim(self):
+        if time.monotonic()-self._last_cleanup>30:
+            from .project_deletion import ProjectDeletion
+            ProjectDeletion(self.service).cleanup_pending()
+            self._last_cleanup=time.monotonic()
         with self.db.transaction() as con:
             # Abandoned leases are retried from their immutable snapshot. A stale worker
             # cannot commit over a newer claimant because all completion writes compare claim.

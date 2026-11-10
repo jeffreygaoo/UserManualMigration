@@ -89,7 +89,7 @@ class Service:
 
     def _project(self, con, project_id, actor, write=False):
         row = con.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
-        if not row: raise FactoryError("NOT_FOUND", "Project not found")
+        if not row or row["status"]=="deleted": raise FactoryError("NOT_FOUND", "Project not found")
         access = con.execute("SELECT access FROM memberships WHERE project_id=? AND actor=?", (project_id, actor.id)).fetchone()
         owner = row['owner'] == actor.id
         if actor.role != 'admin' and not owner and access is None:
@@ -187,7 +187,7 @@ class Service:
 
     def projects(self, actor):
         with self.db.read(snapshot=True) as con:
-            rows = con.execute('SELECT p.id FROM projects p WHERE ? OR p.owner=? OR EXISTS(SELECT 1 FROM memberships m WHERE m.project_id=p.id AND m.actor=?) ORDER BY updated_at DESC',
+            rows = con.execute("SELECT p.id FROM projects p WHERE p.status!='deleted' AND (? OR p.owner=? OR EXISTS(SELECT 1 FROM memberships m WHERE m.project_id=p.id AND m.actor=?)) ORDER BY updated_at DESC",
                                (actor.role=='admin',actor.id,actor.id))
             return [self._project(con,r['id'],actor) for r in rows]
 

@@ -364,3 +364,7 @@ class DocumentResponse(BaseModel):
     editing: Literal['markdown_source']
     preview_is_sanitized: bool
     draft_content: str|None = None
+
+class ProjectDeletion(Input):
+    confirmation: Annotated[str,Field(max_length=250)]
+    plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]
