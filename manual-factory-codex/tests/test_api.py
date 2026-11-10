@@ -531,7 +531,7 @@ class ApiTests(unittest.TestCase):
         response=self.client.get('/api/v1'+self.base+'/images/'+image['id'],headers={'Authorization':'Bearer '+'b'*32})
         self.assertEqual(response.status_code,200)
         self.assertEqual(response.headers['content-type'],'image/png')
-        self.assertEqual(response.headers['cache-control'],'no-store')
+        self.assertEqual(response.headers['cache-control'],'private, no-cache')
         self.request('GET',self.base+'/images/'+image['id'],account='c',status=404)
         self.request('GET',self.base+'/images/image_'+'f'*32,status=404)
 

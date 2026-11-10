@@ -96,15 +96,15 @@ export class Api {
         }if(!result)throw new ApiError('AI_OUTPUT_INVALID',0,'生成中断，未返回完整候选文章。');return result;
         }finally{await reader.cancel().catch(()=>{});}
     }
-    async image(project: string, id: string, standard = false, checksum = '', retry = false, full = false): Promise<Blob> {
-        const key=JSON.stringify([project,id,standard,checksum,full]);
+    async image(project: string, id: string, standard = false, checksum = '', retry = false, full = false, thumbnail = false): Promise<Blob> {
+        const key=JSON.stringify([project,id,standard,checksum,full,thumbnail]);
         if (retry && this.imageCache.has(key)) { this.imageBytes-=this.imageCache.get(key)!.size;this.imageCache.delete(key); }
         const cached=this.imageCache.get(key);if(cached)return cached;
         const pending=this.imageRequests.get(key);if(pending)return pending;
-        const task=this.loadImage(project,id,standard,full).then(blob=>{
+        const task=this.loadImage(project,id,standard,full,thumbnail).then(blob=>{
             const budget=16*1024*1024;
             if(blob.size<=budget){
-                while(this.imageCache.size && (this.imageCache.size>=32 || this.imageBytes+blob.size>budget)){
+                while(this.imageCache.size && (this.imageCache.size>=128 || this.imageBytes+blob.size>budget)){
                     const oldest=this.imageCache.keys().next().value!;this.imageBytes-=this.imageCache.get(oldest)!.size;this.imageCache.delete(oldest);
                 }
                 this.imageCache.set(key,blob);this.imageBytes+=blob.size;
@@ -113,10 +113,10 @@ export class Api {
         }).finally(()=>this.imageRequests.delete(key));
         this.imageRequests.set(key,task);return task;
     }
-    private async loadImage(project: string,id: string,standard: boolean,full: boolean): Promise<Blob> {
+    private async loadImage(project: string,id: string,standard: boolean,full: boolean,thumbnail: boolean): Promise<Blob> {
         if(this.imageActive<4)this.imageActive++;else await new Promise<void>(resolve=>this.imageQueue.push(resolve));
         const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
-        try { return await (await this.raw(`/projects/${project}/images/${id}?standard=${standard}${full?'&full=true':''}`,{signal:controller.signal})).blob(); }
+        try { return await (await this.raw(`/projects/${project}/images/${id}?standard=${standard}${full?'&full=true':thumbnail?'&thumbnail=true':'&compact=true'}`,{signal:controller.signal})).blob(); }
         catch(e){if(controller.signal.aborted)throw new ApiError('IMAGE_TIMEOUT',408,'图片加载超时，请重试。');throw e;}
         finally {clearTimeout(timer);const next=this.imageQueue.shift();if(next)next();else this.imageActive--;}
     }
