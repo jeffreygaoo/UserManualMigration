@@ -28,6 +28,8 @@ class Worker:
         if time.monotonic()-self._last_cleanup>30:
             from .project_deletion import ProjectDeletion
             ProjectDeletion(self.service).cleanup_pending()
+            from .source_deletion import SourceDeletion
+            SourceDeletion(self.service).cleanup_pending()
             self._last_cleanup=time.monotonic()
         with self.db.transaction() as con:
             # Abandoned leases are retried from their immutable snapshot. A stale worker
