@@ -14,6 +14,7 @@ def verify(password,stored):
     return hmac.compare_digest(hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),600000).hex(),expected)
 
 _DUMMY=password_hash(secrets.token_urlsafe(24))
+SYSTEM_USERNAME='systemuser'
 
 class Users:
     def __init__(self,service):
@@ -25,21 +26,40 @@ CREATE TABLE IF NOT EXISTS login_attempts(username TEXT PRIMARY KEY,count INTEGE
             con.execute('BEGIN IMMEDIATE')
             if 'deleted_at' not in {r['name'] for r in con.execute('PRAGMA table_info(users)')}:
                 con.execute('ALTER TABLE users ADD COLUMN deleted_at TEXT')
+            if 'is_system' not in {r['name'] for r in con.execute('PRAGMA table_info(users)')}:
+                con.execute('ALTER TABLE users ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0')
             for _,actor in self.settings.accounts:
                 con.execute('INSERT OR IGNORE INTO users(id,username,role,active,created_at) VALUES(?,?,?,1,?)',(actor.id,actor.id.lower(),actor.role,now()))
+            con.execute('INSERT OR IGNORE INTO users(id,username,role,active,created_at,is_system) VALUES(?,?,?,1,?,1)',(SYSTEM_USERNAME,SYSTEM_USERNAME,'admin',now()))
         self.dummy=_DUMMY
     def authenticate(self,token):
-        legacy=next((p.id for value,p in self.settings.accounts if hmac.compare_digest(value.encode(),token.encode())),None)
         with self.db.read() as con:
-            row=con.execute('SELECT * FROM users WHERE id=?',(legacy,)).fetchone() if legacy else con.execute('SELECT u.* FROM users u JOIN user_sessions s ON u.id=s.user_id WHERE s.digest=? AND s.expires>?',(hashlib.sha256(token.encode()).hexdigest(),time.time())).fetchone()
+            row=con.execute('SELECT u.* FROM users u JOIN user_sessions s ON u.id=s.user_id WHERE s.digest=? AND s.expires>?',(hashlib.sha256(token.encode()).hexdigest(),time.time())).fetchone()
         if not row or not row['active'] or row['deleted_at']:raise FactoryError('UNAUTHORIZED','Invalid or expired login')
         return Principal(row['id'],row['role'])
-    def public(self,row):return {key:row[key] for key in ('id','username','role','active','version','created_at')}
+    def public(self,row):return {**{key:row[key] for key in ('id','username','role','active','version','created_at')},'protected':bool(row['is_system'])}
+    def protected(self,uid):
+        with self.db.read() as con:
+            row=con.execute('SELECT is_system FROM users WHERE id=?',(uid,)).fetchone()
+            return bool(row and row['is_system'])
+    def bootstrap_system(self,password):
+        """Local operator initialization only; no HTTP endpoint or embedded secret."""
+        hashed=password_hash(password)
+        with self.db.transaction() as con:
+            row=con.execute('SELECT * FROM users WHERE username=?',(SYSTEM_USERNAME,)).fetchone()
+            if not row or not row['is_system']:raise FactoryError('USER_EXISTS','Reserved username is already used by an ordinary account')
+            if row['password_hash']:
+                if not verify(password,row['password_hash']):raise FactoryError('USER_PROTECTED','System administrator is already initialized')
+                return {'initialized':False}
+            con.execute('UPDATE users SET password_hash=?,version=version+1 WHERE id=?',(hashed,row['id']))
+            audit(con,row['id'],None,'user.system.initialize',row['id'])
+        return {'initialized':True}
     def list(self,actor,directory=False):
         if not directory:self.service.require_role(actor,'admin')
         with self.db.read() as con:return [self.public(r) for r in con.execute('SELECT * FROM users WHERE deleted_at IS NULL'+(' AND active=1' if directory else '')+' ORDER BY username')]
     def create(self,actor,username,password,role):
         self.service.require_role(actor,'admin');username=username.strip().lower()
+        if username==SYSTEM_USERNAME:raise FactoryError('USER_PROTECTED','Reserved system administrator username')
         if not re.fullmatch(r'[a-z0-9][a-z0-9_.-]{0,63}',username):raise FactoryError('INPUT_INVALID','Use 1-64 letters, digits, dots, underscores or hyphens')
         hashed=password_hash(password)
         with self.db.transaction() as con:
@@ -51,6 +71,7 @@ CREATE TABLE IF NOT EXISTS login_attempts(username TEXT PRIMARY KEY,count INTEGE
         with self.db.transaction() as con:
             row=con.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone()
             if not row or row['deleted_at']:raise FactoryError('NOT_FOUND','User not found')
+            if row['is_system']:raise FactoryError('USER_PROTECTED','System administrator cannot be modified')
             if row['version']!=version:raise FactoryError('REVISION_CONFLICT','Account changed; reload')
             if actor.id==uid and (not active or role!='admin'):raise FactoryError('INPUT_INVALID','Cannot disable or demote your own administrator account')
             if row['active'] and row['role']=='admin' and (not active or role!='admin') and con.execute("SELECT count(*) FROM users WHERE active=1 AND role='admin'").fetchone()[0]<=1:raise FactoryError('INPUT_INVALID','An active administrator must remain')
@@ -62,6 +83,7 @@ CREATE TABLE IF NOT EXISTS login_attempts(username TEXT PRIMARY KEY,count INTEGE
         with self.db.transaction() as con:
             row=con.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone()
             if not row or row['deleted_at']:raise FactoryError('NOT_FOUND','User not found')
+            if row['is_system']:raise FactoryError('USER_PROTECTED','System administrator password cannot be changed')
             if current is not None and (not row['password_hash'] or not verify(current,row['password_hash'])):raise FactoryError('UNAUTHORIZED','Current password is incorrect')
             con.execute('UPDATE users SET password_hash=?,version=version+1 WHERE id=?',(hashed,uid));con.execute('DELETE FROM user_sessions WHERE user_id=?',(uid,));audit(con,actor.id,None,'user.password',uid)
         return {'updated':True}
@@ -84,7 +106,7 @@ CREATE TABLE IF NOT EXISTS login_attempts(username TEXT PRIMARY KEY,count INTEGE
             if not current['active'] or current['password_hash']!=row['password_hash']:raise FactoryError('UNAUTHORIZED','Account changed; login again')
             row=current
             con.execute('DELETE FROM login_attempts WHERE username=?',(key,));con.execute('DELETE FROM user_sessions WHERE expires<?',(stamp,));con.execute('INSERT INTO user_sessions VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),row['id'],stamp+8*3600));audit(con,row['id'],None,'user.login',row['id'])
-        return {'token':token,'expires_in':8*3600,'actor':{'id':row['id'],'role':row['role'],'username':row['username']}}
+        return {'token':token,'expires_in':8*3600,'actor':{'id':row['id'],'role':row['role'],'username':row['username'],'protected':bool(row['is_system'])}}
     def logout(self,token):
         with self.db.transaction() as con:con.execute('DELETE FROM user_sessions WHERE digest=?',(hashlib.sha256(token.encode()).hexdigest(),))
         return {'logged_out':True}

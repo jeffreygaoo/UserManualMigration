@@ -42,8 +42,6 @@ class Settings:
     @classmethod
     def from_env(cls):
         accounts = json.loads(os.environ.get("MF_ACCOUNTS", "[]"))
-        if not accounts:
-            raise FactoryError("SERVER_CONFIG", "MF_ACCOUNTS is required; anonymous API access is disabled")
         return cls(storage=Path(os.environ.get("MF_STORAGE", "storage")),
             allowed_roots=tuple(Path(p) for p in json.loads(os.environ.get("MF_ALLOWED_ROOTS", "[]"))),
             git_hosts=tuple(json.loads(os.environ.get("MF_GIT_HOSTS", "[]"))),
