@@ -1,0 +1,23 @@
+.users-tabs{display:flex;gap:6px;border-bottom:1px solid #dce5db;margin:20px 0}
+.users-tabs button{padding:12px 22px;border-bottom:3px solid transparent;font-size:14px}
+.users-tabs button[aria-selected=true]{color:#245c49;border-bottom-color:#245c49;font-weight:600}
+.users-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:18px 0;flex-wrap:wrap}
+.users-toolbar .field{margin:0;min-width:220px}
+.users-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.users-table-wrap{overflow:auto;border:1px solid #dce5db;border-radius:8px;background:#fff}
+.users-table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}
+.users-table th,.users-table td{padding:15px 16px;border-bottom:1px solid #e6ece4;vertical-align:middle}
+.users-table th{font-weight:500;background:#f4f7f1;color:#59705e;white-space:nowrap}
+.users-table tr:last-child td{border-bottom:0}
+.users-table td>small{display:block;color:#798775;margin-top:5px}
+.users-table td:first-child b{white-space:nowrap}
+.users-table select{min-width:100px;font-size:13px}
+.users-table .button{white-space:nowrap}
+.users-table input[type=checkbox],.users-picker input{width:16px;height:16px;flex:none}
+.users-notice{padding:12px;background:#ecf5ed;border-radius:6px;color:#245c49}
+.users-project-title{margin:20px 0 12px;font-size:20px}
+.users-picker{max-height:35vh;overflow:auto;border:1px solid #dce5db;border-radius:6px;margin-bottom:18px}
+.users-picker label{display:flex;align-items:center;gap:12px;padding:12px;border-bottom:1px solid #e6ece4;font-size:14px}
+.users-picker label small{margin-left:auto;color:#70816b}
+.users-delete p{line-height:1.8;margin:12px 0}
+@media(max-width:640px){.users-tabs button{padding:10px 15px}.users-table th,.users-table td{padding:10px}.users-toolbar .field{min-width:0;width:100%}}

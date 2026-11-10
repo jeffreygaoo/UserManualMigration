@@ -249,6 +249,15 @@ class UserUpdate(Input):
 class UserPassword(Input):
     password: Annotated[str,Field(min_length=10,max_length=256,repr=False)]
 
+class UserDeletion(Input):
+    confirmation: Annotated[str,Field(max_length=150)]
+    plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]
+
+class MemberBatch(Input):
+    user_ids: Annotated[list[Annotated[str,Field(min_length=1,max_length=100)]],Field(min_length=1,max_length=100)]
+    action: Literal['add','remove']
+    access: Literal['read','write'] = 'read'
+
 class OwnPassword(UserPassword):
     current_password: Annotated[str,Field(min_length=1,max_length=256,repr=False)]
 

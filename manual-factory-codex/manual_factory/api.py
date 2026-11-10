@@ -114,6 +114,21 @@ def create_app(settings=None):
         service.require_role(actor,'admin')
         return service.users.reset(actor,user_id,body.password)
 
+    @router.get('/users/{user_id}/deletion-preview')
+    def user_deletion_preview(user_id:str,actor:Actor)->dict[str,Any]:
+        from .user_actions import preview_delete
+        return preview_delete(service,actor,user_id)
+
+    @router.post('/users/{user_id}/delete')
+    def user_delete(user_id:str,body:s.UserDeletion,actor:Actor)->dict[str,Any]:
+        from .user_actions import delete_user
+        return delete_user(service,actor,user_id,body.confirmation,body.plan_token)
+
+    @router.post('/projects/{project_id}/members/batch')
+    def members_batch(project_id:ProjectId,body:s.MemberBatch,actor:Actor)->dict[str,Any]:
+        from .user_actions import batch_members
+        return batch_members(service,actor,project_id,body.user_ids,body.action,body.access)
+
     @router.get('/projects/{project_id}/members')
     def project_members(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]:
         service.require_role(actor,'admin')
