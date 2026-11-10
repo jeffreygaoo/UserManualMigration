@@ -7,6 +7,7 @@ def deletion_plan(service,actor,uid,con):
     service.require_role(actor,'admin')
     row=con.execute('SELECT * FROM users WHERE id=? AND deleted_at IS NULL',(uid,)).fetchone()
     if not row:raise FactoryError('NOT_FOUND','User not found')
+    if row['is_system']:raise FactoryError('USER_PROTECTED','System administrator cannot be deleted')
     if uid==actor.id:raise FactoryError('INPUT_INVALID','Cannot delete your own account')
     if row['active'] and row['role']=='admin' and con.execute("SELECT count(*) FROM users WHERE active=1 AND role='admin' AND deleted_at IS NULL").fetchone()[0]<=1:
         raise FactoryError('INPUT_INVALID','An active administrator must remain')

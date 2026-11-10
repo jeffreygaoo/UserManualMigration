@@ -36,6 +36,11 @@ class ApiTests(unittest.TestCase):
         self.app=create_app(self.settings)
         self.client=TestClient(self.app)
         self.service=self.app.state.service
+        # Synthetic fixture tokens are real database sessions, not startup credentials.
+        import hashlib
+        with self.service.db.transaction() as con:
+            for token,principal in self.accounts:
+                con.execute('INSERT INTO user_sessions VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),principal.id,time.time()+3600))
         imported=self.request('POST','/sources/import/local',{'display_name':'Synthetic fixture','directory':str(self.source)},'a',201)
         self.baseline=imported['baseline_id']
         self.project=self.request('POST','/projects',{'name':'Project A','baseline_id':self.baseline},'b',201)

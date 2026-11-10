@@ -11,7 +11,7 @@ async function api(route,method='GET',body){const r=await fetch(input.url+'/api/
  page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
  try{
   const imported=await api('/sources/import/local','POST',{display_name:'Nested fixture',directory:input.source});
-  await page.goto(input.url);await page.getByLabel('访问凭证',{exact:true}).fill(input.token);await page.getByRole('button',{name:'进入工作空间'}).click();
+  await page.goto(input.url);await page.getByLabel('用户名',{exact:true}).fill('browser-admin');await page.getByLabel('登录密码',{exact:true}).fill(input.password);await page.getByRole('button',{name:'进入工作空间'}).click();
   await page.getByRole('button',{name:'新建项目手册'}).click();
   await page.getByLabel('项目名称',{exact:true}).fill('多级范围与批量替换测试');await page.getByLabel('标准基线',{exact:true}).selectOption(imported.baseline_id);
   let dialog=page.getByRole('dialog');

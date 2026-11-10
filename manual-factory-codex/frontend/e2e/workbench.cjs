@@ -13,9 +13,9 @@ async function api(route,method='GET',data){const response=await fetch(input.url
   const exceptions=[];page.on('pageerror',e=>exceptions.push(e.message));page.on('dialog',dialog=>dialog.accept());
   try{
     await page.goto(input.url);await page.getByRole('heading',{name:'连接工作空间'}).waitFor();
-    await page.getByLabel('访问凭证',{exact:true}).fill('invalid-fixture-credential');await page.getByRole('button',{name:'进入工作空间'}).click();
-    await page.getByRole('alert').filter({hasText:'凭证无效'}).waitFor();steps.push('invalid credential rejected');
-    await page.getByLabel('访问凭证',{exact:true}).fill(input.token);await page.getByRole('button',{name:'进入工作空间'}).click();
+    await page.getByLabel('用户名',{exact:true}).fill('browser-admin');await page.getByLabel('登录密码',{exact:true}).fill('invalid-fixture-password');await page.getByRole('button',{name:'进入工作空间'}).click();
+    await page.getByRole('alert').filter({hasText:'用户名或密码不正确'}).waitFor();steps.push('invalid password rejected');
+    await page.getByLabel('用户名',{exact:true}).fill('browser-admin');await page.getByLabel('登录密码',{exact:true}).fill(input.password);await page.getByRole('button',{name:'进入工作空间'}).click();
     await page.getByRole('heading',{name:'项目手册',exact:true}).waitFor();steps.push('authenticated login and empty projects');
     await page.getByRole('button',{name:'管理员运行概览',exact:true}).click();
     await page.getByRole('heading',{name:'存储与任务',exact:true}).waitFor();
@@ -104,7 +104,7 @@ async function api(route,method='GET',data){const response=await fetch(input.url
     await page.getByRole('button',{name:'重新载入服务器版本',exact:true}).click();await until(async()=>!(await page.getByRole('button',{name:'重新载入服务器版本',exact:true}).isVisible()));
     await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(input.work,'mobile.png'),fullPage:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));steps.push('mobile layout without horizontal overflow');
     await api(`/projects/${pid}/members`,'POST',{actor_id:'browser-viewer',access:'read'});await page.setViewportSize({width:1440,height:1000});await page.getByRole('button',{name:'退出工作空间',exact:true}).click();
-    await page.getByLabel('访问凭证',{exact:true}).fill(input.viewerToken);await page.getByRole('button',{name:'进入工作空间'}).click();await page.getByRole('button',{name:'打开 示例项目交付手册',exact:true}).click();
+    await page.getByLabel('用户名',{exact:true}).fill('browser-viewer');await page.getByLabel('登录密码',{exact:true}).fill(input.viewerPassword);await page.getByRole('button',{name:'进入工作空间'}).click();await page.getByRole('button',{name:'打开 示例项目交付手册',exact:true}).click();
     await page.getByRole('heading',{name:'项目交付说明',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'项目变量',exact:true}).count(),0);assert.equal(await page.getByTestId('rich-editor').getAttribute('contenteditable'),'false');steps.push('read-only account cannot edit');
     assert.deepEqual(exceptions,[]);fs.writeFileSync(path.join(input.work,'browser-report.json'),JSON.stringify({passed:steps.length,steps,page_errors:exceptions,project_id:pid},null,2));console.log(JSON.stringify({passed:steps.length,steps,page_errors:exceptions}));
   }catch(error){await page.screenshot({path:path.join(input.work,'failure.png'),fullPage:true}).catch(()=>{});throw error;}

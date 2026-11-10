@@ -1,4 +1,5 @@
 export type Actor = {
+    protected?: boolean;
     username?: string;
     id: string;
     role: 'admin' | 'editor' | 'viewer';

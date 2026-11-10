@@ -35,7 +35,7 @@ class UserTests(unittest.TestCase):
         with self.service.db.read() as con:
             hashed=con.execute('SELECT password_hash FROM users WHERE id=?',(user['id'],)).fetchone()[0]
             self.assertNotIn('Reset-password',hashed)
-            self.assertEqual(con.execute('SELECT count(*) FROM user_sessions').fetchone()[0],0)
+            self.assertEqual(con.execute('SELECT count(*) FROM user_sessions WHERE user_id=?',(user['id'],)).fetchone()[0],0)
     def test_admin_controls_conflicts_and_legacy_disable(self):
         self.request('GET','/users',account='b',status=403)
         self.request('POST','/users',{'username':'x','password':'Example-password-123'},'b',403)

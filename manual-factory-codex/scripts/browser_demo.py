@@ -63,7 +63,19 @@ try:
             except httpx.ConnectError: pass
             if time.monotonic()>deadline: raise RuntimeError('API did not start')
             time.sleep(.1)
-    payload=json.dumps({'url':url,'token':token,'viewerToken':viewer_token,'source':str(source),'work':str(a.work),'replacement':str(replacement)})
+    # Browser credentials are generated for this isolated fixture only.
+    from manual_factory.service import Service
+    from manual_factory.settings import Settings,Principal
+    accounts=tuple((entry['token'],Principal(entry['id'],entry['role'])) for entry in json.loads(env['MF_ACCOUNTS']))
+    service=Service(Settings(a.work/'storage',accounts=accounts))
+    password=secrets.token_urlsafe(24);viewer_password=secrets.token_urlsafe(24);system_password=secrets.token_urlsafe(24)
+    service.users.bootstrap_system(system_password)
+    service.users.reset(Principal('browser-admin','admin'),'browser-admin',password)
+    service.users.reset(Principal('browser-admin','admin'),'browser-viewer',viewer_password)
+    with httpx.Client(trust_env=False) as client:
+        response=client.post(url+'/api/v1/auth/login',json={'username':'browser-admin','password':password});response.raise_for_status();token=response.json()['token']
+        response=client.post(url+'/api/v1/auth/login',json={'username':'browser-viewer','password':viewer_password});response.raise_for_status();viewer_token=response.json()['token']
+    payload=json.dumps({'url':url,'token':token,'viewerToken':viewer_token,'password':password,'viewerPassword':viewer_password,'systemPassword':system_password,'source':str(source),'work':str(a.work),'replacement':str(replacement)})
     print('Preview URL: '+url,flush=True)
     result=subprocess.run([a.node,'frontend/e2e/'+a.scenario+'.cjs'],input=payload,text=True,encoding='utf-8',env=env,capture_output=True,timeout=180,creationflags=flags)
     print(result.stdout)
