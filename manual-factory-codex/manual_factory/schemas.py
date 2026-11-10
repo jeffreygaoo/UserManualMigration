@@ -193,9 +193,6 @@ class Operations(Versioned):
     operations: Annotated[list[Operation], Field(min_length=1, max_length=500)]
 
 
-class Variables(Versioned):
-    values: dict[str, Annotated[str, Field(max_length=2000)]]
-
 
 class Modules(Versioned):
     remove_modules: Annotated[list[Name], Field(max_length=500)]

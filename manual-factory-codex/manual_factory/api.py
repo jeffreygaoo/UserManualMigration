@@ -290,10 +290,6 @@ def create_app(settings=None):
     def article_route(project_id:ProjectId,doc_id:DocId,body:s.ArticleRoute,actor:Actor)->s.ProjectResponse:
         return service.mutate(actor,project_id,body.expected_revision,'route',{'doc_id':doc_id,'slug':body.slug})
 
-    @router.put('/projects/{project_id}/variables')
-    def variables(project_id:ProjectId,body:s.Variables,actor:Actor)->s.ProjectResponse:
-        return service.mutate(actor,project_id,body.expected_revision,'variables',body.values)
-
     @router.put('/projects/{project_id}/modules')
     def modules(project_id:ProjectId,body:s.Modules,actor:Actor)->s.ProjectResponse:
         return service.mutate(actor,project_id,body.expected_revision,'modules',body.remove_modules)

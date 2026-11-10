@@ -32,13 +32,13 @@ async function api(route,method='GET',data){const response=await fetch(input.url
     const baseline=(await api('/baselines'))[0];await page.getByLabel('标准基线',{exact:true}).selectOption(baseline.id);
     await page.getByRole('checkbox',{name:'包含 billing',exact:true}).uncheck();await page.getByRole('button',{name:'创建并开始编辑'}).click();
     await page.getByRole('heading',{name:'Getting started',exact:true}).waitFor();const project=(await api('/projects'))[0];const pid=project.id;await page.waitForTimeout(2200);assert.equal((await api(`/projects/${pid}`)).config.operations.length,0);steps.push('project creation, module filtering and untouched inheritance');
-    await page.getByRole('button',{name:'项目变量',exact:true}).click();await page.getByRole('button',{name:'添加变量'}).click();await page.getByLabel('变量名称 1',{exact:true}).fill('PLATFORM');await page.getByLabel('变量值 1',{exact:true}).fill('项目平台');await page.getByRole('button',{name:'保存项目变量'}).click();await page.getByRole('dialog').waitFor({state:'hidden'});steps.push('project variables');
-    const rich=page.getByTestId('rich-editor');await rich.click();await rich.press('Control+End');await rich.press('Enter');await page.keyboard.insertText('项目专属操作说明 {{PLATFORM}}');
+    assert.equal(await page.getByRole('button',{name:'项目变量',exact:true}).count(),0);steps.push('project variable entry removed');
+    const rich=page.getByTestId('rich-editor');await rich.click();await rich.press('Control+End');await rich.press('Enter');await page.keyboard.insertText('项目专属操作说明 项目平台');
     const manifest=await api('/baselines/'+baseline.id);const doc=manifest.documents.find(d=>d.slug==='/start');
-    await until(async()=>{const d=await api(`/projects/${pid}/docs/${doc.id}`);return d.draft_content.includes('项目专属操作说明')&&d.draft_content.includes('{{PLATFORM}}');});steps.push('rich editing and automatic save');
-    await page.getByRole('button',{name:'项目预览',exact:true}).click();await page.getByText('项目专属操作说明 项目平台',{exact:true}).waitFor();steps.push('rendered variable preview');
+    await until(async()=>{const d=await api(`/projects/${pid}/docs/${doc.id}`);return d.draft_content.includes('项目专属操作说明')&&d.draft_content.includes('项目平台');});steps.push('rich editing and automatic save');
+    await page.getByRole('button',{name:'项目预览',exact:true}).click();await page.getByText('项目专属操作说明 项目平台',{exact:true}).waitFor();steps.push('literal project content preview');
     await page.getByRole('button',{name:'图片资源',exact:true}).click();const resource=await api(`/projects/${pid}/assets/catalog`);await page.getByLabel('替换 '+resource[0].resource,{exact:true}).setInputFiles(input.replacement);
-    await until(async()=>!!(await api(`/projects/${pid}/assets/catalog`))[0].override_id);await page.getByRole('button',{name:'关闭对话框'}).click();steps.push('image replacement');
+    await until(async()=>!!(await api(`/projects/${pid}/assets/catalog`))[0].override_id);await until(async()=>!await page.getByRole('button',{name:'批量替换',exact:true}).isDisabled());await page.getByRole('button',{name:'关闭对话框'}).click();steps.push('image replacement');
     await page.getByRole('button',{name:'交付版本与质量报告',exact:true}).click();
     await page.getByRole('button',{name:'生成已保存版本质量报告',exact:true}).click();
     await page.getByRole('button',{name:'定位章节 Complex fixture',exact:true}).click();
@@ -78,7 +78,7 @@ async function api(route,method='GET',data){const response=await fetch(input.url
     await page.getByRole('button',{name:'下载变更汇总 JSON',exact:true}).waitFor();
     const changeDownload=page.waitForEvent('download');await page.getByRole('button',{name:'下载变更汇总 JSON',exact:true}).click();
     const changeFile=await changeDownload;const changePath=path.join(input.work,'project-changes.json');await changeFile.saveAs(changePath);
-    const changes=JSON.parse(fs.readFileSync(changePath,'utf8'));assert.equal(changes.project_id,pid);assert.ok(changes.counts.added>=1);assert.ok(changes.variable_keys.includes('PLATFORM'));assert.equal(changes.image_replacements.length,1);
+    const changes=JSON.parse(fs.readFileSync(changePath,'utf8'));assert.equal(changes.project_id,pid);assert.ok(changes.counts.added>=1);assert.deepEqual(changes.variable_keys,[]);assert.equal(changes.image_replacements.length,1);
     steps.push('project change summary download matches saved project');
     await page.getByRole('button',{name:'检查与导出',exact:true}).click();await page.getByText('Word 可生成',{exact:true}).waitFor();await page.getByRole('button',{name:'生成交付文件',exact:true}).click();
     await until(async()=>{const jobs=await api(`/projects/${pid}/exports`);return jobs.length&&jobs[0].state==='succeeded';},25000);
@@ -105,7 +105,7 @@ async function api(route,method='GET',data){const response=await fetch(input.url
     await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(input.work,'mobile.png'),fullPage:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));steps.push('mobile layout without horizontal overflow');
     await api(`/projects/${pid}/members`,'POST',{actor_id:'browser-viewer',access:'read'});await page.setViewportSize({width:1440,height:1000});await page.getByRole('button',{name:'退出工作空间',exact:true}).click();
     await page.getByLabel('访问凭证',{exact:true}).fill(input.viewerToken);await page.getByRole('button',{name:'进入工作空间'}).click();await page.getByRole('button',{name:'打开 示例项目交付手册',exact:true}).click();
-    await page.getByRole('heading',{name:'项目交付说明',exact:true}).waitFor();assert.ok(await page.getByRole('button',{name:'项目变量',exact:true}).isDisabled());assert.equal(await page.getByTestId('rich-editor').getAttribute('contenteditable'),'false');steps.push('read-only account cannot edit');
+    await page.getByRole('heading',{name:'项目交付说明',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'项目变量',exact:true}).count(),0);assert.equal(await page.getByTestId('rich-editor').getAttribute('contenteditable'),'false');steps.push('read-only account cannot edit');
     assert.deepEqual(exceptions,[]);fs.writeFileSync(path.join(input.work,'browser-report.json'),JSON.stringify({passed:steps.length,steps,page_errors:exceptions,project_id:pid},null,2));console.log(JSON.stringify({passed:steps.length,steps,page_errors:exceptions}));
   }catch(error){await page.screenshot({path:path.join(input.work,'failure.png'),fullPage:true}).catch(()=>{});throw error;}
   finally{await browser.close();}
