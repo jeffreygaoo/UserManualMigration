@@ -304,8 +304,8 @@ class Service:
             from .view_cache import read_view_snapshot
             baseline,files=read_view_snapshot(self.settings.storage,project['baseline_id'])
             assets=self._assets(con,project_id)
-            revision,_=merge(baseline,files,project['config'],assets)
-            draft,_=merge(baseline,files,project['config'],assets,render=False)
+            revision,_=merge(baseline,files,project['config'],assets,view_doc_id=doc_id)
+            draft,_=merge(baseline,files,project['config'],assets,render=False,view_doc_id=doc_id)
         original=next((d for d in baseline['documents'] if d['id']==doc_id),None)
         final=next((d for d in revision['documents'] if d['id']==doc_id),None)
         editable=next((d for d in draft['documents'] if d['id']==doc_id),None)
