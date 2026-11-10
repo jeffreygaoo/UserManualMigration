@@ -49,7 +49,8 @@ def resolve_resource(file, url, base_url="/"):
 
 
 def merge(baseline, source_files, project, assets=None, render=True):
-    files = dict(source_files)
+    from .platform_settings import apply
+    files = apply(source_files,project,baseline)
     docs = {d["id"]: copy.deepcopy(d) for d in baseline["documents"]}
     if project.get("baseline_id") != baseline["id"]:
         raise FactoryError("BASELINE_MISMATCH", "Project must reference this immutable baseline")

@@ -227,6 +227,11 @@ class Service:
                 # Removing a chapter from delivery must not discard its edits.
                 config['operations']=[op for op in config['operations'] if op['op']!='REMOVE']
                 config['excluded_document_ids']=list(dict.fromkeys(value))
+            elif kind == 'platform_settings':
+                from .platform_settings import validate
+                config['platform_settings']=validate(value)
+                con.execute('UPDATE projects SET platform_name=? WHERE id=?',(value['platform_name'],project_id))
+                project['platform_name']=value['platform_name']
             elif kind == 'delivery':
                 from datetime import date
                 if value.get('release_date'):

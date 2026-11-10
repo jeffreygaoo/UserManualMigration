@@ -246,6 +246,10 @@ def create_app(settings=None):
         report=service.quality_report(actor,project_id)
         return JSONResponse(report,headers={'Content-Disposition':'attachment; filename="quality-report.json"'} if download else {})
 
+    @router.put('/projects/{project_id}/platform-settings')
+    def platform_settings(project_id:ProjectId,body:s.PlatformSettings,actor:Actor)->s.ProjectResponse:
+        return service.mutate(actor,project_id,body.expected_revision,'platform_settings',body.model_dump(exclude={'expected_revision'}))
+
     @router.get('/projects/{project_id}/docs/{doc_id}')
     def document(project_id:ProjectId,doc_id:DocId,actor:Actor)->s.DocumentResponse: return service.document(actor,project_id,doc_id)
 
