@@ -95,3 +95,15 @@ class SourceDeletionTests(unittest.TestCase):
             self.assertTrue(self.remove(bid,plan)['cleanup_pending'])
         self.assertTrue((self.source/'docs/unused.md').exists())
         SourceDeletion(self.service).cleanup_pending()
+
+    def test_entry_page_always_refreshes_despite_matching_static_metadata(self):
+        for route in ('/','/index.html'):
+            first=self.client.get(route)
+            self.assertEqual(first.status_code,200)
+            self.assertEqual(first.headers['cache-control'],'no-store')
+            stale=self.client.get(route,headers={'If-None-Match':first.headers['etag'],'If-Modified-Since':first.headers['last-modified']})
+            self.assertEqual(stale.status_code,200)
+            self.assertEqual(stale.content,first.content)
+            head=self.client.head(route,headers={'If-None-Match':first.headers['etag']})
+            self.assertEqual(head.status_code,200)
+            self.assertEqual(head.headers['cache-control'],'no-store')

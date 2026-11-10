@@ -59,7 +59,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.5',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.6',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
@@ -94,6 +94,10 @@ def create_app(settings=None):
 
     @app.middleware('http')
     async def session_security(request,call_next):
+        entry_page=request.method in ('GET','HEAD') and request.url.path in ('/','/index.html')
+        if entry_page:
+            # Archive timestamps and equal-sized HTML can collide in stat-based ETags.
+            request.scope['headers']=[(k,v) for k,v in request.scope['headers'] if k.lower() not in (b'if-none-match',b'if-modified-since')]
         if request.url.path.startswith('/api/v1') and request.method not in ('GET','HEAD','OPTIONS'):
             if (settings.storage/'.maintenance').exists() and request.url.path!='/api/v1/auth/logout':
                 return JSONResponse({'error':{'code':'MAINTENANCE','message':'Maintenance in progress; retry after the upgrade'}},status_code=503)
@@ -103,6 +107,8 @@ def create_app(settings=None):
             if (origin and origin!=expected) or request.headers.get('sec-fetch-site')=='cross-site' or (not origin and not bearer_request and request.headers.get('x-requested-with')!='ManualFactory'):
                 return JSONResponse({'error':{'code':'FORBIDDEN','message':'Same-origin requests are required'}},status_code=403)
         response=await call_next(request)
+        if entry_page:
+            response.headers['Cache-Control']='no-store'
         if request.url.path.startswith('/api/v1'):
             if 'cache-control' not in response.headers:response.headers['Cache-Control']='no-store'
             if response.status_code==401:
