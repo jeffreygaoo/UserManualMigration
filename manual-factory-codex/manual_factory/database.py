@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS projects(
  id TEXT PRIMARY KEY, owner TEXT NOT NULL, baseline_id TEXT NOT NULL REFERENCES baselines(id),
  name TEXT NOT NULL, customer TEXT NOT NULL, platform_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft',
  config TEXT NOT NULL, edit_version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS project_deletions(
+ project_id TEXT PRIMARY KEY REFERENCES projects(id), paths TEXT NOT NULL, deleted_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS memberships(
  project_id TEXT NOT NULL REFERENCES projects(id), actor TEXT NOT NULL, access TEXT NOT NULL,
  PRIMARY KEY(project_id,actor));

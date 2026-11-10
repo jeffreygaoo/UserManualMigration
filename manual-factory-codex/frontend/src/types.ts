@@ -12,6 +12,7 @@ export type Operation = {
     position?: number;
 };
 export type Project = {
+    owner: string;
     id: string;
     name: string;
     customer: string;
