@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, lazy, Suspense } from 'react';
 import { ArrowRight, BookOpen, Check, FolderKanban, Layers, LogOut, ShieldCheck } from 'lucide-react';
 import { Api } from './api';
 import type { Actor } from './types';
 import Projects from './Projects';
 import Sources from './Sources';
 import GitServers from './GitServers';
-import Editor from './Editor';
+const Editor=lazy(()=>import('./Editor'));
 import { Button, ErrorBox, Field } from './ui';
 export default function App() {
     const [token, setToken] = useState(''), [actor, setActor] = useState<Actor | null>(null), [entry, setEntry] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
@@ -28,5 +28,5 @@ export default function App() {
     const navigate = (target: 'projects' | 'sources' | 'git-settings') => { if (page === 'editor' && window.onbeforeunload && !confirm('当前有未保存修改，确认离开编辑器？'))
         return; setPage(target); };
     return <div className="app-shell"><aside className="app-sidebar"><div className="brand"><span className="brand-mark"><BookOpen size={20}/></span><span>项目手册工厂<small>MANUAL FACTORY</small></span></div><div className="workspace-label"><span className="status-dot"/>本地工作空间</div><nav><span className="nav-caption">工作台</span><button className={page === 'projects' || page === 'editor' ? 'selected' : ''} onClick={() => navigate('projects')}><FolderKanban size={19}/>项目手册</button><button className={page === 'sources' ? 'selected' : ''} onClick={() => navigate('sources')}><Layers size={19}/>标准手册源</button>{actor.role==='admin'&&<button className={page==='git-settings'?'selected':''} onClick={()=>navigate('git-settings')}><ShieldCheck size={19}/>Git 服务配置</button>}</nav><div className="sidebar-note"><BookOpen size={25}/><p>标准内容，一次维护。<br />项目差异，各自清晰。</p><small>源码 ZIP + Word DOCX</small></div><footer><span className="avatar">{actor.id.slice(0, 1).toUpperCase()}</span><span><b>{actor.id}</b><small>{{ admin: '管理员', editor: '内容编辑', viewer: '只读账户' }[actor.role]}</small></span><button aria-label="退出工作空间" onClick={() => { if (window.onbeforeunload && !confirm('有未保存内容，确认退出？'))
-        return; setToken(''); setActor(null); setPage('projects'); }}><LogOut size={16}/></button></footer></aside><main className="app-main"><header className="app-topbar"><span>工作空间 <span className="breadcrumb-slash">/</span> {page === 'git-settings' ? 'Git 服务配置' : page === 'sources' ? '标准手册源' : page === 'editor' ? '项目编辑器' : '项目手册'}</span><span className="topbar-tag"><span className="status-dot"/>项目专属 · 同源交付</span></header>{page === 'git-settings' ? <GitServers api={api}/> : page === 'sources' ? <Sources api={api} actor={actor}/> : page === 'editor' ? <Editor key={project} api={api} projectId={project} onBack={() => navigate('projects')}/> : <Projects api={api} actor={actor} onOpen={id => { setProject(id); setPage('editor'); }}/>}</main></div>;
+        return; setToken(''); setActor(null); setPage('projects'); }}><LogOut size={16}/></button></footer></aside><main className="app-main"><header className="app-topbar"><span>工作空间 <span className="breadcrumb-slash">/</span> {page === 'git-settings' ? 'Git 服务配置' : page === 'sources' ? '标准手册源' : page === 'editor' ? '项目编辑器' : '项目手册'}</span><span className="topbar-tag"><span className="status-dot"/>项目专属 · 同源交付</span></header>{page === 'git-settings' ? <GitServers api={api}/> : page === 'sources' ? <Sources api={api} actor={actor}/> : page === 'editor' ? <Suspense fallback={<p role="status">正在打开项目编辑器…</p>}><Editor key={project} api={api} projectId={project} onBack={() => navigate('projects')}/></Suspense> : <Projects api={api} actor={actor} onOpen={id => { setProject(id); setPage('editor'); }}/>}</main></div>;
 }

@@ -102,8 +102,9 @@ class Service:
         return {r['resource']: r['blob'] for r in con.execute(
             "SELECT a.resource,a.blob FROM asset_overrides o JOIN assets a ON a.id=o.asset_id WHERE o.project_id=?", (project_id,))}
 
-    def _merge(self, con, project):
-        baseline, files = read_snapshot(self.settings.storage, project['baseline_id'])
+    def _merge(self, con, project, fast_view=False):
+        from .view_cache import read_view_snapshot
+        baseline, files = (read_view_snapshot if fast_view else read_snapshot)(self.settings.storage, project['baseline_id'])
         config = {**project['config'], 'customer':project['customer'], 'platform_name':project['platform_name']}
         if config.get('word_template'):
             from .word_templates import load_template
@@ -284,7 +285,7 @@ class Service:
     def tree(self, actor, project_id):
         with self.db.read(snapshot=True) as con:
             project = self._project(con,project_id,actor)
-            baseline, revision, _ = self._merge(con,project)
+            baseline, revision, _ = self._merge(con,project,fast_view=True)
         groups = {}
         visible = {d['id'] for d in revision['documents']}
         for d in revision['documents'] + [dict(d,state='removed') for d in baseline['documents'] if d['id'] not in visible]:
@@ -300,7 +301,8 @@ class Service:
     def document(self, actor, project_id, doc_id):
         with self.db.read(snapshot=True) as con:
             project=self._project(con,project_id,actor)
-            baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
+            from .view_cache import read_view_snapshot
+            baseline,files=read_view_snapshot(self.settings.storage,project['baseline_id'])
             assets=self._assets(con,project_id)
             revision,_=merge(baseline,files,project['config'],assets)
             draft,_=merge(baseline,files,project['config'],assets,render=False)
