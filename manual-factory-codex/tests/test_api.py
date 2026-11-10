@@ -358,7 +358,7 @@ class ApiTests(unittest.TestCase):
 
     def test_module_filter_and_variables(self):
         self.request('PUT',self.base+'/modules',{'expected_revision':1,'remove_modules':['billing']})
-        self.request('PUT',self.base+'/variables',{'expected_revision':2,'values':{'PLATFORM':'Project Platform'}})
+        self.service.mutate(self.alice,self.pid,2,'variables',{'PLATFORM':'Project Platform'})  # Legacy data compatibility
         self.edit('Use {{PLATFORM}}',version=3)
         self.assertIn('Project Platform',self.request('GET',self.base+'/docs/'+self.doc['id'])['final_content'])
 
@@ -512,7 +512,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(result,{'id':'alice','role':'editor'})
 
     def test_edit_draft_preserves_variables(self):
-        self.request('PUT',self.base+'/variables',{'expected_revision':1,'values':{'PLATFORM':'Customer Platform'}})
+        self.service.mutate(self.alice,self.pid,1,'variables',{'PLATFORM':'Customer Platform'})  # Legacy data compatibility
         self.edit('Welcome to {{PLATFORM}}',version=2)
         document=self.request('GET',self.base+'/docs/'+self.doc['id'])
         self.assertIn('{{PLATFORM}}',document['draft_content'])

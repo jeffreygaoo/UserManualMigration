@@ -70,7 +70,7 @@ API 和 worker 必须指向相同 MF_STORAGE；环境变量需要在对应进程
 2. 查看 `/baselines`，新建 `/projects`，提交 name、baseline_id，可附 customer、platform_name、remove_modules。
 3. 使用 `/projects/{id}/tree` 获取章节 ID；`GET /docs/{doc_id}` 返回基线和最终源码；`PUT` 携带 expected_revision 和 content 保存覆盖。
 4. `/ops` 接收带 expected_revision 的操作列表，支持 ADD、REMOVE、RESTORE、OVERRIDE、REORDER。新增 ID 由调用方生成并持久保存 `new_` 加 UUID 十六进制编号。
-5. `/variables` 更新显式占位符映射；`/modules` 更新排除模块清单。project 的 customer/platform_name 当前是项目元数据，变量渲染需显式调用 variables 接口，不会自动替换标准品牌名称。
+5. `/modules` 更新排除模块清单。`/variables` 配置接口已移除，不再接受新增变量映射。旧数据保留兼容读取；正文差异使用批量替换，平台名称不自动修改正文。
 6. `/assets` POST 提交 expected_revision、resource、data_base64，定向替换已有 PNG/JPEG/GIF/WebP 资源。图片最多 10 MiB。GET 查看当前替换；DELETE `/assets/{asset_id}` 并提交 expected_revision 恢复标准图片。
 7. `/validation` 分别返回通用诊断和 Word 兼容诊断，以及 can_export_zip/can_export_docx。它是内容预检，不代表站点构建或 Word 视觉审核通过。
 8. POST `/projects/{id}/exports`，提交 expected_revision、outputs（zip/docx）；返回 202 和 queued 任务。worker 在独立进程处理。

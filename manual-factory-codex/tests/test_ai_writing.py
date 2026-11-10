@@ -61,7 +61,7 @@ class AIAPITests(unittest.TestCase):
     def test_rewrite_preserves_frontmatter_code_images_links_and_mdx(self):
         self.configure()
         original='---\ntitle: Fixed\nslug: /start\n---\n\nimport A from "x";\n<A title="fixed">\nOriginal prose [guide](/fixed) ![screen](/img/screen.png) {{platform}}\n</A>\n```sh\necho fixed\n```\n'
-        self.request('PUT',self.base+'/variables',dict(expected_revision=1,values={'platform':'Test'}))
+        self.service.mutate(self.alice,self.pid,1,'variables',{'platform':'Test'})  # Legacy data compatibility
         self.edit(original,version=2)
         before=self.request('GET',self.base+'/docs/'+self.doc['id'])['draft_content']
         seen=[]
