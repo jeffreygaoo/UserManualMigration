@@ -168,11 +168,9 @@ def merge(baseline, source_files, project, assets=None, render=True):
             if prefix and route_path.startswith(prefix + "/"): route_path = route_path[len(prefix):]
             route = route_path.rstrip("/") or "/"
             if route in removed:
-                diagnostics.append(diagnostic("REMOVED_REFERENCE", "Reference to an excluded chapter: " + url, file=d["file"]))
+                continue  # Detailed chapter impact diagnostics are collected below.
             elif not parsed.path.startswith("/") and parsed.path.endswith((".md", ".mdx")):
-                target = resolve_resource(d["file"], url)
-                if target not in files:
-                    diagnostics.append(diagnostic("RELATIVE_REFERENCE_MISSING", "Referenced chapter is absent: " + url, file=d["file"]))
+                resolve_resource(d["file"], url)  # Retain traversal validation.
             elif parsed.path.startswith("/") and route not in slugs and not route.startswith(("/img/", "/assets/")):
                 diagnostics.append(diagnostic("ROUTE_UNRESOLVED", "Unresolved internal route: " + url, file=d["file"]))
         images = re.findall(r"!\[[^\]]*\]\(<?([^\s)>]+)", prose) + re.findall(r"<img\b[^>]*src=[\"']([^\"']+)", prose)
@@ -182,6 +180,8 @@ def merge(baseline, source_files, project, assets=None, render=True):
             resource = resolve_resource(d["file"], url, baseline.get("base_url", "/"))
             if resource is None or resource not in files:
                 diagnostics.append(diagnostic("IMAGE_MISSING", "Image must exist locally: " + url, "BLOCKER", d["file"]))
+    from .reference_risks import chapter_reference_risks
+    diagnostics.extend(chapter_reference_risks(final,list(docs.values()),files,baseline.get('base_url','/')))
     revision = dict(schema_version=1, baseline_id=baseline["id"], project_name=project.get("name", "Project manual"),
                     documents=final, files=checksums(files), variables=project.get("variables", {}), diagnostics=diagnostics,
                     base_url=baseline.get("base_url", "/"))

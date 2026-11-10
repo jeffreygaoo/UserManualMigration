@@ -1,11 +1,12 @@
 import DeleteDeliveries from './DeleteDeliveries';
+import './reference-risks.css';
 import { useEffect, useState } from 'react';
 import FrozenReports from './FrozenReports';
 import { Check, Download, FileArchive, FileText, RefreshCw } from 'lucide-react';
 import { Api } from './api';
 import type { Job, Project, Validation } from './types';
 import { stateNames } from './content';
-import { Badge, Button, Busy, Empty, ErrorBox } from './ui';
+import { Badge, Button, Busy, Empty, ErrorBox, Modal } from './ui';
 export default function Exports({ api, project, onNavigate }: {
     api: Api;
     project: Project;
@@ -13,6 +14,7 @@ export default function Exports({ api, project, onNavigate }: {
 }) {
     const [jobs, setJobs] = useState<Job[]>([]), [validation, setValidation] = useState<Validation | null>(null), [checking, setChecking] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(''), [outputs, setOutputs] = useState<string[]>(['zip', 'docx']);
     const writable = project.can_write && project.status !== 'archived';
+    const [riskPlan,setRiskPlan]=useState<{validation:Validation;outputs:string[]}|null>(null);
     const history = () => api.get<Job[]>(`/projects/${project.id}/exports`).then(setJobs);
     async function check() { setChecking(true); try {
         setValidation(await api.get(`/projects/${project.id}/validation`));
@@ -27,11 +29,17 @@ export default function Exports({ api, project, onNavigate }: {
     const running = jobs.some(j => ['queued', 'running'].includes(j.state));
     useEffect(() => { if (!running)
         return; const timer = setInterval(() => { void history().catch(e => setError(e.message)); }, 1600); return () => clearInterval(timer); }, [running, api, project.id]);
-    async function generate() { setBusy(true); setError(''); try {
-        await api.send(`/projects/${project.id}/exports`, 'POST', { expected_revision: project.edit_version, outputs });
+    async function generate(confirmed=false) { setBusy(true); setError(''); try {
+        const fresh=confirmed&&riskPlan?riskPlan.validation:await api.get<Validation>(`/projects/${project.id}/validation`);
+        setValidation(fresh);
+        if(fresh.edit_version!==project.edit_version)throw new Error('项目内容已变化，请关闭窗口并刷新项目后再生成。');
+        if(!confirmed&&fresh.reference_risks.length){setRiskPlan({validation:fresh,outputs:[...outputs]});return;}
+        await api.send(`/projects/${project.id}/exports`, 'POST', { expected_revision: fresh.edit_version, outputs:confirmed&&riskPlan?riskPlan.outputs:outputs, reference_confirmation:confirmed?fresh.reference_confirmation:undefined });
+        setRiskPlan(null);
         await history();
     }
     catch (e) {
+        setRiskPlan(null);
         setError((e as Error).message);
     }
     finally {
@@ -56,5 +64,6 @@ export default function Exports({ api, project, onNavigate }: {
     <div className="export-submit"><p>内容检查不等同于站点构建或 Word 排版验收。</p><Button kind="primary" disabled={!writable || checking || blocked || busy} onClick={() => void generate()}>{busy ? '提交中…' : '生成交付文件'}<Download size={17}/></Button></div>
     <div className="check-heading"><h4>生成历史</h4><span className="muted">每次生成独立保存</span></div>{!jobs.length ? <Empty title="尚未生成交付文件">完成检查后，选择需要的格式开始生成。</Empty> : <div className="job-list">{jobs.map(j => <article className="job" key={j.id}><header><div><b>{new Date(j.created_at).toLocaleString('zh-CN')}</b><small>{j.revision_id.slice(0, 22)}…</small></div><Badge tone={j.state === 'succeeded' ? 'green' : ['failed', 'partial_success'].includes(j.state) ? 'orange' : 'neutral'}>{stateNames[j.state] || j.state}</Badge></header>{j.artifacts.map(a => <div className="artifact" key={a.kind}><span>{a.kind === 'zip' ? <FileArchive size={18}/> : <FileText size={18}/>} {a.kind === 'zip' ? '源码 ZIP' : 'Word DOCX'}</span><span className="muted">{stateNames[a.state] || a.state}</span>{a.state === 'succeeded' && <Button onClick={() => void api.download(j.id, a.kind).catch(e => setError(e.message))}><Download size={14}/>下载 {a.kind.toUpperCase()}</Button>}{a.error && <small className="artifact-error">{a.error.message}</small>}</div>)}{j.error && <ErrorBox error={j.error.message}/>} {writable && ['failed', 'partial_success'].includes(j.state) && <Button disabled={busy} onClick={() => void retry(j.id)}><RefreshCw size={14}/>仅重试失败文件</Button>}{j.state === 'queued' && <p className="muted">等待 worker 处理。持续排队时请联系管理员检查 worker。</p>}</article>)}</div>}
     <FrozenReports api={api} jobs={jobs}/>{project.can_write && <DeleteDeliveries api={api} projectId={project.id} jobs={jobs} onDone={history}/>}
+    {riskPlan&&<Modal title="存在失效章节引用" onClose={()=>{if(!busy)setRiskPlan(null);}}><div className="reference-confirmation"><p>发现 {riskPlan.validation.reference_risks.length} 处链接指向未包含在本次交付中的章节。你可以返回处理，也可以保留这些链接继续生成。</p><p role="alert" className="reference-build-warning">若 Docusaurus 将失效链接设为构建错误，此源码包可能无法构建。继续生成仅表示接受引用风险，不代表构建通过。</p><p>本次格式：{riskPlan.outputs.map(o=>o==='zip'?'源码 ZIP':'Word DOCX').join('、')}。问题及确认记录将保存在本批次质量报告中。</p><div className="reference-risk-list">{riskPlan.validation.reference_risks.map((d,i)=><article key={i}><b>{d.source_title||d.file} · 第 {d.line} 行</b><p>链接文字：{d.link_text} → {d.target_title}</p><p>{d.target}</p><Button disabled={busy} onClick={()=>{setRiskPlan(null);if(d.file)onNavigate(d.file);}}>定位来源文章</Button></article>)}</div><div className="form-footer"><Button kind="primary" autoFocus disabled={busy} onClick={()=>setRiskPlan(null)}>返回处理</Button><Button disabled={busy} onClick={()=>void generate(true)}>{busy?'正在提交…':'仍然生成'}</Button></div></div></Modal>}
   </div>;
 }

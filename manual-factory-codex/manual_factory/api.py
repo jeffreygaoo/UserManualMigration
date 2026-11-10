@@ -55,7 +55,7 @@ def create_app(settings=None):
     async def domain_error(request,exc):
         status={'UNAUTHORIZED':401,'FORBIDDEN':403,'NOT_FOUND':404,'REVISION_CONFLICT':409,
                 'JOB_BUSY':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
-                'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
+                'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
         return JSONResponse({'error':exc.as_dict()},status_code=status)
 
     @app.exception_handler(RequestValidationError)
@@ -336,7 +336,7 @@ def create_app(settings=None):
 
     @router.post('/projects/{project_id}/exports',status_code=202)
     def enqueue(project_id:ProjectId,body:s.ExportRequest,actor:Actor)->s.JobResponse:
-        return service.enqueue(actor,project_id,body.expected_revision,body.outputs)
+        return service.enqueue(actor,project_id,body.expected_revision,body.outputs,body.reference_confirmation)
 
     @router.get('/projects/{project_id}/exports')
     def history(project_id:ProjectId,actor:Actor)->list[s.JobResponse]: return service.history(actor,project_id)
