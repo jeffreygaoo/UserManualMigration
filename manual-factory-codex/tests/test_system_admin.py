@@ -14,7 +14,7 @@ class SystemAdminTests(unittest.TestCase):
         self.service.users.bootstrap_system('Synthetic-root-password-123')
         login=self.client.post('/api/v1/auth/login',json={'username':'systemuser','password':'Synthetic-root-password-123'})
         self.assertEqual(login.status_code,200,login.text)
-        result=login.json();self.assertTrue(result['actor']['protected'])
+        result={**login.json(),'token':login.cookies.get('manual_factory_session')};self.assertTrue(result['actor']['protected'])
         self.assertIn(self.pid,[p['id'] for p in self.call(result['token'],'/projects')])
         for account in ('a','b'):
             self.request('PUT','/users/'+user['id'],{'expected_version':2,'role':'viewer','active':False},account,403)

@@ -18,7 +18,7 @@ const messages: Record<string, string> = {
     AI_INPUT_LIMIT:'文章过长，暂不能整篇改写。', AI_CREDENTIAL_STORE:'无法访问系统凭据管理器，请检查当前 Windows 用户环境。',
     REFERENCE_CONFIRMATION_REQUIRED:'章节引用风险已变化，请重新检查后确认是否继续生成。',
     DELETE_CHANGED:'删除范围已变化，请重新预览并确认。', DELETE_CONFIRMATION:'请完整输入提示的删除确认文字。', ARTIFACT_DELETED:'该批次已删除，无法下载或重试生成。',
-    UNAUTHORIZED: '访问凭证无效或已过期，请重新连接。', FORBIDDEN: '当前账户没有执行此操作的权限。', NOT_FOUND: '内容不存在，或你没有访问权限。',
+    UNAUTHORIZED: '登录已失效，请重新登录。', FORBIDDEN: '当前账户没有执行此操作的权限。', NOT_FOUND: '内容不存在，或你没有访问权限。',
     REVISION_CONFLICT: '其他操作已更新项目。你的修改仍保留，请先重新载入服务器版本，再决定如何合并。',
     PATH_DENIED: '该目录不在管理员允许导入的范围内。', SOURCE_MISSING: '运行服务的电脑上找不到这个目录。',
     GIT_HOST_DENIED: '该 Git 主机尚未获得管理员授权。', GIT_URL_DENIED: '请使用不含凭据的 HTTPS Git 地址。',
@@ -45,11 +45,11 @@ export class Api {
     private imageBytes = 0;
     private imageActive = 0;
     private imageQueue: (() => void)[] = [];
-    constructor(private token: string) { }
+    constructor(_token?: string) { }
     async raw(path: string, init: RequestInit = {}) {
         let response: Response;
         try {
-            response = await fetch('/api/v1' + path, { ...init, headers: { Authorization: 'Bearer ' + this.token, ...init.headers } });
+            response = await fetch('/api/v1' + path, { ...init, credentials:'same-origin', headers: { 'X-Requested-With':'ManualFactory', ...init.headers } });
         }
         catch {
             if(init.signal?.aborted)throw new DOMException('Generation stopped','AbortError');
@@ -57,6 +57,7 @@ export class Api {
         }
         if (!response.ok) {
             const data = await response.json().catch(() => null);
+            if(response.status===401&&path!=='/me'&&!path.startsWith('/auth/'))window.dispatchEvent(new Event('session-expired'));
             throw new ApiError(data?.error?.code || 'HTTP_ERROR', response.status, data?.error?.message || '请求失败');
         }
         return response;
