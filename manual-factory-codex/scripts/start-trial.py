@@ -44,6 +44,18 @@ with httpx.Client(base_url=url,headers={'Authorization':'Bearer '+token},trust_e
         if process.poll() is not None: raise RuntimeError('Service exited; inspect .local/trial-service.log')
         time.sleep(.2)
     else: raise RuntimeError('Service startup timed out')
+    current_account=client.get('/api/v1/me')
+    if current_account.status_code==401:
+        # Managed accounts may intentionally disable the original bootstrap
+        # identity. Keep the service running and do not copy an unusable token
+        # or silently re-enable that identity.
+        status.update(authenticated=False,frontend_ready=client.get('/').is_success,
+                      credential_copied=False,login_required=True,
+                      login_note='启动凭证对应账户不可用，请使用已启用账户的用户名和密码登录。')
+        (work/'trial-status.json').write_text(json.dumps(status,indent=2),encoding='utf-8')
+        print(json.dumps(status))
+        raise SystemExit(0)
+    current_account.raise_for_status()
     clipboard=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
                     '$credentialText=[Console]::In.ReadToEnd(); for($attempt=0;$attempt -lt 12;$attempt++){try{Set-Clipboard -Value $credentialText -ErrorAction Stop;exit 0}catch{Start-Sleep -Milliseconds 150}};exit 1'],
                    input=token,text=True,capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW)
