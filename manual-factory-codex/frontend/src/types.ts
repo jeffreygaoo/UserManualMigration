@@ -1,4 +1,6 @@
 export type Actor = {
+    protected?: boolean;
+    username?: string;
     id: string;
     role: 'admin' | 'editor' | 'viewer';
 };
@@ -10,6 +12,8 @@ export type Operation = {
     position?: number;
 };
 export type Project = {
+    owner: string;
+    creator_name: string;
     id: string;
     name: string;
     customer: string;

@@ -32,6 +32,8 @@ class Service:
     def __init__(self, settings):
         self.settings = settings
         self.db = Database(settings.storage)
+        from .users import Users
+        self.users=Users(self)
         self.capacity = Capacity(settings)
         from .ai_writing import AIWriting
         self.ai = AIWriting(settings.storage,settings.ai_hosts)
@@ -87,7 +89,7 @@ class Service:
 
     def _project(self, con, project_id, actor, write=False):
         row = con.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
-        if not row: raise FactoryError("NOT_FOUND", "Project not found")
+        if not row or row["status"]=="deleted": raise FactoryError("NOT_FOUND", "Project not found")
         access = con.execute("SELECT access FROM memberships WHERE project_id=? AND actor=?", (project_id, actor.id)).fetchone()
         owner = row['owner'] == actor.id
         if actor.role != 'admin' and not owner and access is None:
@@ -95,6 +97,8 @@ class Service:
         if write and (actor.role == 'viewer' or (actor.role != 'admin' and not owner and access['access'] != 'write')):
             raise FactoryError("FORBIDDEN", "Project is read-only for this account")
         result=decode(row,'config')
+        creator=con.execute('SELECT username FROM users WHERE id=?',(row['owner'],)).fetchone()
+        result['creator_name']=creator['username'] if creator else row['owner']
         result['can_write']=actor.role!='viewer' and (actor.role=='admin' or owner or (access is not None and access['access']=='write'))
         return result
 
@@ -102,8 +106,9 @@ class Service:
         return {r['resource']: r['blob'] for r in con.execute(
             "SELECT a.resource,a.blob FROM asset_overrides o JOIN assets a ON a.id=o.asset_id WHERE o.project_id=?", (project_id,))}
 
-    def _merge(self, con, project):
-        baseline, files = read_snapshot(self.settings.storage, project['baseline_id'])
+    def _merge(self, con, project, fast_view=False):
+        from .view_cache import read_view_snapshot
+        baseline, files = (read_view_snapshot if fast_view else read_snapshot)(self.settings.storage, project['baseline_id'])
         config = {**project['config'], 'customer':project['customer'], 'platform_name':project['platform_name']}
         if config.get('word_template'):
             from .word_templates import load_template
@@ -184,7 +189,7 @@ class Service:
 
     def projects(self, actor):
         with self.db.read(snapshot=True) as con:
-            rows = con.execute('SELECT p.id FROM projects p WHERE ? OR p.owner=? OR EXISTS(SELECT 1 FROM memberships m WHERE m.project_id=p.id AND m.actor=?) ORDER BY updated_at DESC',
+            rows = con.execute("SELECT p.id FROM projects p WHERE p.status!='deleted' AND (? OR p.owner=? OR EXISTS(SELECT 1 FROM memberships m WHERE m.project_id=p.id AND m.actor=?)) ORDER BY updated_at DESC",
                                (actor.role=='admin',actor.id,actor.id))
             return [self._project(con,r['id'],actor) for r in rows]
 
@@ -274,7 +279,8 @@ class Service:
 
     def grant(self, actor, project_id, target, access):
         self.require_role(actor,'admin')
-        if target not in {p.id for _,p in self.settings.accounts}: raise FactoryError('ACTOR_UNKNOWN','Account not configured')
+        with self.db.read() as con:
+            if not con.execute('SELECT 1 FROM users WHERE id=? AND active=1',(target,)).fetchone():raise FactoryError('ACTOR_UNKNOWN','Account not configured or disabled')
         with self.db.transaction() as con:
             self._project(con,project_id,actor,True)
             con.execute('INSERT INTO memberships VALUES(?,?,?) ON CONFLICT(project_id,actor) DO UPDATE SET access=excluded.access', (project_id,target,access))
@@ -284,7 +290,7 @@ class Service:
     def tree(self, actor, project_id):
         with self.db.read(snapshot=True) as con:
             project = self._project(con,project_id,actor)
-            baseline, revision, _ = self._merge(con,project)
+            baseline, revision, _ = self._merge(con,project,fast_view=True)
         groups = {}
         visible = {d['id'] for d in revision['documents']}
         for d in revision['documents'] + [dict(d,state='removed') for d in baseline['documents'] if d['id'] not in visible]:
@@ -300,10 +306,11 @@ class Service:
     def document(self, actor, project_id, doc_id):
         with self.db.read(snapshot=True) as con:
             project=self._project(con,project_id,actor)
-            baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
+            from .view_cache import read_view_snapshot
+            baseline,files=read_view_snapshot(self.settings.storage,project['baseline_id'])
             assets=self._assets(con,project_id)
-            revision,_=merge(baseline,files,project['config'],assets)
-            draft,_=merge(baseline,files,project['config'],assets,render=False)
+            revision,_=merge(baseline,files,project['config'],assets,view_doc_id=doc_id)
+            draft,_=merge(baseline,files,project['config'],assets,render=False,view_doc_id=doc_id)
         original=next((d for d in baseline['documents'] if d['id']==doc_id),None)
         final=next((d for d in revision['documents'] if d['id']==doc_id),None)
         editable=next((d for d in draft['documents'] if d['id']==doc_id),None)
@@ -357,6 +364,20 @@ class Service:
                 'summary':{level:sum(i['severity']==level for i in issues) for level in ('BLOCKER','WARNING','INFO')},'issues':issues,
                 'can_export_zip':result['can_export_zip'],'can_export_docx':result['can_export_docx'],
                 'build_validation':result['build_validation'],'visual_qa':result['visual_qa']}
+
+    def rename_project(self,actor,project_id,expected,name):
+        name=name.strip()
+        if not name or len(name)>200:raise FactoryError('INPUT_INVALID','Project name must contain 1-200 characters')
+        check_secret(name)
+        with self.db.transaction() as con:
+            project=self._project(con,project_id,actor,True)
+            if project['status']=='archived':raise FactoryError('PROJECT_ARCHIVED','Restore the project before editing')
+            if project['edit_version']!=expected:raise FactoryError('REVISION_CONFLICT','Project changed; reload before saving')
+            if name!=project['name']:
+                config={**project['config'],'name':name}
+                con.execute('UPDATE projects SET name=?,config=?,edit_version=edit_version+1,updated_at=? WHERE id=?',(name,encode(config),now(),project_id))
+                audit(con,actor.id,project_id,'project.rename',project_id)
+        return self.project(actor,project_id)
 
     def archive(self,actor,project_id,expected,archived):
         with self.db.transaction() as con:

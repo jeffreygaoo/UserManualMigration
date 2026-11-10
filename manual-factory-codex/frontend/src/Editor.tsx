@@ -1,3 +1,4 @@
+import ExternalLinks, {type LinkHit} from './ExternalLinks';
 import PlatformSettings from './PlatformSettings';
 import ArticleSearch from './ArticleSearch';
 import ImagePreview from './ImagePreview';
@@ -23,13 +24,11 @@ export default function Editor({ api, projectId, onBack }: {
     projectId: string;
     onBack: () => void;
 }) {
-    const [project, setProject] = useState<Project | null>(null), [tree, setTree] = useState<Tree | null>(null), [manifest, setManifest] = useState<Manifest | null>(null), [catalog, setCatalog] = useState<ImageAsset[]>([]);
+    const [project, setProject] = useState<Project | null>(null), [tree, setTree] = useState<Tree | null>(null), [manifest, setManifest] = useState<Pick<Manifest,'id'|'base_url'|'package'> | null>(null), [catalog, setCatalog] = useState<ImageAsset[]>([]);
     const [selected, setSelected] = useState<Chapter | null>(null), [data, setData] = useState<DocumentData | null>(null), [raw, setRaw] = useState(''), [loading, setLoading] = useState(true), [docLoading, setDocLoading] = useState(false), [error, setError] = useState('');
     const [dirty, setDirty] = useState(false), [status, setStatus] = useState('已保存'), [pending, setPending] = useState(false), [mode, setMode] = useState('edit'), [sourceEnabled, setSourceEnabled] = useState(false), [editFormat,setEditFormat] = useState<'visual'|'source'>('visual'), [query, setQuery] = useState(''), [filter, setFilter] = useState('all');
-    const [dialog, setDialog] = useState(''), [variables, setVariables] = useState<{
-        key: string;
-        value: string;
-    }[]>([]), [excluded, setExcluded] = useState<string[]>([]), [newTitle, setNewTitle] = useState(''), [newModule, setNewModule] = useState(''), [images, setImages] = useState<Record<string, string>>({});
+    const [returnLink,setReturnLink]=useState<LinkHit|null>(null);
+    const [dialog, setDialog] = useState(''), [excluded, setExcluded] = useState<string[]>([]), [newTitle, setNewTitle] = useState(''), [newModule, setNewModule] = useState(''), [images, setImages] = useState<Record<string, string>>({});
     const projectRef = useRef<Project | null>(null), rawRef = useRef(''), savedRef = useRef(''), selectedRef = useRef<Chapter | null>(null), savePromise = useRef<Promise<boolean> | null>(null), conflicted = useRef(false), alive = useRef(true), mutation = useRef(false), loadEpoch = useRef(0), cache = useRef<Record<string, {
         checksum: string;
         url: string;
@@ -52,12 +51,22 @@ export default function Editor({ api, projectId, onBack }: {
     const openBodyImage=(resource:string,standard=false)=>{const asset=catalog.find(a=>a.resource===resource);if(asset)setBodyImage({asset,standard});else setError('当前项目中找不到这张图片。');};
     const applyProject = (p: Project) => { projectRef.current = p; setProject(p); };
     const writable = !!project?.can_write && project.status !== 'archived';
-    useEffect(() => { alive.current = true; let valid = true; Promise.all([api.get<Project>(`/projects/${projectId}`), api.get<Tree>(`/projects/${projectId}/tree`), api.get<ImageAsset[]>(`/projects/${projectId}/assets/catalog`)]).then(async ([p, t, a]) => { if (!valid)
-        return; applyProject(p); setTree(t); setCatalog(a); const m = await api.get<Manifest>(`/baselines/${p.baseline_id}`); if (valid)
-        setManifest(m); const first = t.modules.flatMap(m => m.documents).find(d => d.state !== 'removed'); if (valid && first)
-        await loadChapter(first); }).catch(e => { if (valid)
-        setError(e.message); }).finally(() => { if (valid)
-        setLoading(false); }); return () => { valid = false; alive.current = false;picker.current?.(null);picker.current=null; Object.values(cache.current).forEach(v => URL.revokeObjectURL(v.url)); }; }, [api, projectId]);
+    useEffect(() => {
+        alive.current=true;let valid=true;
+        const metadata=api.get<Project>(`/projects/${projectId}`).then(async p=>{
+            if(!valid)return;applyProject(p);
+            const m=await api.get<Pick<Manifest,'id'|'base_url'|'package'>>(`/baselines/${p.baseline_id}/summary`);
+            if(valid)setManifest(m);
+        });
+        void api.get<ImageAsset[]>(`/projects/${projectId}/assets/catalog`).then(a=>{if(valid)setCatalog(a);}).catch(e=>{if(valid)setError(e.message);});
+        const directory=api.get<Tree>(`/projects/${projectId}/tree`).then(t=>{if(valid)setTree(t);return t;});
+        void Promise.all([metadata,directory]).then(async ([,t])=>{
+            if(!valid)return;setLoading(false);
+            const first=t.modules.flatMap(m=>m.documents).find(d=>d.state!=='removed');
+            if(first)await loadChapter(first);
+        }).catch(e=>{if(valid)setError(e.message);}).finally(()=>{if(valid)setLoading(false);});
+        return()=>{valid=false;alive.current=false;picker.current?.(null);picker.current=null;Object.values(cache.current).forEach(v=>URL.revokeObjectURL(v.url));};
+    },[api,projectId]);
     async function loadChapter(chapter: Chapter) {
         const epoch = ++loadEpoch.current;
         setDocLoading(true);
@@ -161,6 +170,17 @@ export default function Editor({ api, projectId, onBack }: {
     async function choose(c: Chapter) { if (mutation.current || c.id === selectedRef.current?.id)
         return; if (!await flush())
         return; await loadChapter(c); }
+    async function locateExternalLink(hit:LinkHit) {
+        if(!await flush())return;
+        const chapter=all.find(c=>c.id===hit.doc_id);if(!chapter)return;
+        setReturnLink(hit);setDialog('');await loadChapter(chapter);setMode('edit');setEditFormat('source');
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{const area=articleBodyRef.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="章节源码"]');if(!area)return;const start=Array.from(area.value).slice(0,hit.offset).join('').length,end=Array.from(area.value).slice(0,hit.end_offset).join('').length;area.focus();area.setSelectionRange(start,end);area.scrollTop=Math.max(0,(area.value.slice(0,start).split('\n').length-4)*(parseFloat(getComputedStyle(area).lineHeight)||20));}));
+    }
+    async function returnToExternalLinks() {
+        if(mutation.current)return;setPending(true);setError('');
+        try {if(!await flush())return;await refresh();setDialog('external-links');}
+        catch(e){setError((e as Error).message);}finally{setPending(false);}
+    }
     async function refresh() { const [p, t, a] = await Promise.all([api.get<Project>(`/projects/${projectId}`), api.get<Tree>(`/projects/${projectId}/tree`), api.get<ImageAsset[]>(`/projects/${projectId}/assets/catalog`)]); applyProject(p); setTree(t); setCatalog(a); return t; }
     async function mutate(operation: (version: number) => Promise<unknown>, reloadDoc = false) {
         if (mutation.current)
@@ -272,22 +292,12 @@ export default function Editor({ api, projectId, onBack }: {
         return <div className="page"><ErrorBox error={error}/><Button onClick={onBack}><ArrowLeft size={16}/>返回项目列表</Button></div>;
     const all = tree.modules.flatMap(m => m.documents), visible = all.filter(c => c.state !== 'removed'), complex = isComplex(raw), parts = splitContent(raw);
     const openDialog = async (which: string) => { if (!await flush())
-        return; if (which === 'variables')
-        setVariables(Object.entries(projectRef.current!.config.variables).map(([key, value]) => ({ key, value }))); if (which === 'modules')
+        return; if (which === 'modules')
         setExcluded(tree!.modules.flatMap(m => m.documents).filter(c => c.state === 'removed').map(c => c.id)); setDialog(which); };
-    const saveVariables = async (e: React.FormEvent) => { e.preventDefault(); const values: Record<string, string> = {}; for (const row of variables) {
-        if (!row.key.trim())
-            continue;
-        if (Object.hasOwn(values, row.key.trim())) {
-            setError('变量名称不能重复。');
-            return;
-        }
-        values[row.key.trim()] = row.value;
-    } if (await mutate(version => api.send(`/projects/${projectId}/variables`, 'PUT', { expected_revision: version, values }), true))
-        setDialog(''); };
     return <div className="editor-page"><div className="editor-heading"><div><button className="back-link" onClick={async () => { if (await flush())
-        onBack(); }}><ArrowLeft size={14}/>全部项目</button><h1>{project.name}<Badge tone="green">{project.status === 'archived' ? '已归档' : writable ? '项目草稿' : '只读'}</Badge></h1><p>{manifest?.package?.docusaurus && `Docusaurus ${manifest.package.docusaurus} · `}{visible.length} 篇交付章节 · 修订 {project.edit_version}</p></div><div className="heading-actions"><Button onClick={()=>void openDialog('platform')}>平台配置</Button><Button disabled={pending} onClick={()=>void openDialog('word-templates')}>Word 模板</Button><Button disabled={!writable || pending} onClick={()=>void openDialog('ai-config')}>AI 配置</Button><Button disabled={!writable || pending || !aiStatus?.configured} title={aiStatus?.configured?'按提示词编写新文章':'请先配置 API Key'} onClick={()=>void openDialog('ai-new')}>AI 新增文章</Button><Button disabled={!writable || pending || !aiStatus?.configured} onClick={()=>void openDialog('ai-batch')}>AI 批量改写</Button><Button disabled={!writable || pending} onClick={()=>void openDialog('ai-drafts')}>AI 草稿</Button><Button aria-pressed={highQuality} onClick={()=>setHighQuality(v=>!v)}>{highQuality?'高清图片已开启':'正文高清图片'}</Button><Button disabled={!writable || pending} onClick={() => void openDialog('replace')}>批量替换</Button><Button disabled={!writable || pending} onClick={() => void openDialog('variables')}><Settings2 size={16}/>项目变量</Button><Button onClick={() => void openDialog('images')}><ImageIcon size={16}/>图片资源</Button><Button kind="primary" onClick={() => void openDialog('exports')}><Download size={17}/>检查与导出</Button></div></div>
+        onBack(); }}><ArrowLeft size={14}/>全部项目</button><h1>{project.name}<Badge tone="green">{project.status === 'archived' ? '已归档' : writable ? '项目草稿' : '只读'}</Badge></h1><p>{manifest?.package?.docusaurus && `Docusaurus ${manifest.package.docusaurus} · `}{visible.length} 篇交付章节 · 修订 {project.edit_version}</p></div><div className="heading-actions"><Button onClick={()=>void openDialog('platform')}>平台配置</Button><Button disabled={pending} onClick={()=>void openDialog('word-templates')}>Word 模板</Button><Button disabled={!writable || pending} onClick={()=>void openDialog('ai-config')}>AI 配置</Button><Button disabled={!writable || pending || !aiStatus?.configured} title={aiStatus?.configured?'按提示词编写新文章':'请先配置 API Key'} onClick={()=>void openDialog('ai-new')}>AI 新增文章</Button><Button disabled={!writable || pending || !aiStatus?.configured} onClick={()=>void openDialog('ai-batch')}>AI 批量改写</Button><Button disabled={!writable || pending} onClick={()=>void openDialog('ai-drafts')}>AI 草稿</Button><Button aria-pressed={highQuality} onClick={()=>setHighQuality(v=>!v)}>{highQuality?'高清图片已开启':'正文高清图片'}</Button><Button disabled={!writable || pending} onClick={() => void openDialog('replace')}>批量替换</Button><Button disabled={pending} onClick={()=>void returnToExternalLinks()}>外部链接</Button><Button onClick={() => void openDialog('images')}><ImageIcon size={16}/>图片资源</Button><Button kind="primary" onClick={() => void openDialog('exports')}><Download size={17}/>检查与导出</Button></div></div>
     <ErrorBox error={error} onClose={() => setError('')}/>{conflicted.current && <div className="conflict-actions"><Button onClick={() => void navigator.clipboard.writeText(rawRef.current).then(() => setStatus('修改内容已复制'))}><Copy size={15}/>复制我的修改</Button><Button onClick={() => void reloadServer()}>重新载入服务器版本</Button></div>}
+    {returnLink&&dialog!=='external-links'&&<div className="link-return-bar" role="region" aria-label="外部链接引用返回"><span>{selected?.id===returnLink.doc_id?`正在查看外部链接引用：${returnLink.title} · 第 ${returnLink.line} 行`:'已保留外部链接列表的位置和操作内容'}</span><Button disabled={pending||docLoading} onClick={()=>void returnToExternalLinks()}><ArrowLeft size={15}/>返回外部链接列表</Button></div>}
     <div className="workbench"><aside className="document-tree"><div className="pane-heading"><h3>手册目录 <span>{all.length}</span></h3><button disabled={!writable || pending} aria-label="新增章节" onClick={() => { setNewTitle(''); setNewModule(tree.modules.find(m=>m.documents.some(c=>c.id===selected?.id))?.name || tree.modules[0]?.name || 'custom'); void openDialog('add'); }}><Plus size={18}/></button></div><label className="search"><Search size={15}/><input aria-label="搜索章节" placeholder="查找章节" value={query} onChange={e => searchChapters(e.target.value)}/></label><div className="tree-filter"><select aria-label="筛选章节状态" value={filter} onChange={e => {setFilter(e.target.value);setCollapsedModules(new Set());}}><option value="all">全部章节</option><option value="custom">已定制与新增</option><option value="removed">已移除</option></select><button disabled={!writable || pending} onClick={() => void openDialog('modules')}>模块范围</button></div><div className="tree-scroll">{tree.modules.map(module => { const list = module.documents.filter(c => c.title.toLowerCase().includes(query.toLowerCase()) && (filter === 'all' || filter === 'custom' && ['overridden', 'added'].includes(c.state) || filter === 'removed' && c.state === 'removed')); if (!list.length)
         return null; return <div className="tree-module" key={module.name}><h4><button type="button" className="tree-module-toggle" aria-expanded={!collapsedModules.has(module.name)} aria-label={`${collapsedModules.has(module.name)?'展开':'收起'}${labelModule(module.name)}`} onClick={()=>toggleModule(module.name)}><ChevronRight size={13} aria-hidden="true" style={{transform:collapsedModules.has(module.name)?undefined:'rotate(90deg)'}}/>{labelModule(module.name)}<span>{list.length}</span></button></h4><div hidden={collapsedModules.has(module.name)}>{list.map(c => <button key={c.id} className={`tree-document ${selected?.id === c.id ? 'active' : ''} ${c.state === 'removed' ? 'removed' : ''}`} draggable={writable && !pending && c.state !== 'removed'} onDragStart={e => e.dataTransfer.setData('text/plain', c.id)} onDragOver={e => { if (writable)
         e.preventDefault(); }} onDrop={e => { e.preventDefault(); if (writable)
@@ -302,8 +312,11 @@ export default function Editor({ api, projectId, onBack }: {
       <aside className="document-properties"><div className="pane-heading"><h3>章节信息</h3><Settings2 size={16}/></div>{selected && <><div className="property-section"><label>内容状态</label><Badge tone={selected.state === 'inherited' ? 'neutral' : 'green'}>{stateNames[selected.state]}</Badge><label>页面地址</label><code>{selected.slug}</code><Button disabled={!writable || pending || selected.state === 'removed'} onClick={()=>void editRoute()}>修改文章地址</Button><label>所在模块</label><span>{labelModule(tree.modules.find(m => m.documents.some(c => c.id === selected.id))?.name || '概览')}</span></div><div className="property-section"><h4>章节操作</h4><Button disabled={!writable || pending || !aiStatus?.configured || selected.state==='removed'} title={aiStatus?.configured?'按提示词改写当前文章':'请先配置 API Key'} onClick={()=>void openDialog('ai-rewrite')}>AI 改写文章</Button><div className="order-actions"><Button disabled={!writable || pending || selected.state === 'removed'} onClick={() => void reorder(selected, -1)}><ArrowUp size={14}/>上移</Button><Button disabled={!writable || pending || selected.state === 'removed'} onClick={() => void reorder(selected, 1)}><ArrowDown size={14}/>下移</Button></div><Button disabled={!writable || pending || selected.id.startsWith('new_')} onClick={() => void restore()}><RotateCcw size={14}/>恢复标准内容</Button><Button kind="danger-quiet" disabled={!writable || pending || selected.state === 'removed'} onClick={() => void remove()}><Trash2 size={14}/>移出交付范围</Button></div><div className="property-section"><h4>图片核验</h4><p>调整操作步骤后，请检查对应截图与项目界面是否一致。</p><Button onClick={() => void openDialog('images')}><ImageIcon size={15}/>查看与替换</Button></div><div className="property-note"><Check size={17}/><p>编辑只影响当前项目。标准手册和历史交付保持独立。</p></div></>}</aside>
     </div>
     {bodyImage&&<ImagePreview api={api} project={projectId} asset={bodyImage.asset} standard={bodyImage.standard} catalog={catalog} onClose={()=>setBodyImage(null)}/>}
-    {dialog && <Modal title={{ platform:'平台配置', 'word-templates':'Word 模板管理', 'ai-batch':'AI 批量改写', 'ai-drafts':'AI 候选草稿', 'ai-config':'AI 配置', 'ai-new':'AI 新增文章', 'ai-rewrite':'AI 改写文章', replace: '批量替换', variables: '项目变量', modules: '项目交付范围', images: '截图与图片资源', exports: '检查与生成交付文件', add: '新增项目章节' }[dialog] || ''} onClose={() => { if (!pending)
+    {/* Keep the link task mounted while inspecting article context. */}
+    <div hidden={dialog!=='external-links'}><Modal title="外部链接管理" onClose={()=>{if(!pending)setDialog('');}}><ExternalLinks api={api} projectId={projectId} version={project.edit_version} disabled={!writable||pending} active={dialog==='external-links'} returnHit={returnLink} onNavigate={hit=>void locateExternalLink(hit)} apply={payload=>mutate(()=>api.send(`/projects/${projectId}/external-links/apply`,'POST',payload),true)}/></Modal></div>
+    {dialog && dialog!=='external-links' && <Modal title={{ 'external-links':'外部链接管理', platform:'平台配置', 'word-templates':'Word 模板管理', 'ai-batch':'AI 批量改写', 'ai-drafts':'AI 候选草稿', 'ai-config':'AI 配置', 'ai-new':'AI 新增文章', 'ai-rewrite':'AI 改写文章', replace: '批量替换', modules: '项目交付范围', images: '截图与图片资源', exports: '检查与生成交付文件', add: '新增项目章节' }[dialog] || ''} onClose={() => { if (!pending)
             {cancelPicker();setDialog('');} }}>
+
       {dialog === 'platform' && <PlatformSettings api={api} project={project} onSaved={applyProject}/>}
       {dialog === 'word-templates' && <WordTemplates api={api} project={project} apply={id=>mutate(version=>api.send(`/projects/${projectId}/word-template`,'PUT',{expected_revision:version,template_id:id}),true)}/>}
       {dialog.startsWith('ai-') && <AIWriting key={dialog} api={api} kind={dialog} projectId={projectId} revision={project.edit_version} docId={selected?.id} title={selected?.title||''} source={raw} modules={tree.modules.map(m=>m.name)} chapters={visible} status={aiStatus} onStatus={setAIStatus} onApply={adoptAI} onApplyMany={adoptAIBatch} onClose={()=>setDialog('')}/>}
@@ -312,7 +325,6 @@ export default function Editor({ api, projectId, onBack }: {
             void choose(c);
         } }}/>}
       {dialog === 'images' && <Images onSelect={picker.current?selectExistingImage:undefined} onCleanup={payload=>mutate(()=>api.send(`/projects/${projectId}/assets/cleanup/apply`,'POST',payload),true)} version={project.edit_version} currentId={selected?.id} api={api} project={projectId} assets={catalog} disabled={!writable || pending} onReplace={replaceImage} onRestore={async (asset) => { await mutate(version => api.send(`/projects/${projectId}/assets/${asset.override_id}`, 'DELETE', { expected_revision: version })); }}/>}
-      {dialog === 'variables' && <form onSubmit={saveVariables}><p className="muted">仅替换正文中明确的 {'{{变量名}}'} 占位符，代码、地址和截图文字不会自动替换。</p><div className="variable-head"><span>变量名称</span><span>项目值</span></div>{variables.map((v, i) => <div className="variable-row" key={i}><input aria-label={`变量名称 ${i + 1}`} pattern="[A-Za-z_][A-Za-z0-9_]*" required value={v.key} onChange={e => setVariables(rows => rows.map((r, n) => n === i ? { ...r, key: e.target.value } : r))}/><input aria-label={`变量值 ${i + 1}`} value={v.value} onChange={e => setVariables(rows => rows.map((r, n) => n === i ? { ...r, value: e.target.value } : r))}/><button type="button" aria-label={`删除变量 ${i + 1}`} onClick={() => setVariables(rows => rows.filter((_, n) => n !== i))}><Trash2 size={15}/></button></div>)}<Button type="button" onClick={() => setVariables(rows => [...rows, { key: '', value: '' }])}><Plus size={15}/>添加变量</Button><ErrorBox error={error}/><div className="form-footer"><Button kind="primary" disabled={!writable || pending}>保存项目变量</Button></div></form>}
       {dialog === 'modules' && <><p>展开目录选择子目录或单篇章节。重新纳入章节会保留其项目修改。</p><ScopeTree documents={all} excluded={excluded} onChange={setExcluded} disabled={!writable || pending}/><div className="form-footer"><Button kind="primary" disabled={!writable || pending} onClick={async () => { if (await mutate(version => api.send(`/projects/${projectId}/scope`, 'PUT', { expected_revision: version, excluded_document_ids: excluded }), true)) setDialog(''); }}>保存交付范围</Button></div></>}
       {dialog === 'replace' && <BatchReplace api={api} projectId={projectId} version={project.edit_version} chapters={visible} currentId={selected?.state !== 'removed' ? selected?.id : undefined} disabled={!writable || pending} canUndo={project.config.replacement_undo?.after_revision===project.edit_version} undo={()=>mutate(version=>api.send(`/projects/${projectId}/replacements/undo`,'POST',{expected_revision:version}),true)} apply={payload => mutate(() => api.send(`/projects/${projectId}/replacements/apply`, 'POST', payload), true)}/>}
       {dialog === 'add' && <form onSubmit={add}><Field label="章节标题"><input aria-label="新章节标题" required value={newTitle} onChange={e => setNewTitle(e.target.value)}/></Field><Field label="所属模块"><select value={newModule} onChange={e => setNewModule(e.target.value)}>{tree.modules.map(m => <option key={m.name} value={m.name}>{labelModule(m.name)}</option>)}<option value="custom">项目定制</option></select></Field><p className="muted">新章节将保存在当前项目，标准手册保持原样。</p><ErrorBox error={error}/><div className="form-footer"><Button kind="primary" disabled={pending}>创建章节并编辑</Button></div></form>}

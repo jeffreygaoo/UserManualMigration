@@ -193,9 +193,6 @@ class Operations(Versioned):
     operations: Annotated[list[Operation], Field(min_length=1, max_length=500)]
 
 
-class Variables(Versioned):
-    values: dict[str, Annotated[str, Field(max_length=2000)]]
-
 
 class Modules(Versioned):
     remove_modules: Annotated[list[Name], Field(max_length=500)]
@@ -236,6 +233,33 @@ class ImageCleanup(Versioned):
 class AssetUpload(ProjectImageUpload):
     resource: Annotated[str, Field(min_length=1, max_length=500)]
 
+
+class UserLogin(Input):
+    username: Annotated[str,Field(min_length=1,max_length=64)]
+    password: Annotated[str,Field(min_length=1,max_length=256,repr=False)]
+
+class UserCreate(UserLogin):
+    role: Literal['admin','editor','viewer'] = 'editor'
+
+class UserUpdate(Input):
+    expected_version: Annotated[int,Field(ge=1)]
+    role: Literal['admin','editor','viewer']
+    active: bool
+
+class UserPassword(Input):
+    password: Annotated[str,Field(min_length=10,max_length=256,repr=False)]
+
+class UserDeletion(Input):
+    confirmation: Annotated[str,Field(max_length=150)]
+    plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]
+
+class MemberBatch(Input):
+    user_ids: Annotated[list[Annotated[str,Field(min_length=1,max_length=100)]],Field(min_length=1,max_length=100)]
+    action: Literal['add','remove']
+    access: Literal['read','write'] = 'read'
+
+class OwnPassword(UserPassword):
+    current_password: Annotated[str,Field(min_length=1,max_length=256,repr=False)]
 
 class PlatformAsset(Input):
     format: Literal['png','svg','ico']
@@ -296,6 +320,7 @@ class ProjectConfig(BaseModel):
 class ProjectResponse(BaseModel):
     id: str
     owner: str
+    creator_name: str
     baseline_id: str
     name: str
     customer: str
@@ -340,3 +365,20 @@ class DocumentResponse(BaseModel):
     editing: Literal['markdown_source']
     preview_is_sanitized: bool
     draft_content: str|None = None
+
+class ProjectDeletion(Input):
+    confirmation: Annotated[str,Field(max_length=250)]
+    plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]
+
+class ProjectRename(Input):
+    name: Name
+    expected_revision: Annotated[int,Field(ge=1)]
+
+class ExternalLinkPreview(Versioned):
+    mode: Literal['full','prefix'] = 'full'
+    old_prefix: Annotated[str,Field(max_length=2000)] = ''
+    occurrence_ids: Annotated[list[Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]],Field(min_length=1,max_length=2000)]
+    new_url: Annotated[str,Field(min_length=1,max_length=2000)]
+
+class ExternalLinkApply(ExternalLinkPreview):
+    plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]

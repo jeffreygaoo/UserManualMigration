@@ -34,8 +34,13 @@ class ApiTests(unittest.TestCase):
             node=Path(os.environ['FACTORY_TEST_NODE']) if os.environ.get('FACTORY_TEST_NODE') else None,
             node_packages=Path(os.environ['FACTORY_TEST_PACKAGES']) if os.environ.get('FACTORY_TEST_PACKAGES') else None)
         self.app=create_app(self.settings)
-        self.client=TestClient(self.app)
+        self.client=TestClient(self.app,headers={"X-Requested-With":"ManualFactory"})
         self.service=self.app.state.service
+        # Synthetic fixture tokens are real database sessions, not startup credentials.
+        import hashlib
+        with self.service.db.transaction() as con:
+            for token,principal in self.accounts:
+                con.execute('INSERT INTO user_sessions VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),principal.id,time.time()+3600))
         imported=self.request('POST','/sources/import/local',{'display_name':'Synthetic fixture','directory':str(self.source)},'a',201)
         self.baseline=imported['baseline_id']
         self.project=self.request('POST','/projects',{'name':'Project A','baseline_id':self.baseline},'b',201)
@@ -358,7 +363,7 @@ class ApiTests(unittest.TestCase):
 
     def test_module_filter_and_variables(self):
         self.request('PUT',self.base+'/modules',{'expected_revision':1,'remove_modules':['billing']})
-        self.request('PUT',self.base+'/variables',{'expected_revision':2,'values':{'PLATFORM':'Project Platform'}})
+        self.service.mutate(self.alice,self.pid,2,'variables',{'PLATFORM':'Project Platform'})  # Legacy data compatibility
         self.edit('Use {{PLATFORM}}',version=3)
         self.assertIn('Project Platform',self.request('GET',self.base+'/docs/'+self.doc['id'])['final_content'])
 
@@ -509,10 +514,10 @@ class ApiTests(unittest.TestCase):
 
     def test_me_returns_no_credential(self):
         result=self.request('GET','/me')
-        self.assertEqual(result,{'id':'alice','role':'editor'})
+        self.assertEqual(result,{'id':'alice','role':'editor','username':'alice','protected':False})
 
     def test_edit_draft_preserves_variables(self):
-        self.request('PUT',self.base+'/variables',{'expected_revision':1,'values':{'PLATFORM':'Customer Platform'}})
+        self.service.mutate(self.alice,self.pid,1,'variables',{'PLATFORM':'Customer Platform'})  # Legacy data compatibility
         self.edit('Welcome to {{PLATFORM}}',version=2)
         document=self.request('GET',self.base+'/docs/'+self.doc['id'])
         self.assertIn('{{PLATFORM}}',document['draft_content'])

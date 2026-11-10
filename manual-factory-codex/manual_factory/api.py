@@ -2,12 +2,12 @@
 import secrets
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, Path as ApiPath, Request
+from fastapi import APIRouter, Depends, FastAPI, Path as ApiPath, Request, Response as CookieResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials, APIKeyCookie
 
 from .errors import FactoryError
 from .service import Service
@@ -55,7 +55,7 @@ def create_app(settings=None):
     async def domain_error(request,exc):
         status={'UNAUTHORIZED':401,'FORBIDDEN':403,'NOT_FOUND':404,'REVISION_CONFLICT':409,
                 'JOB_BUSY':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
-                'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
+                'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,'LOGIN_RATE_LIMIT':429,'USER_EXISTS':409,'USER_PROTECTED':403,'LINK_STALE':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
         return JSONResponse({'error':exc.as_dict()},status_code=status)
 
     @app.exception_handler(RequestValidationError)
@@ -75,12 +75,30 @@ def create_app(settings=None):
     async def unexpected_error(request,exc):
         return JSONResponse({'error':{'code':'INTERNAL_ERROR','message':'An unexpected server error occurred'}},status_code=500)
 
+    cookie_name='manual_factory_session'
+
+    @app.middleware('http')
+    async def session_security(request,call_next):
+        if request.url.path.startswith('/api/v1') and request.method not in ('GET','HEAD','OPTIONS'):
+            origin=request.headers.get('origin')
+            expected=str(request.base_url).rstrip('/')
+            bearer_request=request.headers.get('authorization','').lower().startswith('bearer ')
+            if (origin and origin!=expected) or request.headers.get('sec-fetch-site')=='cross-site' or (not origin and not bearer_request and request.headers.get('x-requested-with')!='ManualFactory'):
+                return JSONResponse({'error':{'code':'FORBIDDEN','message':'Same-origin requests are required'}},status_code=403)
+        response=await call_next(request)
+        if request.url.path.startswith('/api/v1'):
+            response.headers['Cache-Control']='no-store'
+            if response.status_code==401:
+                response.delete_cookie(cookie_name,path='/api/v1',httponly=True,samesite='strict',secure=request.url.scheme=='https')
+        return response
+
     bearer=HTTPBearer(auto_error=False)
-    def current_actor(credentials:Annotated[HTTPAuthorizationCredentials|None,Depends(bearer)]):
-        token=credentials.credentials if credentials and credentials.scheme.lower()=='bearer' else ''
-        for configured,actor in settings.accounts:
-            if secrets.compare_digest(token.encode(),configured.encode()): return actor
-        raise FactoryError('UNAUTHORIZED','A configured bearer account is required')
+    cookie_security=APIKeyCookie(name=cookie_name,auto_error=False)
+    def session_token(request,credentials):
+        return credentials.credentials if credentials and credentials.scheme.lower()=='bearer' else request.cookies.get(cookie_name,'')
+
+    def current_actor(request:Request,credentials:Annotated[HTTPAuthorizationCredentials|None,Depends(bearer)],_cookie:Annotated[str|None,Depends(cookie_security)]):
+        return service.users.authenticate(session_token(request,credentials))
 
     Actor=Annotated[Principal,Depends(current_actor)]
     router=APIRouter(prefix='/api/v1',responses={code:{'model':s.ErrorResponse} for code in (400,401,403,404,409,410,422,429,507)})
@@ -89,7 +107,73 @@ def create_app(settings=None):
     def health()->dict[str,str]: return {'status':'ok','phase':'1'}
 
     @router.get('/me')
-    def me(actor:Actor)->dict[str,str]: return {'id':actor.id,'role':actor.role}
+    def me(actor:Actor)->dict[str,Any]:
+        with service.db.read() as con:
+            row=con.execute('SELECT username,is_system FROM users WHERE id=?',(actor.id,)).fetchone()
+        return {'id':actor.id,'role':actor.role,'username':row['username'],'protected':bool(row['is_system'])}
+
+    @router.post('/auth/login')
+    def login(body:s.UserLogin,request:Request,response:CookieResponse)->dict[str,Any]:
+        result=service.users.login(body.username,body.password)
+        if request.cookies.get(cookie_name):service.users.logout(request.cookies[cookie_name])
+        response.set_cookie(cookie_name,result.pop('token'),max_age=result['expires_in'],path='/api/v1',httponly=True,samesite='strict',secure=request.url.scheme=='https')
+        return result
+
+    @router.post('/auth/logout')
+    def logout(request:Request,response:CookieResponse,credentials:Annotated[HTTPAuthorizationCredentials|None,Depends(bearer)])->dict[str,Any]:
+        result=service.users.logout(session_token(request,credentials))
+        response.delete_cookie(cookie_name,path='/api/v1',httponly=True,samesite='strict',secure=request.url.scheme=='https')
+        return result
+
+    @router.put('/me/password')
+    def own_password(body:s.OwnPassword,actor:Actor)->dict[str,Any]:
+        return service.users.reset(actor,actor.id,body.password,body.current_password)
+
+    @router.get('/users')
+    def users(actor:Actor)->list[dict[str,Any]]:return service.users.list(actor)
+
+    @router.post('/users',status_code=201)
+    def create_user(body:s.UserCreate,actor:Actor)->dict[str,Any]:return service.users.create(actor,body.username,body.password,body.role)
+
+    @router.put('/users/{user_id}')
+    def update_user(user_id:str,body:s.UserUpdate,actor:Actor)->dict[str,Any]:return service.users.update(actor,user_id,body.expected_version,body.role,body.active)
+
+    @router.put('/users/{user_id}/password')
+    def reset_password(user_id:str,body:s.UserPassword,actor:Actor)->dict[str,Any]:
+        service.require_role(actor,'admin')
+        return service.users.reset(actor,user_id,body.password)
+
+    @router.get('/users/{user_id}/deletion-preview')
+    def user_deletion_preview(user_id:str,actor:Actor)->dict[str,Any]:
+        from .user_actions import preview_delete
+        return preview_delete(service,actor,user_id)
+
+    @router.post('/users/{user_id}/delete')
+    def user_delete(user_id:str,body:s.UserDeletion,actor:Actor)->dict[str,Any]:
+        from .user_actions import delete_user
+        return delete_user(service,actor,user_id,body.confirmation,body.plan_token)
+
+    @router.post('/projects/{project_id}/members/batch')
+    def members_batch(project_id:ProjectId,body:s.MemberBatch,actor:Actor)->dict[str,Any]:
+        from .user_actions import batch_members
+        return batch_members(service,actor,project_id,body.user_ids,body.action,body.access)
+
+    @router.get('/projects/{project_id}/members')
+    def project_members(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]:
+        service.require_role(actor,'admin')
+        with service.db.read() as con:
+            service._project(con,project_id,actor)
+            return [dict(r) for r in con.execute('SELECT m.actor,m.access,u.username FROM memberships m LEFT JOIN users u ON u.id=m.actor WHERE m.project_id=?',(project_id,))]
+
+    @router.delete('/projects/{project_id}/members/{user_id}')
+    def remove_member(project_id:ProjectId,user_id:str,actor:Actor)->dict[str,Any]:
+        service.require_role(actor,'admin')
+        from .database import audit
+        with service.db.transaction() as con:
+            service._project(con,project_id,actor)
+            con.execute('DELETE FROM memberships WHERE project_id=? AND actor=?',(project_id,user_id))
+            audit(con,actor.id,project_id,'project.member.remove',user_id)
+        return {'removed':True}
 
     @router.get('/ai/config')
     def ai_config(actor:Actor)->dict[str,Any]: return service.ai.status(actor)
@@ -215,6 +299,11 @@ def create_app(settings=None):
     @router.get('/baselines')
     def baselines(actor:Actor)->list[dict[str,Any]]: return service.baselines(actor)
 
+    @router.get('/baselines/{baseline_id}/summary')
+    def baseline_summary(baseline_id:BaseId,actor:Actor)->dict[str,Any]:
+        manifest=service.baselines(actor,baseline_id)
+        return {key:manifest.get(key) for key in ('id','base_url','package')}
+
     @router.get('/baselines/{baseline_id}')
     def baseline(baseline_id:BaseId,actor:Actor)->dict[str,Any]: return service.baselines(actor,baseline_id)
 
@@ -226,6 +315,35 @@ def create_app(settings=None):
 
     @router.get('/projects/{project_id}')
     def project(project_id:ProjectId,actor:Actor)->s.ProjectResponse: return service.project(actor,project_id)
+
+    @router.get('/projects/{project_id}/deletion-preview')
+    def project_deletion_preview(project_id:ProjectId,actor:Actor)->dict[str,Any]:
+        from .project_deletion import ProjectDeletion
+        return ProjectDeletion(service).preview(actor,project_id)
+
+    @router.post('/projects/{project_id}/delete')
+    def project_delete(project_id:ProjectId,body:s.ProjectDeletion,actor:Actor)->dict[str,Any]:
+        from .project_deletion import ProjectDeletion
+        return ProjectDeletion(service).delete(actor,project_id,body.confirmation,body.plan_token)
+
+    @router.get('/projects/{project_id}/external-links')
+    def external_links(project_id:ProjectId,actor:Actor,include_removed:bool=False)->dict[str,Any]:
+        from .external_links import ExternalLinks
+        return ExternalLinks(service).scan(actor,project_id,include_removed)[0]
+
+    @router.post('/projects/{project_id}/external-links/preview')
+    def external_link_preview(project_id:ProjectId,body:s.ExternalLinkPreview,actor:Actor)->dict[str,Any]:
+        from .external_links import ExternalLinks
+        return ExternalLinks(service).preview(actor,project_id,body.expected_revision,body.occurrence_ids,body.new_url,body.mode,body.old_prefix)[0]
+
+    @router.post('/projects/{project_id}/external-links/apply')
+    def external_link_apply(project_id:ProjectId,body:s.ExternalLinkApply,actor:Actor)->s.ProjectResponse:
+        from .external_links import ExternalLinks
+        return ExternalLinks(service).apply(actor,project_id,body.expected_revision,body.occurrence_ids,body.new_url,body.plan_token,body.mode,body.old_prefix)
+
+    @router.put('/projects/{project_id}/name')
+    def rename_project(project_id:ProjectId,body:s.ProjectRename,actor:Actor)->s.ProjectResponse:
+        return service.rename_project(actor,project_id,body.expected_revision,body.name)
 
     @router.put('/projects/{project_id}/archive')
     def archive(project_id:ProjectId,body:s.Archive,actor:Actor)->s.ProjectResponse:
@@ -284,10 +402,6 @@ def create_app(settings=None):
     @router.put('/projects/{project_id}/docs/{doc_id}/route')
     def article_route(project_id:ProjectId,doc_id:DocId,body:s.ArticleRoute,actor:Actor)->s.ProjectResponse:
         return service.mutate(actor,project_id,body.expected_revision,'route',{'doc_id':doc_id,'slug':body.slug})
-
-    @router.put('/projects/{project_id}/variables')
-    def variables(project_id:ProjectId,body:s.Variables,actor:Actor)->s.ProjectResponse:
-        return service.mutate(actor,project_id,body.expected_revision,'variables',body.values)
 
     @router.put('/projects/{project_id}/modules')
     def modules(project_id:ProjectId,body:s.Modules,actor:Actor)->s.ProjectResponse:
