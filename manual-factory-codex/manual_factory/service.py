@@ -246,6 +246,9 @@ class Service:
                     raise FactoryError('DELIVERY_INVALID','Delivery fields must be single-line text')
                 config['delivery']=value
             elif kind == 'word_template':
+                from .word_templates import CURRENT
+                if value.startswith('manual-') and value!=CURRENT:
+                    raise FactoryError('WORD_TEMPLATE_ARCHIVED','This historical built-in template is no longer selectable')
                 identity,_=self.templates.resolve(value,con)
                 row=con.execute('SELECT active FROM word_template_versions WHERE id=?',(value,)).fetchone()
                 if row and not row['active']:raise FactoryError('WORD_TEMPLATE_ARCHIVED','This template is unavailable for new selections')
