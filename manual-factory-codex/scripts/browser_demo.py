@@ -17,7 +17,7 @@ p.add_argument('--node',required=True)
 p.add_argument('--node-packages',required=True)
 p.add_argument('--playwright-module',required=True)
 p.add_argument('--base-url',choices=['/','/help/'],default='/')
-p.add_argument('--scenario',choices=['workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements','private-git','git-servers','delivery-deletion','reference-risks','article-search','source-search'],default='workbench')
+p.add_argument('--scenario',choices=['workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements','private-git','git-servers','delivery-deletion','reference-risks','article-search','source-search','platform-settings'],default='workbench')
 a=p.parse_args()
 if a.work.exists(): raise SystemExit('Choose a new browser-test work directory')
 a.work=a.work.resolve(); source=fixture(a.work/'source')
@@ -40,6 +40,9 @@ if a.scenario in ('asset-gallery','image-library'):
     nested=source/'docs/guide/nested';nested.mkdir()
     (nested/'child.md').write_text('---\ntitle: Nested article\nslug: /nested\n---\n\n![shared](/img/screen.png)\n',encoding='utf-8')
     (source/'docs/billing/price.md').write_text('---\ntitle: Billing\nslug: /billing\n---\n\n![billing](/img/other.png)\n',encoding='utf-8')
+if a.scenario=='platform-settings':
+    config.write_text(config.read_text().replace("title:","favicon:'favicon.ico',title:")+"\nmodule.exports.themeConfig={navbar:{logo:{src:'img/logo.svg',srcDark:'img/logo-dark.svg'}}};",encoding='utf-8')
+
 token=secrets.token_urlsafe(32)
 viewer_token=secrets.token_urlsafe(32)
 env={**os.environ,'MF_STORAGE':str(a.work/'storage'),'MF_ALLOWED_ROOTS':json.dumps([str(source)]),

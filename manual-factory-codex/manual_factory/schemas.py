@@ -237,6 +237,19 @@ class AssetUpload(ProjectImageUpload):
     resource: Annotated[str, Field(min_length=1, max_length=500)]
 
 
+class PlatformAsset(Input):
+    format: Literal['png','svg','ico']
+    data: Annotated[str,Field(max_length=1400000)]
+
+
+class PlatformSettings(Versioned):
+    platform_name: Annotated[str,Field(max_length=200)] = ''
+    logo_href: Annotated[str,Field(max_length=2000)] = ''
+    logo: PlatformAsset | None = None
+    logo_dark: PlatformAsset | None = None
+    favicon: PlatformAsset | None = None
+
+
 class ExportRequest(Versioned):
     outputs: Annotated[list[Literal["zip", "docx"]], Field(min_length=1, max_length=2)] = ["zip", "docx"]
     reference_confirmation: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')] | None = None
@@ -265,6 +278,7 @@ class ErrorResponse(BaseModel):
 
 
 class ProjectConfig(BaseModel):
+    platform_settings: dict[str,Any] | None = None
     word_template: dict[str,Any] | None = None
     routes: dict[str,str] = Field(default_factory=dict)
     route_aliases: dict[str,str] = Field(default_factory=dict)
