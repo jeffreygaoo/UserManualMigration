@@ -48,7 +48,7 @@ def resolve_resource(file, url, base_url="/"):
     return safe_relative(key)
 
 
-def merge(baseline, source_files, project, assets=None, render=True):
+def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=None):
     from .platform_settings import apply
     files = apply(source_files,project,baseline)
     docs = {d["id"]: copy.deepcopy(d) for d in baseline["documents"]}
@@ -112,6 +112,7 @@ def merge(baseline, source_files, project, assets=None, render=True):
     targets={identifier:d['slug'] for identifier,d in docs.items()}
     from .static_links import normalize_static_links
     for document in docs.values():
+        if view_doc_id is not None and document['id']!=view_doc_id:continue
         body=rewrite_links(document['body'],project.get('route_aliases',{}),targets,baseline.get('base_url','/'))
         normalized=normalize_static_links(body,baseline.get('base_url','/'),set(source_files)|set(assets or {})) if render else body
         if normalized!=body:
@@ -130,6 +131,7 @@ def merge(baseline, source_files, project, assets=None, render=True):
         if d["slug"] in slugs:
             raise FactoryError("SLUG_CONFLICT", "Project chapter slug conflict")
         slugs.add(d["slug"])
+        if view_doc_id is not None and d['id']!=view_doc_id:continue
         variables = project.get("variables", {})
         if render:
             d["body"] = render_variables(d["body"], variables)
@@ -156,6 +158,9 @@ def merge(baseline, source_files, project, assets=None, render=True):
         inspect_image(data)
         files[key] = data
     removed = {d["slug"] for d in docs.values() if d["state"] == "removed"}
+    # Article reads need only this article's rendered/draft body. Full manifest
+    # hashing and whole-manual quality checks remain on validation/export paths.
+    if view_doc_id is not None:return {'documents':final},files
     for d in final:
         prose = without_code(d["body"])
         urls = re.findall(r"!?\[[^\]]*\]\(<?([^\s)>]+)", prose)

@@ -1,6 +1,7 @@
 """Bounded baseline cache for views only. Export and writes still verify bytes."""
 import copy
 import os
+import stat
 import threading
 from collections import OrderedDict
 from pathlib import Path
@@ -15,16 +16,20 @@ MAX_BYTES=128*1024*1024
 def fingerprint(storage,identifier):
     directory=safe_directory(Path(storage),'baseline/'+identifier)
     result=[]
-    for base,dirs,files in os.walk(directory,followlinks=False):
-        for name in list(dirs):
-            p=Path(base)/name
-            if p.is_symlink() or p.is_junction():raise FactoryError('SYMLINK','Linked baseline rejected')
-            if name in EXCLUDED:dirs.remove(name)
-        for name in sorted(files):
-            p=Path(base)/name
-            if p.is_symlink():raise FactoryError('SYMLINK','Linked baseline rejected')
-            info=p.stat();result.append((str(p.relative_to(directory)),info.st_size,info.st_mtime_ns,info.st_ctime_ns))
-            if len(result)>20002:raise FactoryError('SOURCE_LIMIT','Baseline exceeds view cache limits')
+    def scan(folder,prefix=''):
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                info=entry.stat(follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode) or getattr(info,'st_file_attributes',0)&getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',1024):
+                    raise FactoryError('SYMLINK','Linked baseline rejected')
+                relative=prefix+entry.name
+                if stat.S_ISDIR(info.st_mode):
+                    if entry.name not in EXCLUDED:scan(entry.path,relative+'/')
+                else:
+                    if not stat.S_ISREG(info.st_mode):raise FactoryError('SOURCE_INVALID','Only ordinary baseline files are supported')
+                    result.append((relative,info.st_size,info.st_mtime_ns,info.st_ctime_ns,info.st_ino))
+                    if len(result)>20002:raise FactoryError('SOURCE_LIMIT','Baseline exceeds view cache limits')
+    scan(directory)
     return tuple(sorted(result))
 
 def read_view_snapshot(storage,identifier):
