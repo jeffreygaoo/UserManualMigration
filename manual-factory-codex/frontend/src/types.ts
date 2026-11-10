@@ -13,6 +13,7 @@ export type Operation = {
 };
 export type Project = {
     owner: string;
+    creator_name: string;
     id: string;
     name: string;
     customer: string;

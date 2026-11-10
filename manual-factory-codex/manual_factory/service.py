@@ -97,6 +97,8 @@ class Service:
         if write and (actor.role == 'viewer' or (actor.role != 'admin' and not owner and access['access'] != 'write')):
             raise FactoryError("FORBIDDEN", "Project is read-only for this account")
         result=decode(row,'config')
+        creator=con.execute('SELECT username FROM users WHERE id=?',(row['owner'],)).fetchone()
+        result['creator_name']=creator['username'] if creator else row['owner']
         result['can_write']=actor.role!='viewer' and (actor.role=='admin' or owner or (access is not None and access['access']=='write'))
         return result
 
@@ -362,6 +364,20 @@ class Service:
                 'summary':{level:sum(i['severity']==level for i in issues) for level in ('BLOCKER','WARNING','INFO')},'issues':issues,
                 'can_export_zip':result['can_export_zip'],'can_export_docx':result['can_export_docx'],
                 'build_validation':result['build_validation'],'visual_qa':result['visual_qa']}
+
+    def rename_project(self,actor,project_id,expected,name):
+        name=name.strip()
+        if not name or len(name)>200:raise FactoryError('INPUT_INVALID','Project name must contain 1-200 characters')
+        check_secret(name)
+        with self.db.transaction() as con:
+            project=self._project(con,project_id,actor,True)
+            if project['status']=='archived':raise FactoryError('PROJECT_ARCHIVED','Restore the project before editing')
+            if project['edit_version']!=expected:raise FactoryError('REVISION_CONFLICT','Project changed; reload before saving')
+            if name!=project['name']:
+                config={**project['config'],'name':name}
+                con.execute('UPDATE projects SET name=?,config=?,edit_version=edit_version+1,updated_at=? WHERE id=?',(name,encode(config),now(),project_id))
+                audit(con,actor.id,project_id,'project.rename',project_id)
+        return self.project(actor,project_id)
 
     def archive(self,actor,project_id,expected,archived):
         with self.db.transaction() as con:

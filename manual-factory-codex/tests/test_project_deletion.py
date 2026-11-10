@@ -28,7 +28,7 @@ class ProjectDeletionTests(unittest.TestCase):
         self.request('POST',self.base+'/members',{'actor_id':'bob','access':'write'},'a')
         self.preview('c',403)
         job=self.enqueue(['zip']);self.preview(status=409)
-        plan={'confirmation':'删除项目 Project A','plan_token':'0'*64};self.delete(plan,status=409)
+        plan={'confirmation':'删除项目ProjectA','plan_token':'0'*64};self.delete(plan,status=409)
         Worker(self.settings).run_once();self.assertTrue(self.preview())
 
     def test_delete_content_deliveries_and_preserve_baseline_other_project(self):

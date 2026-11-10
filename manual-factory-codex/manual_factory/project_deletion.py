@@ -35,7 +35,7 @@ class ProjectDeletion:
         counts={table:con.execute('SELECT count(*) FROM '+table+' WHERE project_id=?',(pid,)).fetchone()[0] for table in ('overrides','assets','ai_drafts','memberships','revisions')}
         identity=dict(project=project,jobs=jobs,counts=counts,directories=directories)
         return dict(project_id=pid,name=project['name'],counts=counts,delivery_count=len(jobs),bytes=sum(d['bytes'] for d in directories),
-                    confirmation='删除项目 '+project['name'],plan_token=digest(canonical(identity)),directories=directories)
+                    confirmation='删除项目'+''.join(project['name'].split()),plan_token=digest(canonical(identity)),directories=directories)
 
     def preview(self,actor,pid):
         with self.db.read(snapshot=True) as con:return self.plan(actor,pid,con)
