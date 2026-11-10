@@ -9,3 +9,10 @@ frontend/dist/
 *.tsbuildinfo
 build/
 .local/
+
+release/
+data/
+backups/
+imports/
+secrets/
+restores/

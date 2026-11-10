@@ -41,6 +41,8 @@ class Settings:
 
     @classmethod
     def from_env(cls):
+        from .runtime_config import load_environment
+        load_environment()
         accounts = json.loads(os.environ.get("MF_ACCOUNTS", "[]"))
         return cls(storage=Path(os.environ.get("MF_STORAGE", "storage")),
             allowed_roots=tuple(Path(p) for p in json.loads(os.environ.get("MF_ALLOWED_ROOTS", "[]"))),

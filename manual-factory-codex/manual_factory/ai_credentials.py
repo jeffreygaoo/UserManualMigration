@@ -1,28 +1,37 @@
-"""Per-account secrets in Windows Credential Manager; memory-only elsewhere.
-
-Never writes credentials into the application database, configuration or backups.
-"""
+"""Per-account secrets in the selected OS or encrypted credential store."""
 import ctypes
 from ctypes import wintypes as w
 import hashlib
 import json
 import os
+from pathlib import Path
 import threading
 
 from .errors import FactoryError
 
 
 class CredentialStore:
-    def __init__(self, storage):
+    def __init__(self, storage, namespace='ai'):
         self.prefix = 'ManualFactory/AI/' + hashlib.sha256(str(storage).encode()).hexdigest()[:24] + '/'
         self.memory = {}
         self.lock = threading.Lock()
-        self.persistent = os.name == 'nt'
+        backend=os.environ.get('MF_SECRET_BACKEND','windows' if os.name=='nt' else 'memory')
+        if backend not in ('windows','encrypted','memory') or (backend=='windows' and os.name!='nt'):raise FactoryError('SECRET_BACKEND','Unsupported credential backend')
+        self.encrypted=None
+        if backend=='encrypted':
+            from .encrypted_secrets import EncryptedSecrets
+            root=Path(storage).parent if namespace=='git' else Path(storage)
+            key=os.environ.get('MF_SECRET_KEY_FILE')
+            if not key:raise FactoryError('SECRET_KEY_INVALID','External master key file is required')
+            self.encrypted=EncryptedSecrets(root,namespace,key)
+        self.persistent=backend!='memory'
+        self.storage_kind={'windows':'windows_credential_manager','encrypted':'encrypted_store','memory':'process_memory'}[backend]
 
     def _target(self, actor):
         return self.prefix + hashlib.sha256(actor.encode()).hexdigest()
 
     def read(self, actor):
+        if self.encrypted:return self.encrypted.read(hashlib.sha256(actor.encode()).hexdigest())
         with self.lock:
             if not self.persistent: return self.memory.get(actor)
             cred = ctypes.POINTER(CREDENTIAL)()
@@ -34,6 +43,7 @@ class CredentialStore:
             finally: advapi.CredFree(cred)
 
     def write(self, actor, value):
+        if self.encrypted:return self.encrypted.write(hashlib.sha256(actor.encode()).hexdigest(),value)
         with self.lock:
             if not self.persistent:
                 if value is None: self.memory.pop(actor, None)

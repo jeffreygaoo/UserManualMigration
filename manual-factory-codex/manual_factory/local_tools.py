@@ -39,6 +39,14 @@ def doctor(port=None):
 
 
 def backup(source,destination,offline=False):
+    from .runtime_lock import lease
+    source=Path(source)
+    if (source/'.runtime.lock').exists():
+        with lease(source,exclusive=True):return _backup(source,destination,offline)
+    return _backup(source,destination,offline)
+
+
+def _backup(source,destination,offline=False):
     source,destination=Path(source).absolute(),Path(destination).absolute()
     if not offline: raise FactoryError('OFFLINE_REQUIRED','Stop API, workers and export children before backup')
     if destination.exists() or destination.resolve().is_relative_to(source.resolve()):
@@ -53,7 +61,7 @@ def backup(source,destination,offline=False):
     destination.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent,prefix='backup-') as temporary:
         stage=Path(temporary)/'backup'
-        shutil.copytree(source,stage/'storage')
+        shutil.copytree(source,stage/'storage',ignore=lambda directory,names:[n for n in names if Path(directory).resolve()==source.resolve() and n in {'.runtime.lock','.maintenance','.worker-heartbeat.json'}])
         hashes=inventory(stage/'storage')
         atomic_json(stage/'backup.json',{'format':1,'files':hashes})
         stage.rename(destination)
@@ -63,7 +71,7 @@ def backup(source,destination,offline=False):
 def inventory(root):
     tree_bytes(root)
     from .storage import digest
-    return {p.relative_to(root).as_posix():digest(p.read_bytes()) for p in sorted(root.rglob('*')) if p.is_file()}
+    return {p.relative_to(root).as_posix():digest(p.read_bytes()) for p in sorted(root.rglob('*')) if p.is_file() and not (p.parent==root and p.name in {'.runtime.lock','.maintenance','.worker-heartbeat.json'})}
 
 
 def restore(source,destination,offline=False):

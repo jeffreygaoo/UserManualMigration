@@ -1,0 +1,34 @@
+name: Deployment packages
+on:
+  push:
+    branches: [codex/deployment-packages]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: manual-factory-codex
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python -m pip install httpx Pillow
+      - name: Build, initialize, export, restart, upgrade and roll back
+        run: python scripts/deployment_smoke.py --compose --work .poc/compose-release | tee compose-smoke.txt
+      - name: Container diagnostics
+        if: failure()
+        run: docker compose -f deploy/compose.yaml logs --no-color --tail 120
+      - name: Save tested image
+        run: mkdir -p release && docker save manual-manager:0.6.0 | gzip > release/ManualManager-0.6.0-image.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ManualManager-0.6.0-linux-image
+          path: |
+            manual-factory-codex/release/ManualManager-0.6.0-image.tar.gz
+            manual-factory-codex/compose-smoke.txt
+          retention-days: 14

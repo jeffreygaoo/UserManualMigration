@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "mode": "server",
+  "host": "0.0.0.0",
+  "port": 8000,
+  "storage": "/data",
+  "backups": "/backups",
+  "allowed_roots": ["/imports"],
+  "node": "/usr/local/bin/node",
+  "node_packages": "/opt/node_modules",
+  "git": "/usr/bin/git",
+  "git_hosts": ["github.com"],
+  "secret_backend": "encrypted",
+  "key_file": "/run/secrets/master_key"
+}
