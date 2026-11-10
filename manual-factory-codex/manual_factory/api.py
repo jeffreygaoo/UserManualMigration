@@ -28,6 +28,9 @@ class BodyLimitMiddleware:
 
     async def __call__(self,scope,receive,send):
         if scope['type']!='http': return await self.app(scope,receive,send)
+        # ZIP route authenticates first, then streams into a bounded disk file.
+        if scope.get('path')=='/api/v1/sources/import/zip' and scope.get('method')=='POST':
+            return await self.app(scope,receive,send)
         # Bound actual streamed bytes, not just an untrusted Content-Length header.
         messages=[]; size=0
         while True:
@@ -56,7 +59,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.0',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.1',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
@@ -283,6 +286,23 @@ def create_app(settings=None):
     @router.post('/sources/import/local',status_code=201)
     def import_local(body:s.LocalImport,actor:Actor)->dict[str,Any]:
         return service.import_source(actor,body.display_name,'local',{'directory':body.directory})
+
+    @router.post('/sources/import/zip',status_code=201,openapi_extra={'requestBody':{'required':True,'content':{'application/zip':{'schema':{'type':'string','format':'binary'}}}}})
+    async def import_zip(request:Request,actor:Actor,display_name:s.Name)->dict[str,Any]:
+        import tempfile
+        from starlette.concurrency import run_in_threadpool
+        from .zip_import import MAX_UPLOAD
+        service.require_role(actor,'admin')
+        if request.headers.get('content-type','').split(';')[0] not in ('application/zip','application/octet-stream'):
+            raise FactoryError('ARCHIVE_INVALID','Upload a ZIP file')
+        # Reserve before receiving; release and remove partial uploads on errors/disconnect.
+        with service.capacity.reserve(MAX_UPLOAD),tempfile.TemporaryFile(dir=settings.storage) as stream:
+            size=0
+            async for chunk in request.stream():
+                size+=len(chunk)
+                if size>MAX_UPLOAD:raise FactoryError('ZIP_UPLOAD_LIMIT','ZIP upload exceeds 64 MiB')
+                await run_in_threadpool(stream.write,chunk)
+            return await run_in_threadpool(service.import_zip,actor,display_name,stream)
 
     @router.post('/sources/import/git',status_code=201)
     def import_git(body:s.GitImport,actor:Actor)->dict[str,Any]:

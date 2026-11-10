@@ -30,7 +30,13 @@ def exercise(url,password,source):
         response=client.request(method,'/api/v1'+path,json=body)
         response.raise_for_status();return response.json()
     request('POST','/auth/login',{'username':'systemuser','password':password})
-    baseline=request('POST','/sources/import/local',{'display_name':'Release smoke fixture','directory':str(source)})
+    directory=Path(source) if Path(source).exists() else ROOT/'imports/fixture'
+    stream=io.BytesIO()
+    with zipfile.ZipFile(stream,'w',zipfile.ZIP_DEFLATED) as archive:
+        for path in directory.rglob('*'):
+            if path.is_file():archive.write(path,'manual/'+path.relative_to(directory).as_posix())
+    response=client.post('/api/v1/sources/import/zip',params={'display_name':'Release smoke fixture'},content=stream.getvalue(),headers={'Content-Type':'application/zip'})
+    response.raise_for_status();baseline=response.json();assert baseline['source_type']=='zip'
     project=request('POST','/projects',{'name':'Release smoke','baseline_id':baseline['baseline_id']})
     job=request('POST','/projects/'+project['id']+'/exports',{'expected_revision':1,'outputs':['zip','docx']})
     deadline=time.monotonic()+90
@@ -116,8 +122,8 @@ def container(work):
         assert fake.encode() not in (ROOT/'data/credentials.sqlite3').read_bytes()
         manage('backup')
         pointer=json.loads((ROOT/'backups/latest-upgrade.json').read_text())['backup']
-        manage('upgrade','manual-manager:0.6.0')
-        manage('rollback',pointer,'manual-manager:0.6.0')
+        manage('upgrade','manual-manager:0.6.1')
+        manage('rollback',pointer,'manual-manager:0.6.1')
         response=client.get('/api/v1/projects');response.raise_for_status();assert any(p['id']==pid for p in response.json())
         response=client.get('/api/v1/ai/config');response.raise_for_status();assert response.json()['configured']
         print(json.dumps(dict(platform='linux-compose',startup=True,exports=['zip','docx'],encrypted_restart=True,backup=True,upgrade=True,rollback=True,cookie_restart=True)))

@@ -131,6 +131,16 @@ class Service:
             server=self.git_servers.resolve(reference['repository_url'])
             baseline = import_git(reference['repository_url'], reference['ref'], self.settings.storage,
                                   self.git_servers.allowed_hosts(), self.settings.git,credential=credential,ca_pem=server['ca_pem'])
+        return self._register_source(actor,name,kind,reference,baseline)
+
+    def import_zip(self,actor,name,stream):
+        self.require_role(actor,'admin')
+        from .zip_import import import_zip
+        with self.capacity.reserve(1024**3):
+            baseline=import_zip(stream,self.settings.storage)
+            return self._register_source(actor,name,'zip',{'archive_sha256':baseline['provenance']['resolved_revision']},baseline)
+
+    def _register_source(self,actor,name,kind,reference,baseline):
         self.capacity.check()
         with self.db.transaction() as con:
             existing = con.execute('SELECT source_id FROM baselines WHERE id=?', (baseline['id'],)).fetchone()

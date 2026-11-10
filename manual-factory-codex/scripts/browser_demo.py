@@ -17,7 +17,7 @@ p.add_argument('--node',required=True)
 p.add_argument('--node-packages',required=True)
 p.add_argument('--playwright-module',required=True)
 p.add_argument('--base-url',choices=['/','/help/'],default='/')
-p.add_argument('--scenario',choices=['workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements','private-git','git-servers','delivery-deletion','reference-risks','article-search','source-search','platform-settings','performance','users','project-deletion','cookie-session','project-details','external-links','link-return'],default='workbench')
+p.add_argument('--scenario',choices=['zip-import','workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements','private-git','git-servers','delivery-deletion','reference-risks','article-search','source-search','platform-settings','performance','users','project-deletion','cookie-session','project-details','external-links','link-return'],default='workbench')
 a=p.parse_args()
 if a.work.exists(): raise SystemExit('Choose a new browser-test work directory')
 a.work=a.work.resolve(); source=fixture(a.work/'source')
@@ -30,6 +30,11 @@ if a.scenario=='scope-replace':
     folder.mkdir()
     (folder/'child.md').write_text('---\ntitle: "Nested child"\nslug: /nested-child\n---\n\nstandard child text standard.\n',encoding='utf-8')
     (folder/'other.md').write_text('---\ntitle: "Nested other"\nslug: /nested-other\n---\n\nOther nested text.\n',encoding='utf-8')
+if a.scenario=='zip-import':
+    import zipfile
+    with zipfile.ZipFile(a.work/'upload.zip','w',zipfile.ZIP_DEFLATED) as archive:
+        for file in source.rglob('*'):
+            if file.is_file():archive.write(file,'manual/'+file.relative_to(source).as_posix())
 replacement=a.work/'replacement.png'; replacement.write_bytes(png('#46745a'))
 if a.scenario in ('asset-gallery','image-library'):
     from PIL import Image

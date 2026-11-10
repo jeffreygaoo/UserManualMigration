@@ -1,4 +1,8 @@
 const messages: Record<string, string> = {
+    ZIP_UPLOAD_LIMIT:'ZIP 文件不能超过 64 MiB，请移除 node_modules、build 等生成目录后重新压缩。',
+    ZIP_PROJECT_ROOT:'未找到唯一的完整 Docusaurus 工程。请将 package.json、docusaurus.config 和 docs 等一起打包，可保留一层外目录。',
+    ARCHIVE_INVALID:'ZIP 已损坏、加密或包含重复路径、特殊文件，请重新打包。',PATH_ESCAPE:'ZIP 中含有不安全的文件路径，已拒绝导入。',
+    SOURCE_LIMIT:'工程文件数量或展开大小超过限制，请移除依赖和构建目录。',
     MAINTENANCE:'系统正在升级或备份，暂时不能保存或创建任务，请稍后重试。',
     JOB_BUSY:'项目仍有排队或运行中的交付任务，请等待任务结束后再操作。',
     LINK_PREFIX_INVALID:'前缀需为有效外部网址，可包含目录路径，但不能包含查询参数或锚点。',LINK_NO_MATCH:'选中的引用没有匹配该前缀，或替换后网址未变化，请调整前缀和选择范围。',
@@ -67,6 +71,19 @@ export class Api {
     }
     async get<T>(path: string) { return (await this.raw(path)).json() as Promise<T>; }
     async send<T>(path: string, method: string, data: unknown) { return (await this.raw(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })).json() as Promise<T>; }
+    uploadZip<T>(name:string,file:File,onProgress:(percent:number)=>void):Promise<T>{
+        return new Promise((resolve,reject)=>{
+            const xhr=new XMLHttpRequest();xhr.open('POST','/api/v1/sources/import/zip?display_name='+encodeURIComponent(name));
+            xhr.setRequestHeader('Content-Type','application/zip');xhr.setRequestHeader('X-Requested-With','ManualFactory');xhr.timeout=300000;
+            xhr.upload.onprogress=e=>{if(e.lengthComputable)onProgress(Math.round(e.loaded/e.total*100));};
+            xhr.onerror=()=>reject(new ApiError('NETWORK_ERROR',0,'上传连接中断，请检查网络后重试。'));
+            xhr.ontimeout=()=>reject(new ApiError('UPLOAD_TIMEOUT',0,'上传或校验超时，请稍后检查基线列表后再重试。'));
+            xhr.onload=()=>{let data;try{data=JSON.parse(xhr.responseText);}catch{reject(new ApiError('HTTP_ERROR',xhr.status,'上传失败，请检查服务器上传大小限制。'));return;}
+                if(xhr.status>=200&&xhr.status<300)resolve(data as T);
+                else{if(xhr.status===401)window.dispatchEvent(new Event('session-expired'));reject(new ApiError(data?.error?.code||'HTTP_ERROR',xhr.status,data?.error?.message));}
+            };xhr.send(file);
+        });
+    }
     async stream<T>(path:string,data:unknown,onEvent:(event:{type:string;text?:string;segment?:number;segments?:number})=>void,signal:AbortSignal):Promise<T>{
         const response=await this.raw(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
         if(!response.body)throw new ApiError('AI_NETWORK',0,'无法读取生成结果。');
