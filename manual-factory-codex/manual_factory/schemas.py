@@ -234,6 +234,24 @@ class AssetUpload(ProjectImageUpload):
     resource: Annotated[str, Field(min_length=1, max_length=500)]
 
 
+class UserLogin(Input):
+    username: Annotated[str,Field(min_length=1,max_length=64)]
+    password: Annotated[str,Field(min_length=1,max_length=256,repr=False)]
+
+class UserCreate(UserLogin):
+    role: Literal['admin','editor','viewer'] = 'editor'
+
+class UserUpdate(Input):
+    expected_version: Annotated[int,Field(ge=1)]
+    role: Literal['admin','editor','viewer']
+    active: bool
+
+class UserPassword(Input):
+    password: Annotated[str,Field(min_length=10,max_length=256,repr=False)]
+
+class OwnPassword(UserPassword):
+    current_password: Annotated[str,Field(min_length=1,max_length=256,repr=False)]
+
 class PlatformAsset(Input):
     format: Literal['png','svg','ico']
     data: Annotated[str,Field(max_length=1400000)]

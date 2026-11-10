@@ -32,6 +32,8 @@ class Service:
     def __init__(self, settings):
         self.settings = settings
         self.db = Database(settings.storage)
+        from .users import Users
+        self.users=Users(self)
         self.capacity = Capacity(settings)
         from .ai_writing import AIWriting
         self.ai = AIWriting(settings.storage,settings.ai_hosts)
@@ -275,7 +277,8 @@ class Service:
 
     def grant(self, actor, project_id, target, access):
         self.require_role(actor,'admin')
-        if target not in {p.id for _,p in self.settings.accounts}: raise FactoryError('ACTOR_UNKNOWN','Account not configured')
+        with self.db.read() as con:
+            if not con.execute('SELECT 1 FROM users WHERE id=? AND active=1',(target,)).fetchone():raise FactoryError('ACTOR_UNKNOWN','Account not configured or disabled')
         with self.db.transaction() as con:
             self._project(con,project_id,actor,True)
             con.execute('INSERT INTO memberships VALUES(?,?,?) ON CONFLICT(project_id,actor) DO UPDATE SET access=excluded.access', (project_id,target,access))
