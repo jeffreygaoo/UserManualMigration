@@ -326,6 +326,10 @@ def create_app(settings=None):
         from .project_deletion import ProjectDeletion
         return ProjectDeletion(service).delete(actor,project_id,body.confirmation,body.plan_token)
 
+    @router.put('/projects/{project_id}/name')
+    def rename_project(project_id:ProjectId,body:s.ProjectRename,actor:Actor)->s.ProjectResponse:
+        return service.rename_project(actor,project_id,body.expected_revision,body.name)
+
     @router.put('/projects/{project_id}/archive')
     def archive(project_id:ProjectId,body:s.Archive,actor:Actor)->s.ProjectResponse:
         return service.archive(actor,project_id,body.expected_revision,body.archived)

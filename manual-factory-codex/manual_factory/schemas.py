@@ -320,6 +320,7 @@ class ProjectConfig(BaseModel):
 class ProjectResponse(BaseModel):
     id: str
     owner: str
+    creator_name: str
     baseline_id: str
     name: str
     customer: str
@@ -368,3 +369,7 @@ class DocumentResponse(BaseModel):
 class ProjectDeletion(Input):
     confirmation: Annotated[str,Field(max_length=250)]
     plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]
+
+class ProjectRename(Input):
+    name: Name
+    expected_revision: Annotated[int,Field(ge=1)]
