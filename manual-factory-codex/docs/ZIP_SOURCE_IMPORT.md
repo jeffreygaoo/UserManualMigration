@@ -13,3 +13,5 @@
 如果服务器前有 Nginx 等代理，需要同时允许 64 MiB 请求体并为校验保留足够超时，例如 Nginx 配置 client_max_body_size 64m 和 proxy_read_timeout 300s；否则请求可能在到达应用前被代理拒绝。
 
 验证命令：运行 tests.test_zip_import；配置 FACTORY_TEST_NODE 与 FACTORY_TEST_PACKAGES 后执行包含实际 ZIP/Word 导出的测试。浏览器用 scripts/browser_demo.py --scenario zip-import。部署 smoke 也通过上传 ZIP 创建基线，覆盖 Windows 与 Linux Compose 的真实运行环境。
+
+0.6.1 验证结果：后端 258 项、前端 17 项、ZIP 上传浏览器 5 项通过。Windows 发布包验证实际上传、双格式导出、维护、备份与回退；Linux Compose 完成相同上传导入、导出、重启、升级与回退验证，见 [运行记录](https://github.com/jeffreygaoo/UserManualMigration/actions/runs/42796357771)。Windows 安装器沿用 0.6.0 的交互，此次未增加安装进度条。
