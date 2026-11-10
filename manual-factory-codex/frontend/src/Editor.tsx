@@ -23,7 +23,7 @@ export default function Editor({ api, projectId, onBack }: {
     projectId: string;
     onBack: () => void;
 }) {
-    const [project, setProject] = useState<Project | null>(null), [tree, setTree] = useState<Tree | null>(null), [manifest, setManifest] = useState<Manifest | null>(null), [catalog, setCatalog] = useState<ImageAsset[]>([]);
+    const [project, setProject] = useState<Project | null>(null), [tree, setTree] = useState<Tree | null>(null), [manifest, setManifest] = useState<Pick<Manifest,'id'|'base_url'|'package'> | null>(null), [catalog, setCatalog] = useState<ImageAsset[]>([]);
     const [selected, setSelected] = useState<Chapter | null>(null), [data, setData] = useState<DocumentData | null>(null), [raw, setRaw] = useState(''), [loading, setLoading] = useState(true), [docLoading, setDocLoading] = useState(false), [error, setError] = useState('');
     const [dirty, setDirty] = useState(false), [status, setStatus] = useState('已保存'), [pending, setPending] = useState(false), [mode, setMode] = useState('edit'), [sourceEnabled, setSourceEnabled] = useState(false), [editFormat,setEditFormat] = useState<'visual'|'source'>('visual'), [query, setQuery] = useState(''), [filter, setFilter] = useState('all');
     const [dialog, setDialog] = useState(''), [variables, setVariables] = useState<{
@@ -52,12 +52,22 @@ export default function Editor({ api, projectId, onBack }: {
     const openBodyImage=(resource:string,standard=false)=>{const asset=catalog.find(a=>a.resource===resource);if(asset)setBodyImage({asset,standard});else setError('当前项目中找不到这张图片。');};
     const applyProject = (p: Project) => { projectRef.current = p; setProject(p); };
     const writable = !!project?.can_write && project.status !== 'archived';
-    useEffect(() => { alive.current = true; let valid = true; Promise.all([api.get<Project>(`/projects/${projectId}`), api.get<Tree>(`/projects/${projectId}/tree`), api.get<ImageAsset[]>(`/projects/${projectId}/assets/catalog`)]).then(async ([p, t, a]) => { if (!valid)
-        return; applyProject(p); setTree(t); setCatalog(a); const m = await api.get<Manifest>(`/baselines/${p.baseline_id}`); if (valid)
-        setManifest(m); const first = t.modules.flatMap(m => m.documents).find(d => d.state !== 'removed'); if (valid && first)
-        await loadChapter(first); }).catch(e => { if (valid)
-        setError(e.message); }).finally(() => { if (valid)
-        setLoading(false); }); return () => { valid = false; alive.current = false;picker.current?.(null);picker.current=null; Object.values(cache.current).forEach(v => URL.revokeObjectURL(v.url)); }; }, [api, projectId]);
+    useEffect(() => {
+        alive.current=true;let valid=true;
+        const metadata=api.get<Project>(`/projects/${projectId}`).then(async p=>{
+            if(!valid)return;applyProject(p);
+            const m=await api.get<Pick<Manifest,'id'|'base_url'|'package'>>(`/baselines/${p.baseline_id}/summary`);
+            if(valid)setManifest(m);
+        });
+        void api.get<ImageAsset[]>(`/projects/${projectId}/assets/catalog`).then(a=>{if(valid)setCatalog(a);}).catch(e=>{if(valid)setError(e.message);});
+        const directory=api.get<Tree>(`/projects/${projectId}/tree`).then(t=>{if(valid)setTree(t);return t;});
+        void Promise.all([metadata,directory]).then(async ([,t])=>{
+            if(!valid)return;setLoading(false);
+            const first=t.modules.flatMap(m=>m.documents).find(d=>d.state!=='removed');
+            if(first)await loadChapter(first);
+        }).catch(e=>{if(valid)setError(e.message);}).finally(()=>{if(valid)setLoading(false);});
+        return()=>{valid=false;alive.current=false;picker.current?.(null);picker.current=null;Object.values(cache.current).forEach(v=>URL.revokeObjectURL(v.url));};
+    },[api,projectId]);
     async function loadChapter(chapter: Chapter) {
         const epoch = ++loadEpoch.current;
         setDocLoading(true);

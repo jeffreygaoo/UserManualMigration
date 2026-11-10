@@ -215,6 +215,11 @@ def create_app(settings=None):
     @router.get('/baselines')
     def baselines(actor:Actor)->list[dict[str,Any]]: return service.baselines(actor)
 
+    @router.get('/baselines/{baseline_id}/summary')
+    def baseline_summary(baseline_id:BaseId,actor:Actor)->dict[str,Any]:
+        manifest=service.baselines(actor,baseline_id)
+        return {key:manifest.get(key) for key in ('id','base_url','package')}
+
     @router.get('/baselines/{baseline_id}')
     def baseline(baseline_id:BaseId,actor:Actor)->dict[str,Any]: return service.baselines(actor,baseline_id)
 
