@@ -117,11 +117,11 @@ class TemplateManager:
 
     def list(self,actor):
         result=[]
-        for directory in sorted(ROOT.iterdir()):
-            if not directory.is_dir() or not re.fullmatch(r'manual-zh-v[1-9][0-9]*',directory.name):continue
-            identity,data=self.resolve(directory.name)
-            result.append(dict(id=identity['id'],identity=identity,name='内置中文手册',family='builtin',version=int(directory.name.rsplit('v',1)[1]),
-                builtin=True,active=True,settings=describe(data),parent_id=None,created_at=None))
+        # Keep immutable storage identities for frozen deliveries. The public
+        # built-in series restarts at version 1 using the former v3 bytes.
+        identity,data=self.resolve(CURRENT)
+        result.append(dict(id=identity['id'],identity=identity,name='内置中文手册',family='builtin',version=1,
+            builtin=True,active=True,settings=describe(data),parent_id=None,created_at=None))
         with self.db.read() as con:
             for row in con.execute('SELECT * FROM word_template_versions ORDER BY created_at,id'):
                 item={k:row[k] for k in ('id','family','version','name','parent_id','created_at','created_by','active')}
@@ -147,6 +147,8 @@ class TemplateManager:
             with self.db.transaction() as con:
                 parent=values.get('parent_id');family=identifier('wf');version=1
                 if parent:
+                    if parent.startswith('manual-') and parent!=CURRENT:
+                        raise FactoryError('WORD_TEMPLATE_ARCHIVED','This historical built-in template is no longer selectable')
                     self.resolve(parent,con)
                     previous=con.execute('SELECT family FROM word_template_versions WHERE id=?',(parent,)).fetchone()
                     if previous:
