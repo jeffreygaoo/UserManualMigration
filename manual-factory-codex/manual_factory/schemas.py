@@ -373,3 +373,10 @@ class ProjectDeletion(Input):
 class ProjectRename(Input):
     name: Name
     expected_revision: Annotated[int,Field(ge=1)]
+
+class ExternalLinkPreview(Versioned):
+    occurrence_ids: Annotated[list[Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]],Field(min_length=1,max_length=2000)]
+    new_url: Annotated[str,Field(min_length=1,max_length=2000)]
+
+class ExternalLinkApply(ExternalLinkPreview):
+    plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]

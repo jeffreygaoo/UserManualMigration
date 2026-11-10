@@ -55,7 +55,7 @@ def create_app(settings=None):
     async def domain_error(request,exc):
         status={'UNAUTHORIZED':401,'FORBIDDEN':403,'NOT_FOUND':404,'REVISION_CONFLICT':409,
                 'JOB_BUSY':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
-                'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,'LOGIN_RATE_LIMIT':429,'USER_EXISTS':409,'USER_PROTECTED':403,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
+                'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,'LOGIN_RATE_LIMIT':429,'USER_EXISTS':409,'USER_PROTECTED':403,'LINK_STALE':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
         return JSONResponse({'error':exc.as_dict()},status_code=status)
 
     @app.exception_handler(RequestValidationError)
@@ -325,6 +325,21 @@ def create_app(settings=None):
     def project_delete(project_id:ProjectId,body:s.ProjectDeletion,actor:Actor)->dict[str,Any]:
         from .project_deletion import ProjectDeletion
         return ProjectDeletion(service).delete(actor,project_id,body.confirmation,body.plan_token)
+
+    @router.get('/projects/{project_id}/external-links')
+    def external_links(project_id:ProjectId,actor:Actor,include_removed:bool=False)->dict[str,Any]:
+        from .external_links import ExternalLinks
+        return ExternalLinks(service).scan(actor,project_id,include_removed)[0]
+
+    @router.post('/projects/{project_id}/external-links/preview')
+    def external_link_preview(project_id:ProjectId,body:s.ExternalLinkPreview,actor:Actor)->dict[str,Any]:
+        from .external_links import ExternalLinks
+        return ExternalLinks(service).preview(actor,project_id,body.expected_revision,body.occurrence_ids,body.new_url)[0]
+
+    @router.post('/projects/{project_id}/external-links/apply')
+    def external_link_apply(project_id:ProjectId,body:s.ExternalLinkApply,actor:Actor)->s.ProjectResponse:
+        from .external_links import ExternalLinks
+        return ExternalLinks(service).apply(actor,project_id,body.expected_revision,body.occurrence_ids,body.new_url,body.plan_token)
 
     @router.put('/projects/{project_id}/name')
     def rename_project(project_id:ProjectId,body:s.ProjectRename,actor:Actor)->s.ProjectResponse:
