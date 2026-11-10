@@ -481,7 +481,7 @@ class Service:
     def asset_preview(self,actor,project_id,image_id,standard=False,full=False,thumbnail=False,if_none_match=None,compact=False):
         from .preview_cache import image_cache
         from PIL import Image,__version__ as pillow_version
-        if full and (thumbnail or compact):raise FactoryError('INPUT_INVALID','Choose thumbnail or full preview')
+        if full and thumbnail:raise FactoryError('INPUT_INVALID','Choose thumbnail or full preview')
         with self.db.read(snapshot=True) as con:
             project=self._project(con,project_id,actor)
             record=next((r for r in self._asset_catalog(con,project) if r['id']==image_id),None)
@@ -495,8 +495,8 @@ class Service:
                 if digest(data)!=expected:raise FactoryError('ASSET_CHANGED','Image checksum mismatch')
             else:
                 data=read_snapshot_file(self.settings.storage,project['baseline_id'],record['resource'],expected)
-        variant='full' if full else 'thumbnail' if thumbnail else 'compact' if compact else 'preview'
-        etag='"'+digest((expected+'|preview-v2|'+pillow_version+'|'+variant).encode())+'"'
+        variant='full-compact' if full and compact else 'full' if full else 'thumbnail' if thumbnail else 'compact' if compact else 'preview'
+        etag='"'+digest((expected+'|preview-v3|'+pillow_version+'|'+variant).encode())+'"'
         mime='image/webp' if thumbnail or compact else 'image/png'
         # Authorize and validate the current source before either cache or 304.
         if if_none_match and any(tag.strip().removeprefix('W/')==etag or tag.strip()=='*' for tag in if_none_match.split(',')):
@@ -509,7 +509,7 @@ class Service:
                     elif not full:image.thumbnail((1600,1600))
                     output=io.BytesIO()
                     with image.convert('RGBA') as raster:
-                        if thumbnail or compact:raster.save(output,format='WEBP',lossless=True,method=2)
+                        if thumbnail or compact:raster.save(output,format='WEBP',lossless=True,method=2,exact=True)
                         else:raster.save(output,format='PNG')
                     return output.getvalue()
             except Exception:raise FactoryError('ASSET_INVALID','Image preview could not be generated') from None
