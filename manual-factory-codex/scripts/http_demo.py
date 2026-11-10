@@ -48,7 +48,7 @@ try:
         service=Service(Settings(a.work/'storage',accounts=((token,Principal('demo-admin','admin')),)))
         service.users.reset(Principal('demo-admin','admin'),'demo-admin',password)
         response=client.post('/api/v1/auth/login',json={'username':'demo-admin','password':password});response.raise_for_status()
-        client.headers['Authorization']='Bearer '+response.json()['token']
+        client.headers['Authorization']='Bearer '+response.cookies.get('manual_factory_session')
         def call(method,path,data=None,expected=200):
             response=client.request(method,'/api/v1'+path,json=data)
             if response.status_code!=expected: raise RuntimeError('API '+path+' failed: '+str(response.status_code))

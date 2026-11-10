@@ -34,7 +34,7 @@ class ApiTests(unittest.TestCase):
             node=Path(os.environ['FACTORY_TEST_NODE']) if os.environ.get('FACTORY_TEST_NODE') else None,
             node_packages=Path(os.environ['FACTORY_TEST_PACKAGES']) if os.environ.get('FACTORY_TEST_PACKAGES') else None)
         self.app=create_app(self.settings)
-        self.client=TestClient(self.app)
+        self.client=TestClient(self.app,headers={"X-Requested-With":"ManualFactory"})
         self.service=self.app.state.service
         # Synthetic fixture tokens are real database sessions, not startup credentials.
         import hashlib
@@ -514,7 +514,7 @@ class ApiTests(unittest.TestCase):
 
     def test_me_returns_no_credential(self):
         result=self.request('GET','/me')
-        self.assertEqual(result,{'id':'alice','role':'editor'})
+        self.assertEqual(result,{'id':'alice','role':'editor','username':'alice','protected':False})
 
     def test_edit_draft_preserves_variables(self):
         self.service.mutate(self.alice,self.pid,1,'variables',{'PLATFORM':'Customer Platform'})  # Legacy data compatibility

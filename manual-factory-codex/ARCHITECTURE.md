@@ -212,3 +212,5 @@ V1 推荐保留 Markdown/MDX 源与解析 AST 的双重表示：源码导出优�
 账号登录：仅使用密码登录签发的8小时数据库会话，MF_ACCOUNTS 仅保留历史身份登记用途。users.is_system 标识内置 systemuser，所有账户变更路径拒绝修改此身份；密码通过本机交互初始化一次，不提供远程初始化或修改接口。
 
 项目删除通过 projects.status=deleted 保留身份与审计归属，统一项目授权入口拒绝访问，列表过滤已删除项目。project_deletions 持久化交付目录清理队列；先提交逻辑删除，再安全清理文件，worker重试未完成清理。
+
+浏览器认证采用HttpOnly/SameSite=Strict Cookie，HTTPS时Secure；/me返回当前身份供启动恢复，登录响应不暴露令牌。写请求校验Origin/Fetch Metadata，无Origin的Cookie写请求要求应用自定义头。数据库会话摘要、有效期与逐请求用户状态校验沿用原实现。

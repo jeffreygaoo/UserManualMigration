@@ -2,12 +2,12 @@
 import secrets
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, Path as ApiPath, Request
+from fastapi import APIRouter, Depends, FastAPI, Path as ApiPath, Request, Response as CookieResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials, APIKeyCookie
 
 from .errors import FactoryError
 from .service import Service
@@ -75,10 +75,30 @@ def create_app(settings=None):
     async def unexpected_error(request,exc):
         return JSONResponse({'error':{'code':'INTERNAL_ERROR','message':'An unexpected server error occurred'}},status_code=500)
 
+    cookie_name='manual_factory_session'
+
+    @app.middleware('http')
+    async def session_security(request,call_next):
+        if request.url.path.startswith('/api/v1') and request.method not in ('GET','HEAD','OPTIONS'):
+            origin=request.headers.get('origin')
+            expected=str(request.base_url).rstrip('/')
+            bearer_request=request.headers.get('authorization','').lower().startswith('bearer ')
+            if (origin and origin!=expected) or request.headers.get('sec-fetch-site')=='cross-site' or (not origin and not bearer_request and request.headers.get('x-requested-with')!='ManualFactory'):
+                return JSONResponse({'error':{'code':'FORBIDDEN','message':'Same-origin requests are required'}},status_code=403)
+        response=await call_next(request)
+        if request.url.path.startswith('/api/v1'):
+            response.headers['Cache-Control']='no-store'
+            if response.status_code==401:
+                response.delete_cookie(cookie_name,path='/api/v1',httponly=True,samesite='strict',secure=request.url.scheme=='https')
+        return response
+
     bearer=HTTPBearer(auto_error=False)
-    def current_actor(credentials:Annotated[HTTPAuthorizationCredentials|None,Depends(bearer)]):
-        token=credentials.credentials if credentials and credentials.scheme.lower()=='bearer' else ''
-        return service.users.authenticate(token)
+    cookie_security=APIKeyCookie(name=cookie_name,auto_error=False)
+    def session_token(request,credentials):
+        return credentials.credentials if credentials and credentials.scheme.lower()=='bearer' else request.cookies.get(cookie_name,'')
+
+    def current_actor(request:Request,credentials:Annotated[HTTPAuthorizationCredentials|None,Depends(bearer)],_cookie:Annotated[str|None,Depends(cookie_security)]):
+        return service.users.authenticate(session_token(request,credentials))
 
     Actor=Annotated[Principal,Depends(current_actor)]
     router=APIRouter(prefix='/api/v1',responses={code:{'model':s.ErrorResponse} for code in (400,401,403,404,409,410,422,429,507)})
@@ -87,14 +107,23 @@ def create_app(settings=None):
     def health()->dict[str,str]: return {'status':'ok','phase':'1'}
 
     @router.get('/me')
-    def me(actor:Actor)->dict[str,str]: return {'id':actor.id,'role':actor.role}
+    def me(actor:Actor)->dict[str,Any]:
+        with service.db.read() as con:
+            row=con.execute('SELECT username,is_system FROM users WHERE id=?',(actor.id,)).fetchone()
+        return {'id':actor.id,'role':actor.role,'username':row['username'],'protected':bool(row['is_system'])}
 
     @router.post('/auth/login')
-    def login(body:s.UserLogin)->dict[str,Any]:return service.users.login(body.username,body.password)
+    def login(body:s.UserLogin,request:Request,response:CookieResponse)->dict[str,Any]:
+        result=service.users.login(body.username,body.password)
+        if request.cookies.get(cookie_name):service.users.logout(request.cookies[cookie_name])
+        response.set_cookie(cookie_name,result.pop('token'),max_age=result['expires_in'],path='/api/v1',httponly=True,samesite='strict',secure=request.url.scheme=='https')
+        return result
 
     @router.post('/auth/logout')
-    def logout(actor:Actor,credentials:Annotated[HTTPAuthorizationCredentials|None,Depends(bearer)])->dict[str,Any]:
-        return service.users.logout(credentials.credentials if credentials else '')
+    def logout(request:Request,response:CookieResponse,credentials:Annotated[HTTPAuthorizationCredentials|None,Depends(bearer)])->dict[str,Any]:
+        result=service.users.logout(session_token(request,credentials))
+        response.delete_cookie(cookie_name,path='/api/v1',httponly=True,samesite='strict',secure=request.url.scheme=='https')
+        return result
 
     @router.put('/me/password')
     def own_password(body:s.OwnPassword,actor:Actor)->dict[str,Any]:

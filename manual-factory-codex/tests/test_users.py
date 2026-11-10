@@ -8,7 +8,7 @@ class UserTests(unittest.TestCase):
     def create(self,name='colleague',role='editor'):
         return self.request('POST','/users',{'username':name,'password':'Example-password-123','role':role},'a',201)
     def login(self,name='colleague',password='Example-password-123',status=200):
-        result=self.client.post('/api/v1/auth/login',json={'username':name,'password':password});self.assertEqual(result.status_code,status,result.text);return result.json()
+        result=self.client.post('/api/v1/auth/login',json={'username':name,'password':password});self.assertEqual(result.status_code,status,result.text);return {**result.json(),**({'token':result.cookies.get('manual_factory_session')} if result.status_code==200 else {})}
     def call(self,token,path,method='GET',body=None,status=200):
         result=self.client.request(method,'/api/v1'+path,json=body,headers={'Authorization':'Bearer '+token});self.assertEqual(result.status_code,status,result.text);return result.json()
     def test_login_project_isolation_members_and_disable(self):
