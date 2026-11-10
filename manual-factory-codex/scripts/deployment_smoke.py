@@ -35,8 +35,18 @@ def exercise(url,password,source):
     with zipfile.ZipFile(stream,'w',zipfile.ZIP_DEFLATED) as archive:
         for path in directory.rglob('*'):
             if path.is_file():archive.write(path,'manual/'+path.relative_to(directory).as_posix())
-    response=client.post('/api/v1/sources/import/zip',params={'display_name':'Release smoke fixture'},content=stream.getvalue(),headers={'Content-Type':'application/zip'})
-    response.raise_for_status();baseline=response.json();assert baseline['source_type']=='zip'
+    capabilities=request('GET','/runtime/capabilities')
+    if capabilities['deployment_mode']=='windows':
+        assert capabilities['source_import_methods']==['local','git']
+        denied=client.post('/api/v1/sources/import/zip',params={'display_name':'Blocked ZIP'},content=stream.getvalue(),headers={'Content-Type':'application/zip'})
+        assert denied.status_code==403 and denied.json()['error']['code']=='IMPORT_METHOD_DISABLED'
+        baseline=request('POST','/sources/import/local',{'display_name':'Release smoke fixture','directory':str(source)})
+    else:
+        assert capabilities['deployment_mode']=='server' and capabilities['source_import_methods']==['zip','git']
+        denied=client.post('/api/v1/sources/import/local',json={'display_name':'Blocked local','directory':str(source)})
+        assert denied.status_code==403 and denied.json()['error']['code']=='IMPORT_METHOD_DISABLED'
+        response=client.post('/api/v1/sources/import/zip',params={'display_name':'Release smoke fixture'},content=stream.getvalue(),headers={'Content-Type':'application/zip'})
+        response.raise_for_status();baseline=response.json();assert baseline['source_type']=='zip'
     project=request('POST','/projects',{'name':'Release smoke','baseline_id':baseline['baseline_id']})
     job=request('POST','/projects/'+project['id']+'/exports',{'expected_revision':1,'outputs':['zip','docx']})
     deadline=time.monotonic()+90
@@ -122,8 +132,8 @@ def container(work):
         assert fake.encode() not in (ROOT/'data/credentials.sqlite3').read_bytes()
         manage('backup')
         pointer=json.loads((ROOT/'backups/latest-upgrade.json').read_text())['backup']
-        manage('upgrade','manual-manager:0.6.1')
-        manage('rollback',pointer,'manual-manager:0.6.1')
+        manage('upgrade','manual-manager:0.6.2')
+        manage('rollback',pointer,'manual-manager:0.6.2')
         response=client.get('/api/v1/projects');response.raise_for_status();assert any(p['id']==pid for p in response.json())
         response=client.get('/api/v1/ai/config');response.raise_for_status();assert response.json()['configured']
         print(json.dumps(dict(platform='linux-compose',startup=True,exports=['zip','docx'],encrypted_restart=True,backup=True,upgrade=True,rollback=True,cookie_restart=True)))
