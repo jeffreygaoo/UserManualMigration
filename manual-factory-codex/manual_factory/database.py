@@ -60,6 +60,19 @@ CREATE TABLE IF NOT EXISTS ai_drafts(
  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), actor TEXT NOT NULL,
  payload TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ai_drafts_owner ON ai_drafts(project_id,actor);
+CREATE TABLE IF NOT EXISTS ai_connections(
+ id TEXT PRIMARY KEY,name TEXT NOT NULL,provider TEXT NOT NULL,base_url TEXT NOT NULL,
+ key_ref TEXT NOT NULL,models TEXT NOT NULL,default_model TEXT NOT NULL,enabled INTEGER NOT NULL,
+ allow_private INTEGER NOT NULL,allow_http INTEGER NOT NULL,version INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,
+ created_by TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,tested_at TEXT,test_result TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS ai_connections_name ON ai_connections(name) WHERE deleted=0;
+CREATE TABLE IF NOT EXISTS ai_preferences(
+ actor TEXT NOT NULL,project_id TEXT NOT NULL REFERENCES projects(id),connection_id TEXT NOT NULL REFERENCES ai_connections(id),model TEXT NOT NULL,version INTEGER NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(actor,project_id));
+CREATE TABLE IF NOT EXISTS ai_call_records(
+ id TEXT PRIMARY KEY,actor TEXT NOT NULL,project_id TEXT,connection_id TEXT NOT NULL,service_name TEXT NOT NULL,model TEXT NOT NULL,mode TEXT NOT NULL,
+ started REAL NOT NULL,duration_ms INTEGER,outcome TEXT NOT NULL,error_code TEXT,input_tokens INTEGER,output_tokens INTEGER);
+CREATE INDEX IF NOT EXISTS ai_call_recent ON ai_call_records(actor,started);
+CREATE TABLE IF NOT EXISTS ai_leases(id TEXT PRIMARY KEY,actor TEXT NOT NULL,connection_id TEXT NOT NULL,vision INTEGER NOT NULL,expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS word_template_deletions(
  template_id TEXT PRIMARY KEY REFERENCES word_template_versions(id),actor TEXT NOT NULL,deleted_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ai_screenshots(

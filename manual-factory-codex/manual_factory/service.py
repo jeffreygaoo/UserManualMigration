@@ -42,6 +42,8 @@ class Service:
         from .ai_screenshots import AIScreenshots
         self.ai_screenshots=AIScreenshots(self)
         self.ai = AIWriting(settings.storage,self.ai_services.allowed_hosts)
+        from .ai_connections import AIConnections
+        self.ai_shared=AIConnections(self)
         from .template_manager import TemplateManager
         self.templates = TemplateManager(self)
         from .git_credentials import GitCredentials
@@ -80,13 +82,13 @@ class Service:
         if re.search(r'\bsk-[A-Za-z0-9_-]{16,}',values['prompt']+(source or '')):
             raise FactoryError('SECRET_DETECTED','Remove credentials from the prompt or article')
         screenshots=self.ai_screenshots.load(actor,project_id,values.get('screenshot_ids',[]))
-        result = self.ai.generate(actor, values['prompt'], values['title'], source,references=reference_text,on_event=on_event,cancel=cancel,screenshots=screenshots)
-        # Never keep a database transaction open across a remote model request.
-        with self.db.read() as con:
-            current = self._project(con,project_id,actor,write=True)
-            if current['edit_version']!=values['expected_revision'] or current['status']=='archived':
-                raise FactoryError('REVISION_CONFLICT','Project changed during generation; regenerate from the latest article')
-        return dict(result, expected_revision=values['expected_revision'], doc_id=values.get('doc_id'),original_content=source or '')
+        def generate(config):
+            result=self.ai.generate(actor,values['prompt'],values['title'],source,references=reference_text,on_event=on_event,cancel=cancel,screenshots=screenshots,config=config)
+            with self.db.read() as con:
+                current=self._project(con,project_id,actor,write=True)
+                if current['edit_version']!=values['expected_revision'] or current['status']=='archived':raise FactoryError('REVISION_CONFLICT','Project changed during generation; regenerate from the latest article')
+            return dict(result,expected_revision=values['expected_revision'],doc_id=values.get('doc_id'),original_content=source or '',connection_id=config['_connection_id'],service_name=config['_service_name'],generated_at=now())
+        return self.ai_shared.execute(actor,project_id,values,generate)
 
     @staticmethod
     def require_role(actor, *roles):

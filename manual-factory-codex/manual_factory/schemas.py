@@ -73,8 +73,42 @@ class AIConfig(Input):
     provider: Literal['deepseek','qwen','custom'] = 'deepseek'
     base_url: Annotated[str,Field(max_length=2048)] = ''
 
+AIConnectionId = Annotated[str,StringConstraints(pattern=r'^aisvc_[0-9a-f]{32}$')]
+AIModelId = Annotated[str,StringConstraints(pattern=r'^[A-Za-z0-9_./:-]{1,100}$')]
+
+class AIConnectionProbe(Input):
+    connection_id: AIConnectionId | None = None
+    expected_version: Annotated[int,Field(ge=0)] = 0
+    provider: Literal['deepseek','qwen','custom'] = 'custom'
+    base_url: Annotated[str,Field(max_length=2048)] = ''
+    api_key: Annotated[str,Field(max_length=512,repr=False)] = ''
+    allow_private: bool = False
+    allow_http: bool = False
+
+class AIConnectionSave(AIConnectionProbe):
+    name: Annotated[str,StringConstraints(strip_whitespace=True,min_length=1,max_length=200)]
+    models: Annotated[list[AIModelId],Field(min_length=1,max_length=1000)]
+    default_model: AIModelId
+    enabled: bool = False
+
+class AIConnectionVersion(Input):
+    expected_version: Annotated[int,Field(ge=1)]
+
+class AIConnectionAvailability(AIConnectionVersion):
+    enabled: bool
+
+class AIConnectionDelete(AIConnectionVersion):
+    confirmation: Annotated[str,Field(max_length=200)]
+
+class AIPreference(Input):
+    expected_version: Annotated[int,Field(ge=0)] = 0
+    connection_id: AIConnectionId
+    model: AIModelId
+
 
 class AIGenerate(Versioned):
+    connection_id: Annotated[str,StringConstraints(pattern=r'^aisvc_[0-9a-f]{32}$')] | None = None
+    model: Annotated[str,StringConstraints(pattern=r'^[A-Za-z0-9_./:-]{1,100}$')] | None = None
     mode: Literal['new','rewrite']
     prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
     title: Annotated[str, Field(max_length=200)] = ''
@@ -84,6 +118,9 @@ class AIGenerate(Versioned):
 
 
 class AICandidate(Input):
+    connection_id: Annotated[str,StringConstraints(pattern=r'^aisvc_[0-9a-f]{32}$')] | None = None
+    service_name: Annotated[str,Field(max_length=200)] = ''
+    generated_at: Annotated[str,Field(max_length=50)] = ''
     doc_id: DocId | None = None
     content: Annotated[str,Field(min_length=1,max_length=1024*1024)]
     expected_revision: Annotated[int,Field(ge=1)]
@@ -98,6 +135,8 @@ class AIBatchApply(Versioned):
 
 
 class AIDraftSave(Input):
+    connection_id: Annotated[str,StringConstraints(pattern=r'^aisvc_[0-9a-f]{32}$')] | None = None
+    model: Annotated[str,Field(max_length=100)] = ''
     draft_id: Annotated[str,StringConstraints(pattern=r'^aid_[0-9a-f]{32}$')] | None = None
     draft_version: Annotated[int,Field(ge=1)] | None = None
     mode: Literal['new','rewrite','batch']
