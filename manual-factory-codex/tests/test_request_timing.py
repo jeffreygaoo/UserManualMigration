@@ -19,7 +19,7 @@ class RequestTimingTests(unittest.TestCase):
         self.assertEqual(r.status_code,201,r.text)
         record=json.loads(captured.records[-1].getMessage())
         self.assertEqual(r.headers['x-request-id'],record['request_id']);self.assertNotEqual(record['request_id'],'untrusted-secret-id')
-        self.assertIn('baseline_read',record['stages_ms']);self.assertIn('db_wait',record['stages_ms']);self.assertIn('db_commit',record['stages_ms']);self.assertIn('image_decode',record['stages_ms'])
+        self.assertNotIn('baseline_read',record['stages_ms']);self.assertNotIn('content_merge',record['stages_ms']);self.assertIn('db_wait',record['stages_ms']);self.assertIn('db_commit',record['stages_ms']);self.assertIn('image_decode',record['stages_ms'])
         self.assertNotIn(data,json.dumps(record));self.assertNotIn('b'*32,json.dumps(record));self.assertGreater(record['received_bytes'],0)
         with self.assertLogs('uvicorn.error',level='INFO') as logs:
             save=self.client.put('/api/v1'+self.base+'/docs/'+self.doc['id'],json={'expected_revision':2,'content':'Private article sentinel'},headers={'Authorization':'Bearer '+'b'*32})
