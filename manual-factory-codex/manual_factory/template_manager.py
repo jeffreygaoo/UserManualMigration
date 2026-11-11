@@ -14,7 +14,7 @@ from lxml import etree
 from .database import audit, identifier, now
 from .errors import FactoryError
 from .storage import canonical, digest, read_archive
-from .word_templates import CURRENT, ROOT, current_template, load_template
+from .word_templates import CURRENT, ROOT, BUILTINS, SELECTABLE, current_template, load_template
 
 STYLES = ['Normal','Title','Subtitle',*[f'Heading {i}' for i in range(1,7)],
           'Caption','Factory Table','Factory Code','Factory Metadata']
@@ -45,9 +45,9 @@ def validate_settings(settings):
         raise FactoryError('WORD_TEMPLATE_INVALID','All supported manual styles are required')
 
 
-def build(settings):
+def build(settings,base_data=None):
     validate_settings(settings)
-    _,base=load_template();doc=Document(io.BytesIO(base))
+    base=base_data if base_data is not None else load_template()[1];doc=Document(io.BytesIO(base))
     page=settings['page'];section=doc.sections[0]
     section.orientation=WD_ORIENT.LANDSCAPE if page['width']>page['height'] else WD_ORIENT.PORTRAIT
     section.page_width=Cm(page['width']);section.page_height=Cm(page['height'])
@@ -119,9 +119,10 @@ class TemplateManager:
         result=[]
         # Keep immutable storage identities for frozen deliveries. The public
         # built-in series restarts at version 1 using the former v3 bytes.
-        identity,data=self.resolve(CURRENT)
-        result.append(dict(id=identity['id'],identity=identity,name='内置中文手册',family='builtin',version=1,
-            builtin=True,active=True,settings=describe(data),parent_id=None,created_at=None))
+        for template_id,name in BUILTINS:
+            identity,data=self.resolve(template_id)
+            result.append(dict(id=identity['id'],identity=identity,name=name,family='builtin' if template_id==CURRENT else 'builtin-operation',version=1,
+                builtin=True,active=True,settings=describe(data),parent_id=None,created_at=None))
         with self.db.read() as con:
             for row in con.execute('SELECT * FROM word_template_versions ORDER BY created_at,id'):
                 item={k:row[k] for k in ('id','family','version','name','parent_id','created_at','created_by','active')}
@@ -143,11 +144,11 @@ class TemplateManager:
         from .service import check_secret
         check_secret([values['name'],settings])
         with self.service.capacity.reserve(16*1024**2):
-            data=build(settings)
+            data=build(settings,self.resolve(values['parent_id'])[1] if values.get('parent_id') else None)
             with self.db.transaction() as con:
                 parent=values.get('parent_id');family=identifier('wf');version=1
                 if parent:
-                    if parent.startswith('manual-') and parent!=CURRENT:
+                    if parent.startswith('manual-') and parent not in SELECTABLE:
                         raise FactoryError('WORD_TEMPLATE_ARCHIVED','This historical built-in template is no longer selectable')
                     self.resolve(parent,con)
                     previous=con.execute('SELECT family FROM word_template_versions WHERE id=?',(parent,)).fetchone()
