@@ -65,17 +65,34 @@ class AIWriting:
             model=config['model'] if config else 'deepseek-flash',base_url=(config or {}).get('base_url',PROVIDERS['deepseek'][0]),
             custom_hosts=list(self.allowed_hosts),credential_storage=self.credentials.storage_kind if self.credentials.persistent else 'process_memory')
 
-    def configure(self,actor,api_key,model,provider='deepseek',base_url=''):
+    def _resolve_config(self,actor,api_key,provider,base_url):
         from .ai_provider import endpoint
         url=endpoint(provider,base_url,self.allowed_hosts)
-        previous=self.credentials.read(actor.id)
         if not api_key:
+            previous=self.credentials.read(actor.id)
             if not previous or previous.get('provider','deepseek')!=provider or previous.get('base_url','https://api.deepseek.com')!=url:
                 raise FactoryError('AI_KEY_INVALID','A new provider or endpoint requires its own API key')
             api_key=previous['api_key']
         if not re.fullmatch(r'[\x21-\x7e]{16,512}',api_key):raise FactoryError('AI_KEY_INVALID','API key format is invalid')
-        self.credentials.write(actor.id,dict(api_key=api_key,model=model,provider=provider,base_url=url))
+        return dict(api_key=api_key,provider=provider,base_url=url)
+
+    def configure(self,actor,api_key,model,provider='deepseek',base_url=''):
+        config=self._resolve_config(actor,api_key,provider,base_url)
+        self.credentials.write(actor.id,dict(config,model=model))
         return self.status(actor)
+
+    def models(self,actor,api_key,provider,base_url):
+        from .ai_provider import list_models,endpoint
+        config=self._resolve_config(actor,api_key,provider,base_url)
+        with self.guard:
+            if actor.id in self.active or len(self.active)>=2:raise FactoryError('AI_BUSY','A model request is already running')
+            self.active.add(actor.id)
+        try:
+            result=list_models(config)
+            endpoint(provider,config['base_url'],self.allowed_hosts)
+            return result
+        finally:
+            with self.guard:self.active.discard(actor.id)
 
     def clear(self,actor):
         self.credentials.write(actor.id,None);return self.status(actor)

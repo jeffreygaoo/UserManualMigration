@@ -59,7 +59,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.9',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.10',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
@@ -214,6 +214,11 @@ def create_app(settings=None):
     def clear_ai(actor:Actor)->dict[str,Any]:
         service.require_role(actor,'admin','editor')
         return service.ai.clear(actor)
+
+    @router.post('/ai/models')
+    def ai_models(body:s.AIModelList,actor:Actor)->dict[str,Any]:
+        service.require_role(actor,'admin','editor')
+        return service.ai.models(actor,body.api_key,body.provider,body.base_url)
 
     @router.post('/ai/test')
     def test_ai(actor:Actor)->dict[str,Any]:

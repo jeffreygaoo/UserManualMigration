@@ -13,7 +13,7 @@ from .runtime_config import read,load_environment
 from .runtime_lock import lease
 from .storage import atomic_json
 
-VERSION='0.6.9'
+VERSION='0.6.10'
 SCHEMA=1
 
 def configure(path,value):
