@@ -581,6 +581,7 @@ class Service:
             image=inspect_image(data,max_bytes=10*1024**2)
             extension={'PNG':'png','JPEG':'jpg','GIF':'gif','WEBP':'webp'}.get(image['format'])
             if extension is None: raise FactoryError('ASSET_INVALID','Use PNG, JPEG, GIF or WebP')
+            checksum=digest(data)
             asset_id=identifier('asset')
             resource=f'static/img/projects/{project_id}/{asset_id}.{extension}'
             with self.db.transaction() as con:
@@ -589,15 +590,14 @@ class Service:
                 if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; reload before uploading')
                 config=project['config']
                 config.setdefault('project_assets',[]).append(resource)
-                baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
-                images=self._assets(con,project_id);images[resource]=data
-                merge(baseline,files,config,images)
-                con.execute('INSERT INTO assets VALUES(?,?,?,?,?,?,?)',(asset_id,project_id,resource,digest(data),image['mime'],data,now()))
+                # A generated project-local resource is independent of document merging.
+                # Full baseline integrity remains checked during validation/export.
+                con.execute('INSERT INTO assets VALUES(?,?,?,?,?,?,?)',(asset_id,project_id,resource,checksum,image['mime'],data,now()))
                 con.execute('INSERT INTO asset_overrides VALUES(?,?,?)',(project_id,resource,asset_id))
                 con.execute('UPDATE projects SET config=?,edit_version=edit_version+1,updated_at=? WHERE id=?',(encode(config),now(),project_id))
                 audit(con,actor.id,project_id,'asset.upload',asset_id)
             return dict(asset_id=asset_id,resource=resource,url='/'+resource[len('static/'):],
-                        checksum=digest(data),edit_version=expected+1)
+                        checksum=checksum,edit_version=expected+1)
 
     def upload_asset(self, actor, project_id, expected, resource, encoded):
         with self.db.read(snapshot=True) as con: self._project(con,project_id,actor,True)
