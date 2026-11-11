@@ -83,3 +83,32 @@ def stream(config,messages,max_tokens,cancel):
     except httpx.TimeoutException:raise FactoryError('AI_TIMEOUT','Model stream timed out') from None
     except httpx.HTTPError:raise FactoryError('AI_NETWORK','Model stream disconnected') from None
     except (ValueError,KeyError,IndexError,TypeError):raise FactoryError('AI_OUTPUT_INVALID','Model returned incomplete or invalid streaming content') from None
+
+
+def list_models(config):
+    """Bounded read-only discovery; upstream bodies and credentials never escape."""
+    try:
+        with httpx.Client(timeout=httpx.Timeout(20,connect=10),trust_env=False,follow_redirects=False) as client:
+            with client.stream('GET',config['base_url']+'/models',headers={'Authorization':'Bearer '+config['api_key']}) as response:
+                if response.status_code in (404,405,501):
+                    raise FactoryError('AI_MODELS_UNAVAILABLE','该服务未提供模型列表，请手动填写模型ID')
+                check_status(response)
+                body=bytearray();start=time.monotonic()
+                for chunk in response.iter_bytes():
+                    body.extend(chunk)
+                    if len(body)>1024**2 or time.monotonic()-start>30:raise FactoryError('AI_MODELS_LIMIT','模型列表过大或查询超时，请手动填写模型ID')
+                data=json.loads(body)
+                rows=data.get('data') if isinstance(data,dict) else None
+                if not isinstance(rows,list):raise ValueError()
+                models=set();skipped=0
+                for row in rows:
+                    model=row.get('id') if isinstance(row,dict) else None
+                    if (not isinstance(model,str) or not re.fullmatch(r'[A-Za-z0-9_./:-]{1,100}',model)
+                        or config['api_key'] in model or re.search(r'(?i)sk-|ghp_|github_pat_',model)):
+                        skipped+=1;continue
+                    models.add(model)
+                    if len(models)>1000:raise FactoryError('AI_MODELS_LIMIT','模型列表超过1000项，请手动填写模型ID')
+                return dict(models=sorted(models,key=lambda m:(m.casefold(),m)),skipped=skipped)
+    except httpx.TimeoutException:raise FactoryError('AI_TIMEOUT','查询模型列表超时，可重试或手动填写') from None
+    except httpx.HTTPError:raise FactoryError('AI_NETWORK','无法连接模型服务，可重试或手动填写') from None
+    except (ValueError,KeyError,TypeError,RecursionError):raise FactoryError('AI_MODELS_INVALID','服务返回的模型列表格式不兼容，请手动填写模型ID') from None

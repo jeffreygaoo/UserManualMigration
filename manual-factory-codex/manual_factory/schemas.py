@@ -394,3 +394,9 @@ class AIServiceDelete(Input):
     host: Annotated[str,Field(min_length=1,max_length=253)]
     expected_version: Annotated[int,Field(ge=0)]
     confirmation: Annotated[str,Field(max_length=250)]
+
+
+class AIModelList(Input):
+    api_key: Annotated[str,Field(max_length=512,repr=False)] = ''
+    provider: Literal['deepseek','qwen','custom'] = 'deepseek'
+    base_url: Annotated[str,Field(max_length=2048)] = ''
