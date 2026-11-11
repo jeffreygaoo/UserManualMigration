@@ -132,8 +132,8 @@ def container(work):
         assert fake.encode() not in (ROOT/'data/credentials.sqlite3').read_bytes()
         manage('backup')
         pointer=json.loads((ROOT/'backups/latest-upgrade.json').read_text())['backup']
-        manage('upgrade','manual-manager:0.6.10')
-        manage('rollback',pointer,'manual-manager:0.6.10')
+        manage('upgrade','manual-manager:0.6.11')
+        manage('rollback',pointer,'manual-manager:0.6.11')
         response=client.get('/api/v1/projects');response.raise_for_status();assert any(p['id']==pid for p in response.json())
         response=client.get('/api/v1/ai/config');response.raise_for_status();assert response.json()['configured']
         print(json.dumps(dict(platform='linux-compose',startup=True,exports=['zip','docx'],encrypted_restart=True,backup=True,upgrade=True,rollback=True,cookie_restart=True)))

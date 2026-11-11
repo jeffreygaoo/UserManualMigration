@@ -61,6 +61,7 @@ export default function AIWriting(p:Props){
             <details className="ai-drafts" open={p.kind==='ai-drafts'}><summary>我的候选草稿（{drafts.length}）</summary><p className="muted">仅当前账户可见，不影响正式文章。草稿可手动保存，关闭前请保存需要保留的内容。</p>{drafts.map(d=><div className="ai-draft-row" key={d.draft_id}><span>{d.title||'批量改写草稿'} · {d.mode==='batch'?'批量':d.mode==='new'?'新增':'改写'}</span><Button disabled={busy} onClick={()=>void restoreDraft(d.draft_id)}>载入草稿</Button><Button disabled={busy} onClick={()=>void run(async()=>{await p.api.send(prefix+'/drafts/'+d.draft_id,'DELETE',{draft_version:d.draft_version});if(draftMeta?.draft_id===d.draft_id)setDraftMeta(null);await listDrafts();setNotice('草稿已删除。');})}>删除草稿</Button></div>)}</details>
             <Field label="写作方式"><select value={mode} disabled={busy} onChange={e=>changeMode(e.target.value as Mode)}><option value="new">新增文章</option><option value="rewrite" disabled={!p.docId}>改写当前文章</option><option value="batch">批量改写文章</option></select></Field>
             <p>{mode==='new'?'填写标题、目录和要求，生成后核对内容再创建文章。':'代码、图片引用、链接目标、变量和组件语法由系统保护，长文章自动分段。'}</p>
+            <p className="muted">不选参考文章时，按提示词和通用知识撰写；选择参考文章时，平台功能、入口和参数以所提供资料为依据。资料不足的非必要章节会省略，必要确认事项集中列出。</p>
             <p className="muted">生成会将提示词、可改写正文及勾选的参考文章文字发送至{defaults[p.status?.provider||'deepseek']?.name||'配置的模型服务'}。每篇可能分多次调用；停止后不再开始下一篇，已发出的请求仍可能产生费用。</p>
             {!p.status?.configured&&<p className="notice">尚未配置 API Key，AI 生成不可用。已保存草稿仍可载入。</p>}
             <form onSubmit={e=>{e.preventDefault();void generate();}}>
