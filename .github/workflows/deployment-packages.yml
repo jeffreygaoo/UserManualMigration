@@ -1,7 +1,7 @@
 name: Deployment packages
 on:
   push:
-    branches: [codex/deployment-packages]
+    branches: [codex/deployment-packages, codex/zip-source-import]
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,11 +24,11 @@ jobs:
         if: failure()
         run: docker compose -f deploy/compose.yaml logs --no-color --tail 120
       - name: Save tested image
-        run: mkdir -p release && docker save manual-manager:0.6.0 | gzip > release/ManualManager-0.6.0-image.tar.gz
+        run: mkdir -p release && docker save manual-manager:0.6.1 | gzip > release/ManualManager-0.6.1-image.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: ManualManager-0.6.0-linux-image
+          name: ManualManager-0.6.1-linux-image
           path: |
-            manual-factory-codex/release/ManualManager-0.6.0-image.tar.gz
+            manual-factory-codex/release/ManualManager-0.6.1-image.tar.gz
             manual-factory-codex/compose-smoke.txt
           retention-days: 14
