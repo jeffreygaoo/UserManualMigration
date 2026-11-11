@@ -51,6 +51,7 @@ const messages: Record<string, string> = {
 export class ApiError extends Error {
     constructor(public code: string, public status: number, message: string) { super(messages[code] || message || '操作失败，请稍后重试。'); }
 }
+export type DownloadProgress={loaded:number;total?:number};
 export class Api {
     private imageCache = new Map<string, Blob>();
     private imageRequests = new Map<string, Promise<Blob>>();
@@ -148,5 +149,22 @@ export class Api {
         catch(e){if(controller.signal.aborted)throw new ApiError('IMAGE_TIMEOUT',408,'图片加载超时，请重试。');throw e;}
         finally {this.imageActive--;this.wakeImages();}
     }
-    async download(job: string, kind: string) { const blob = await (await this.raw(`/exports/${job}/artifacts/${kind}`)).blob(); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `用户手册.${kind}`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+    async downloadFile(path:string,fileName:string,onProgress:(p:DownloadProgress)=>void,init:RequestInit={}) {
+        const response=await this.raw(path,init),length=Number(response.headers.get('Content-Length'));
+        const encoding=response.headers.get('Content-Encoding');
+        const total=length>0&&Number.isFinite(length)&&(!encoding||encoding==='identity')?length:undefined;
+        let blob:Blob;
+        if(response.body){
+            const reader=response.body.getReader(),chunks:BlobPart[]=[];let loaded=0;onProgress({loaded,total});
+            try{while(true){const {done,value}=await reader.read();if(done)break;chunks.push(value);loaded+=value.byteLength;onProgress({loaded,total});}}
+            catch(e){await reader.cancel().catch(()=>{});throw e;}
+            finally{reader.releaseLock();}
+            blob=new Blob(chunks,{type:response.headers.get('Content-Type')||'application/octet-stream'});
+        }else{blob=await response.blob();onProgress({loaded:blob.size,total});}
+        if(init.signal?.aborted)throw new DOMException('Download stopped','AbortError');
+        if(!blob.size)throw new ApiError('DOWNLOAD_EMPTY',502,'返回的文件为空，请重试或重新生成。');
+        const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=fileName;a.hidden=true;document.body.appendChild(a);
+        try{a.click();}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+    }
+    async download(job:string,kind:string){return this.downloadFile(`/exports/${job}/artifacts/${kind}`,`用户手册.${kind}`,()=>{});}
 }

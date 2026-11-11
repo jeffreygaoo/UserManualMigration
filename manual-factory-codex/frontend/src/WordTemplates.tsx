@@ -1,4 +1,5 @@
 import FontPicker from './FontPicker';
+import DownloadButton from './DownloadButton';
 import { useEffect, useRef, useState } from 'react';
 import { Api } from './api';
 import { Badge, Button, Busy, ErrorBox, Field } from './ui';
@@ -16,14 +17,13 @@ export default function WordTemplates({api,initialId,onSaved}:{api:Api;initialId
     function choose(t:Template){setSelected(t.id);setSettings(structuredClone(t.settings));setName(t.builtin?'项目手册样式':t.name);setUpload(null);if(uploadInput.current)uploadInput.current.value='';setNotice('');}
     useEffect(()=>{void load().catch(e=>setError(e.message));},[api,initialId]);
     async function run(action:()=>Promise<void>){setBusy(true);setError('');setNotice('');try{await action();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
-    async function download(sample:boolean){await run(async()=>{const blob=await (await api.raw(`/word-templates/${selected}/${sample?'sample':'download'}`,sample?{method:'POST'}:{})).blob();const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=sample?'模板效果样例.docx':'Word样式参考.docx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});}
     async function save(e:React.FormEvent){e.preventDefault();await run(async()=>{let encoded:string|undefined;if(upload){if(upload.size>2*1024*1024)throw new Error('请选择不超过 2 MiB 的 DOCX 文件。');encoded=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(upload);});}const t=await api.send<Template>('/word-templates','POST',{name,parent_id:selected,settings:upload?null:settings,data_base64:encoded||null});await load(t.id);onSaved?.();setNotice(`已保存为版本 ${t.version}。请在项目中选择后使用。`);});}
     if(!catalog||!settings)return <><Busy text="正在读取 Word 模板…"/><ErrorBox error={error}/></>;
     const template=catalog.templates.find(t=>t.id===selected)!,style=settings.styles[styleName];
     function patchStyle(field:keyof Style,value:string|number|boolean){setSettings(s=>s?{...s,styles:{...s.styles,[styleName]:{...s.styles[styleName],[field]:value}}}:s);}
     return <div className="word-templates"><p>模板保存为不可变版本。项目选择具体版本后生效，历史交付保留原样。</p>
         <Field label="模板版本"><select disabled={busy} value={selected} onChange={e=>choose(catalog.templates.find(t=>t.id===e.target.value)!)}>{catalog.templates.filter(t=>t.family===template.family).map(t=><option key={t.id} value={t.id}>{t.name} · 版本 {t.version}{t.builtin?'（内置）':''}{!t.active?'（已停用）':''}</option>)}</select></Field>
-        <div className="template-actions"><Badge>{template.builtin?'内置模板':`自定义版本 ${template.version}`}</Badge><Button disabled={busy} onClick={()=>void download(false)}>下载样式参考</Button><Button disabled={busy} onClick={()=>void download(true)}>下载效果样例</Button></div>
+        <div className="template-actions"><Badge>{template.builtin?'内置模板':`自定义版本 ${template.version}`}</Badge><DownloadButton key={selected+':reference'} api={api} path={`/word-templates/${selected}/download`} fileName="Word样式参考.docx" label="下载样式参考" disabled={busy}/><DownloadButton key={selected+':sample'} api={api} path={`/word-templates/${selected}/sample`} fileName="模板效果样例.docx" label="下载效果样例" method="POST" disabled={busy}/></div>
         {!template.active&&<p className="notice">此版本已停用，不可供项目新选用；原来使用它的项目和历史交付仍可继续导出。</p>}
         {catalog.can_manage?<form onSubmit={e=>void save(e)}><h3>制作新模板版本</h3><p className="muted">调整页面与样式，或上传 DOCX 提取样式。新版本采用原生目录与分级正文，保留所设字体和页面参数，不覆盖原版本。</p>
             <Field label="模板名称"><input required maxLength={200} value={name} disabled={busy} onChange={e=>setName(e.target.value)}/></Field>
