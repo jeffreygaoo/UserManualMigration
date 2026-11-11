@@ -62,7 +62,7 @@ class AIScreenshotTests(unittest.TestCase):
             with self.assertRaises(FactoryError) as error:
                 self.service.ai.generate(self.alice,'介绍技术',on_event=events.append,screenshots=[(png('blue'),'image/png')])
         self.assertEqual(error.exception.code,'AI_BODY_BOUNDARY');self.assertEqual(call.call_count,2)
-        self.assertFalse(any(e['type']=='delta' for e in events));self.assertFalse(self.service.ai.image_active)
+        self.assertTrue(any(e['type']=='delta' for e in events));self.assertFalse(any(e['type']=='complete' or e.get('stage')=='checked' for e in events));self.assertFalse(self.service.ai.image_active)
         self.assertEqual(self.service.ai.active,set())
 
 
