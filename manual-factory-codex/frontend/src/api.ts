@@ -1,4 +1,5 @@
 const messages: Record<string, string> = {
+    MAINTENANCE:'系统正在升级或备份，暂时不能保存或创建任务，请稍后重试。',
     JOB_BUSY:'项目仍有排队或运行中的交付任务，请等待任务结束后再操作。',
     LINK_PREFIX_INVALID:'前缀需为有效外部网址，可包含目录路径，但不能包含查询参数或锚点。',LINK_NO_MATCH:'选中的引用没有匹配该前缀，或替换后网址未变化，请调整前缀和选择范围。',
     LINK_URL_INVALID:'请输入不含空白和凭据的有效外部网址，且须与原地址不同。',LINK_STALE:'链接引用或预览已变化，请重新扫描并预览。',LINK_LIMIT:'链接数量或文章大小超出限制，请减少单次修改范围。',

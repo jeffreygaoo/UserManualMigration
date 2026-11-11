@@ -126,15 +126,29 @@ def main():
     parser.add_argument('--poll-seconds',type=float,default=1)
     args=parser.parse_args()
     if args.poll_seconds<.1: parser.error('poll interval must be >= 0.1')
-    worker=Worker(Settings.from_env())
-    try:
-        while True:
-            job=worker.run_once()
-            if job: print(json.dumps({'processed_job':job}),flush=True)
-            if args.once: break
-            if job is None: time.sleep(args.poll_seconds)
-    except KeyboardInterrupt:
-        pass
+    import signal
+    from .runtime_lock import lease
+    from .storage import atomic_json
+    settings=Settings.from_env();stopping=threading.Event()
+    if os.environ.get('MF_CONFIG_FILE'):
+        from .deployment import require_ready
+        require_ready(settings.storage)
+    signal.signal(signal.SIGTERM,lambda *_:stopping.set())
+    heartbeat_stop=threading.Event();heartbeat=settings.storage/'.worker-heartbeat.json'
+    def pulse():
+        while not heartbeat_stop.is_set():
+            atomic_json(heartbeat,dict(pid=os.getpid(),time=time.time()))
+            heartbeat_stop.wait(5)
+    with lease(settings.storage):
+        worker=Worker(settings);thread=threading.Thread(target=pulse,daemon=True);thread.start()
+        try:
+            while not stopping.is_set():
+                job=worker.run_once()
+                if job: print(json.dumps({'processed_job':job}),flush=True)
+                if args.once: break
+                if job is None: stopping.wait(args.poll_seconds)
+        except KeyboardInterrupt:pass
+        finally:heartbeat_stop.set();thread.join(timeout=6)
 
 
 if __name__=='__main__': main()

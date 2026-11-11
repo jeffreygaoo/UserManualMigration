@@ -18,7 +18,6 @@ try {
     & $Python -m manual_factory.local_tools doctor --port $Port
     if ($LASTEXITCODE -ne 0) { throw '环境检查未通过，请查看上方检查结果。' }
     if ($CheckOnly) { Write-Host '配置与运行时检查通过；未启动服务，账户尚未验证。'; return }
-    if (-not $env:MF_ACCOUNTS) { throw '请通过安全的启动环境配置 MF_ACCOUNTS。' }
     if (-not $env:MF_NODE -or -not $env:MF_NODE_PACKAGES) { throw '请配置 MF_NODE 和 MF_NODE_PACKAGES。' }
     & (Join-Path $PSScriptRoot 'serve.ps1') -Python $Python -Port $Port
 } finally { Pop-Location }

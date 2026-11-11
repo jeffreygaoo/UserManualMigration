@@ -1,0 +1,15 @@
+*
+!Dockerfile
+!requirements-release.txt
+!manual_factory/
+!manual_factory/**
+!frontend/
+!frontend/**
+!deploy/
+!deploy/server.json
+**/__pycache__
+**/*.pyc
+frontend/node_modules
+frontend/dist
+frontend/e2e
+frontend/*.tsbuildinfo

@@ -8,7 +8,7 @@ from .importers import import_git
 class GitCredentials:
     def __init__(self,service):
         self.service=service
-        self.vault=CredentialStore(service.settings.storage/'git-credentials')
+        self.vault=CredentialStore(service.settings.storage/'git-credentials',namespace='git')
 
     def key(self,actor,url,include_disabled=False):
         self.service.require_role(actor,'admin')

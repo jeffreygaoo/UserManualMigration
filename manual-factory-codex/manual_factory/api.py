@@ -1,5 +1,7 @@
 """Authenticated local API. Export work is consumed by manual_factory.worker."""
 import secrets
+import os
+from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Path as ApiPath, Request, Response as CookieResponse
@@ -45,8 +47,16 @@ class BodyLimitMiddleware:
 
 def create_app(settings=None):
     settings=settings or Settings.from_env()
-    service=Service(settings)
-    app=FastAPI(title='Manual Factory API',version='0.5.0',
+    if os.environ.get('MF_CONFIG_FILE'):
+        from .deployment import require_ready
+        require_ready(settings.storage)
+    from .runtime_lock import lease
+    with lease(settings.storage):service=Service(settings)
+    @asynccontextmanager
+    async def lifespan(app):
+        from .runtime_lock import lease
+        with lease(settings.storage):yield
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.0',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
@@ -76,12 +86,16 @@ def create_app(settings=None):
         return JSONResponse({'error':{'code':'INTERNAL_ERROR','message':'An unexpected server error occurred'}},status_code=500)
 
     cookie_name='manual_factory_session'
+    public_origin=os.environ.get('MF_PUBLIC_URL','').rstrip('/')
+    def secure_cookie(request):return request.url.scheme=='https' or public_origin.startswith('https://')
 
     @app.middleware('http')
     async def session_security(request,call_next):
         if request.url.path.startswith('/api/v1') and request.method not in ('GET','HEAD','OPTIONS'):
+            if (settings.storage/'.maintenance').exists() and request.url.path!='/api/v1/auth/logout':
+                return JSONResponse({'error':{'code':'MAINTENANCE','message':'Maintenance in progress; retry after the upgrade'}},status_code=503)
             origin=request.headers.get('origin')
-            expected=str(request.base_url).rstrip('/')
+            expected=public_origin or str(request.base_url).rstrip('/')
             bearer_request=request.headers.get('authorization','').lower().startswith('bearer ')
             if (origin and origin!=expected) or request.headers.get('sec-fetch-site')=='cross-site' or (not origin and not bearer_request and request.headers.get('x-requested-with')!='ManualFactory'):
                 return JSONResponse({'error':{'code':'FORBIDDEN','message':'Same-origin requests are required'}},status_code=403)
@@ -89,7 +103,7 @@ def create_app(settings=None):
         if request.url.path.startswith('/api/v1'):
             response.headers['Cache-Control']='no-store'
             if response.status_code==401:
-                response.delete_cookie(cookie_name,path='/api/v1',httponly=True,samesite='strict',secure=request.url.scheme=='https')
+                response.delete_cookie(cookie_name,path='/api/v1',httponly=True,samesite='strict',secure=secure_cookie(request))
         return response
 
     bearer=HTTPBearer(auto_error=False)
@@ -116,13 +130,13 @@ def create_app(settings=None):
     def login(body:s.UserLogin,request:Request,response:CookieResponse)->dict[str,Any]:
         result=service.users.login(body.username,body.password)
         if request.cookies.get(cookie_name):service.users.logout(request.cookies[cookie_name])
-        response.set_cookie(cookie_name,result.pop('token'),max_age=result['expires_in'],path='/api/v1',httponly=True,samesite='strict',secure=request.url.scheme=='https')
+        response.set_cookie(cookie_name,result.pop('token'),max_age=result['expires_in'],path='/api/v1',httponly=True,samesite='strict',secure=secure_cookie(request))
         return result
 
     @router.post('/auth/logout')
     def logout(request:Request,response:CookieResponse,credentials:Annotated[HTTPAuthorizationCredentials|None,Depends(bearer)])->dict[str,Any]:
         result=service.users.logout(session_token(request,credentials))
-        response.delete_cookie(cookie_name,path='/api/v1',httponly=True,samesite='strict',secure=request.url.scheme=='https')
+        response.delete_cookie(cookie_name,path='/api/v1',httponly=True,samesite='strict',secure=secure_cookie(request))
         return result
 
     @router.put('/me/password')

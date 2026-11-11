@@ -6,7 +6,6 @@ param(
 $ErrorActionPreference = 'Stop'
 $workspace = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($Python)) { $Python = Join-Path $workspace '.venv/Scripts/python.exe' }
-if (-not $env:MF_ACCOUNTS) { throw '请先设置 MF_ACCOUNTS；服务不启用匿名编辑。' }
 if ($Port -lt 1024 -or $Port -gt 65535) { throw 'Port 必须在 1024 到 65535 之间。' }
 Push-Location $workspace
 $worker = $null

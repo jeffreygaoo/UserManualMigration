@@ -76,6 +76,11 @@ class Database:
         storage.mkdir(parents=True, exist_ok=True)
         self.path = storage / "factory.sqlite3"
         with self.read() as connection:
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE name='schema_version'").fetchone():
+                version=connection.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]
+                if version and version>1:
+                    from .errors import FactoryError
+                    raise FactoryError('SCHEMA_TOO_NEW','Data schema is newer than this application; restore matching code or backup')
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
 

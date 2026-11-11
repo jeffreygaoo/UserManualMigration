@@ -59,7 +59,7 @@ class AIWriting:
         config=self.credentials.read(actor.id)
         return dict(configured=bool(config),provider=(config or {}).get('provider','deepseek'),
             model=config['model'] if config else 'deepseek-flash',base_url=(config or {}).get('base_url',PROVIDERS['deepseek'][0]),
-            custom_hosts=list(self.allowed_hosts),credential_storage='windows_credential_manager' if self.credentials.persistent else 'process_memory')
+            custom_hosts=list(self.allowed_hosts),credential_storage=self.credentials.storage_kind if self.credentials.persistent else 'process_memory')
 
     def configure(self,actor,api_key,model,provider='deepseek',base_url=''):
         from .ai_provider import endpoint
