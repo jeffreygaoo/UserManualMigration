@@ -28,9 +28,20 @@ class Settings:
     min_free_bytes: int = 256 * 1024**2
     max_pending_jobs: int = 20
     ai_hosts: tuple[str, ...] = ()
+    deployment_mode: str = 'development'
+
+    @property
+    def source_import_methods(self):
+        return {'windows':('local','git'),'server':('zip','git'),'development':('local','zip','git')}[self.deployment_mode]
+
+    def require_import_method(self,method):
+        if method not in self.source_import_methods:
+            raise FactoryError('IMPORT_METHOD_DISABLED','This import method is not available in this deployment')
 
     def __post_init__(self):
         object.__setattr__(self, "storage", Path(self.storage).resolve())
+        if self.deployment_mode not in ('windows','server','development'):
+            raise FactoryError('SERVER_CONFIG','Invalid deployment mode')
         if not .1 <= self.export_timeout_seconds <= 3600 or self.storage_quota_bytes < 1 or self.min_free_bytes < 0 or self.max_pending_jobs < 1:
             raise FactoryError('SERVER_CONFIG', 'Invalid resource limits')
         ids, tokens = set(), set()
@@ -42,9 +53,10 @@ class Settings:
     @classmethod
     def from_env(cls):
         from .runtime_config import load_environment
-        load_environment()
+        runtime=load_environment()
         accounts = json.loads(os.environ.get("MF_ACCOUNTS", "[]"))
         return cls(storage=Path(os.environ.get("MF_STORAGE", "storage")),
+            deployment_mode=runtime['mode'] if runtime else os.environ.get('MF_DEPLOYMENT_MODE','development'),
             allowed_roots=tuple(Path(p) for p in json.loads(os.environ.get("MF_ALLOWED_ROOTS", "[]"))),
             git_hosts=tuple(json.loads(os.environ.get("MF_GIT_HOSTS", "[]"))),
             ai_hosts=tuple(json.loads(os.environ.get('MF_AI_HOSTS','[]'))),

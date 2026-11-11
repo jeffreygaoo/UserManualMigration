@@ -17,7 +17,8 @@ p.add_argument('--node',required=True)
 p.add_argument('--node-packages',required=True)
 p.add_argument('--playwright-module',required=True)
 p.add_argument('--base-url',choices=['/','/help/'],default='/')
-p.add_argument('--scenario',choices=['zip-import','workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements','private-git','git-servers','delivery-deletion','reference-risks','article-search','source-search','platform-settings','performance','users','project-deletion','cookie-session','project-details','external-links','link-return'],default='workbench')
+p.add_argument('--deployment-mode',choices=['development','windows','server'],default='development')
+p.add_argument('--scenario',choices=['import-modes','zip-import','workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements','private-git','git-servers','delivery-deletion','reference-risks','article-search','source-search','platform-settings','performance','users','project-deletion','cookie-session','project-details','external-links','link-return'],default='workbench')
 a=p.parse_args()
 if a.work.exists(): raise SystemExit('Choose a new browser-test work directory')
 a.work=a.work.resolve(); source=fixture(a.work/'source')
@@ -52,7 +53,7 @@ token=secrets.token_urlsafe(32)
 viewer_token=secrets.token_urlsafe(32)
 env={**os.environ,'MF_STORAGE':str(a.work/'storage'),'MF_ALLOWED_ROOTS':json.dumps([str(source)]),
      'MF_ACCOUNTS':json.dumps([{'id':'browser-admin','role':'admin','token':token},{'id':'browser-viewer','role':'viewer','token':viewer_token}]),'MF_NODE':a.node,'MF_NODE_PACKAGES':a.node_packages,
-     'FACTORY_PLAYWRIGHT_MODULE':a.playwright_module}
+     'FACTORY_PLAYWRIGHT_MODULE':a.playwright_module,'MF_DEPLOYMENT_MODE':a.deployment_mode}
 if a.scenario=='private-git':env['MF_GIT_HOSTS']=json.dumps(['git.example.test'])
 with socket.socket() as sock: sock.bind(('127.0.0.1',0)); port=sock.getsockname()[1]
 flags=getattr(subprocess,'CREATE_NO_WINDOW',0)
@@ -81,7 +82,7 @@ try:
         response=client.post(url+'/api/v1/auth/login',json={'username':'browser-admin','password':password});response.raise_for_status();token=response.cookies.get('manual_factory_session')
         client.cookies.clear()
         response=client.post(url+'/api/v1/auth/login',json={'username':'browser-viewer','password':viewer_password});response.raise_for_status();viewer_token=response.cookies.get('manual_factory_session')
-    payload=json.dumps({'url':url,'token':token,'viewerToken':viewer_token,'password':password,'viewerPassword':viewer_password,'systemPassword':system_password,'source':str(source),'work':str(a.work),'replacement':str(replacement)})
+    payload=json.dumps({'url':url,'token':token,'viewerToken':viewer_token,'password':password,'viewerPassword':viewer_password,'systemPassword':system_password,'source':str(source),'work':str(a.work),'replacement':str(replacement),'deploymentMode':a.deployment_mode})
     print('Preview URL: '+url,flush=True)
     result=subprocess.run([a.node,'frontend/e2e/'+a.scenario+'.cjs'],input=payload,text=True,encoding='utf-8',env=env,capture_output=True,timeout=180,creationflags=flags)
     print(result.stdout)

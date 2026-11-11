@@ -10,7 +10,7 @@ using Microsoft.Win32;
 
 class Setup {
     const string Hash="__PAYLOAD_SHA__";
-    const string Version="0.6.1";
+    const string Version="0.6.2";
     [STAThread]static int Main(string[] args){
         Application.EnableVisualStyles();
         try {

@@ -59,14 +59,14 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.1',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.2',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
 
     @app.exception_handler(FactoryError)
     async def domain_error(request,exc):
-        status={'UNAUTHORIZED':401,'FORBIDDEN':403,'NOT_FOUND':404,'REVISION_CONFLICT':409,
+        status={'UNAUTHORIZED':401,'FORBIDDEN':403,'IMPORT_METHOD_DISABLED':403,'NOT_FOUND':404,'REVISION_CONFLICT':409,
                 'JOB_BUSY':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
                 'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,'LOGIN_RATE_LIMIT':429,'USER_EXISTS':409,'USER_PROTECTED':403,'LINK_STALE':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
         return JSONResponse({'error':exc.as_dict()},status_code=status)
@@ -128,6 +128,10 @@ def create_app(settings=None):
         with service.db.read() as con:
             row=con.execute('SELECT username,is_system FROM users WHERE id=?',(actor.id,)).fetchone()
         return {'id':actor.id,'role':actor.role,'username':row['username'],'protected':bool(row['is_system'])}
+
+    @router.get('/runtime/capabilities')
+    def runtime_capabilities(actor:Actor)->dict[str,Any]:
+        return {'deployment_mode':settings.deployment_mode,'source_import_methods':list(settings.source_import_methods)}
 
     @router.post('/auth/login')
     def login(body:s.UserLogin,request:Request,response:CookieResponse)->dict[str,Any]:
@@ -293,6 +297,7 @@ def create_app(settings=None):
         from starlette.concurrency import run_in_threadpool
         from .zip_import import MAX_UPLOAD
         service.require_role(actor,'admin')
+        settings.require_import_method('zip')
         if request.headers.get('content-type','').split(';')[0] not in ('application/zip','application/octet-stream'):
             raise FactoryError('ARCHIVE_INVALID','Upload a ZIP file')
         # Reserve before receiving; release and remove partial uploads on errors/disconnect.

@@ -119,6 +119,7 @@ class Service:
 
     def import_source(self, actor, name, kind, reference):
         self.require_role(actor,'admin')
+        self.settings.require_import_method(kind)
         with self.capacity.reserve(1024**3):
             return self._import_source(actor,name,kind,reference)
 
@@ -135,6 +136,7 @@ class Service:
 
     def import_zip(self,actor,name,stream):
         self.require_role(actor,'admin')
+        self.settings.require_import_method('zip')
         from .zip_import import import_zip
         with self.capacity.reserve(1024**3):
             baseline=import_zip(stream,self.settings.storage)

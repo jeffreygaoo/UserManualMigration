@@ -1,4 +1,5 @@
 const messages: Record<string, string> = {
+    IMPORT_METHOD_DISABLED:'当前部署不支持该导入方式，请重新加载页面并选择可用方式。',
     ZIP_UPLOAD_LIMIT:'ZIP 文件不能超过 64 MiB，请移除 node_modules、build 等生成目录后重新压缩。',
     ZIP_PROJECT_ROOT:'未找到唯一的完整 Docusaurus 工程。请将 package.json、docusaurus.config 和 docs 等一起打包，可保留一层外目录。',
     ARCHIVE_INVALID:'ZIP 已损坏、加密或包含重复路径、特殊文件，请重新打包。',PATH_ESCAPE:'ZIP 中含有不安全的文件路径，已拒绝导入。',
