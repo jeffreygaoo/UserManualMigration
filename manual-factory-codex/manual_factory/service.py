@@ -39,6 +39,8 @@ class Service:
         from .ai_writing import AIWriting
         from .ai_services import AIServices
         self.ai_services=AIServices(self)
+        from .ai_screenshots import AIScreenshots
+        self.ai_screenshots=AIScreenshots(self)
         self.ai = AIWriting(settings.storage,self.ai_services.allowed_hosts)
         from .template_manager import TemplateManager
         self.templates = TemplateManager(self)
@@ -77,7 +79,8 @@ class Service:
         check_secret([values['prompt'],values['title'],source,reference_text])
         if re.search(r'\bsk-[A-Za-z0-9_-]{16,}',values['prompt']+(source or '')):
             raise FactoryError('SECRET_DETECTED','Remove credentials from the prompt or article')
-        result = self.ai.generate(actor, values['prompt'], values['title'], source,references=reference_text,on_event=on_event,cancel=cancel)
+        screenshots=self.ai_screenshots.load(actor,project_id,values.get('screenshot_ids',[]))
+        result = self.ai.generate(actor, values['prompt'], values['title'], source,references=reference_text,on_event=on_event,cancel=cancel,screenshots=screenshots)
         # Never keep a database transaction open across a remote model request.
         with self.db.read() as con:
             current = self._project(con,project_id,actor,write=True)

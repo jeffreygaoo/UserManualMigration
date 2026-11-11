@@ -49,7 +49,7 @@ class ProjectDeletion:
             con.execute('INSERT INTO project_deletions VALUES(?,?,?)',(pid,canonical(paths).decode(),now()))
             con.execute("UPDATE artifacts SET state='deleted',file=NULL,error=NULL WHERE job_id IN (SELECT id FROM jobs WHERE project_id=?)",(pid,))
             con.execute("UPDATE jobs SET state='deleted',result=NULL,error=NULL WHERE project_id=?",(pid,))
-            for table in ('asset_overrides','assets','overrides','variables','ai_drafts','memberships'):
+            for table in ('asset_overrides','assets','overrides','variables','ai_drafts','ai_screenshots','memberships'):
                 con.execute('DELETE FROM '+table+' WHERE project_id=?',(pid,))
             con.execute("UPDATE revisions SET manifest='{}',config='{}' WHERE project_id=?",(pid,))
             con.execute("UPDATE projects SET status='deleted',config='{}',edit_version=edit_version+1,updated_at=? WHERE id=?",(now(),pid))

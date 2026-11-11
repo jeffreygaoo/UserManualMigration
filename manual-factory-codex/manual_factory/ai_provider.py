@@ -41,6 +41,7 @@ def complete(config,messages,max_tokens):
         with httpx.Client(timeout=httpx.Timeout(120,connect=10),trust_env=False,follow_redirects=False) as client:
             with client.stream('POST',config.get('base_url',PROVIDERS['deepseek'][0])+'/chat/completions',
                 headers={'Authorization':'Bearer '+config['api_key']},json=payload(config,messages,max_tokens,False)) as response:
+                if any(isinstance(m.get('content'),list) for m in messages) and response.status_code in (400,415,422):raise FactoryError('AI_VISION_UNSUPPORTED','模型拒绝图片输入，请确认支持视觉输入及图片数量/大小限制，或移除截图后重试')
                 check_status(response);data=bytearray();start=time.monotonic()
                 for chunk in response.iter_bytes():
                     data.extend(chunk)
@@ -59,6 +60,7 @@ def stream(config,messages,max_tokens,cancel):
         with httpx.Client(timeout=httpx.Timeout(20,connect=10),trust_env=False,follow_redirects=False) as client:
             with client.stream('POST',config.get('base_url',PROVIDERS['deepseek'][0])+'/chat/completions',
                 headers={'Authorization':'Bearer '+config['api_key']},json=payload(config,messages,max_tokens,True)) as response:
+                if any(isinstance(m.get('content'),list) for m in messages) and response.status_code in (400,415,422):raise FactoryError('AI_VISION_UNSUPPORTED','模型拒绝图片输入，请确认支持视觉输入及图片数量/大小限制，或移除截图后重试')
                 check_status(response);buffer='';size=0;finish=None;done=False;has_text=False;start=time.monotonic()
                 for chunk in response.iter_text():
                     if cancel.is_set():raise FactoryError('AI_CANCELLED','Generation stopped')

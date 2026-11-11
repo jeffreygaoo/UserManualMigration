@@ -28,6 +28,7 @@ class Worker:
         if time.monotonic()-self._last_cleanup>30:
             from .project_deletion import ProjectDeletion
             ProjectDeletion(self.service).cleanup_pending()
+            self.service.ai_screenshots.cleanup()
             from .source_deletion import SourceDeletion
             SourceDeletion(self.service).cleanup_pending()
             self._last_cleanup=time.monotonic()

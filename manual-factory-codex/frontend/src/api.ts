@@ -12,6 +12,8 @@ const messages: Record<string, string> = {
     USER_EXISTS:'该用户名已存在，请使用其他名称。', LOGIN_RATE_LIMIT:'登录尝试过多，请等待5分钟后重试。',
     GIT_SERVER_INVALID:'请填写不含协议和路径的有效主机名与端口。',GIT_CA_INVALID:'CA 证书无效，请提供 PEM 格式的公开证书，不要填写私钥。',
     AI_MODELS_UNAVAILABLE:'该服务未提供模型列表，请手动填写模型ID。', AI_MODELS_INVALID:'模型列表格式不兼容，可手动填写模型ID。', AI_MODELS_LIMIT:'模型列表超出查询限制，可重试或手动填写。',
+    AI_SCREENSHOT_LIMIT:'最多上传10张截图，每张须大于0且不超过10 MB；请移除不用的截图后重试。',
+    AI_BODY_BOUNDARY:'模型修正后仍包含行动说明，请调整提示词或模型后重试。', AI_VISION_UNSUPPORTED:'模型拒绝图片输入，请确认模型支持视觉输入及图片限制，或移除截图重试。',
     AI_ENDPOINT_DENIED:'该地址尚未获准使用。请使用 DeepSeek、通义千问，或由管理员在“AI 服务配置”中添加并启用对应域名。',
     AI_REFERENCE_LIMIT:'参考文章内容过多，请减少篇数或选择较短的文章。', AI_CANCELLED:'已停止生成，文章未修改。',
     AI_DRAFT_LIMIT:'草稿达到数量或大小上限，请删除不再需要的候选后重试。', AI_DRAFT_CONFLICT:'其他窗口已修改这份草稿，请重新载入或另存一份。',
@@ -87,7 +89,7 @@ export class Api {
             };xhr.send(file);
         });
     }
-    async stream<T>(path:string,data:unknown,onEvent:(event:{type:string;text?:string;segment?:number;segments?:number})=>void,signal:AbortSignal):Promise<T>{
+    async stream<T>(path:string,data:unknown,onEvent:(event:{type:string;text?:string;segment?:number;segments?:number;stage?:string})=>void,signal:AbortSignal):Promise<T>{
         const response=await this.raw(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
         if(!response.body)throw new ApiError('AI_NETWORK',0,'无法读取生成结果。');
         const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',result:T|undefined;

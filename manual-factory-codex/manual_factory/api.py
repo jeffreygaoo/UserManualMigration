@@ -59,7 +59,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.11',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.12',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
@@ -243,6 +243,23 @@ def create_app(settings=None):
             raise FactoryError('INPUT_INVALID','Choose distinct existing articles from the same project revision')
         return service.mutate(actor,project_id,body.expected_revision,'operations',
             [{'op':'OVERRIDE','doc_id':c.doc_id,'content':c.content} for c in body.candidates])
+
+    @router.get('/projects/{project_id}/ai/screenshots')
+    def ai_screenshots(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]:return service.ai_screenshots.list(actor,project_id)
+
+    @router.post('/projects/{project_id}/ai/screenshots',status_code=201)
+    async def upload_ai_screenshot(project_id:ProjectId,request:Request,actor:Actor)->dict[str,Any]:
+        data=await request.body()
+        from starlette.concurrency import run_in_threadpool
+        return await run_in_threadpool(service.ai_screenshots.upload,actor,project_id,data)
+
+    @router.get('/projects/{project_id}/ai/screenshots/{shot_id}')
+    def ai_screenshot(project_id:ProjectId,shot_id:Annotated[str,ApiPath(pattern=r'^shot_[0-9a-f]{32}$')],actor:Actor,thumbnail:bool=True):
+        data,mime=service.ai_screenshots.content(actor,project_id,shot_id,thumbnail)
+        return Response(data,media_type=mime,headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+
+    @router.delete('/projects/{project_id}/ai/screenshots/{shot_id}')
+    def delete_ai_screenshot(project_id:ProjectId,shot_id:Annotated[str,ApiPath(pattern=r'^shot_[0-9a-f]{32}$')],actor:Actor)->dict[str,bool]:return service.ai_screenshots.delete(actor,project_id,shot_id)
 
     @router.get('/projects/{project_id}/ai/drafts')
     def ai_drafts(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]:
