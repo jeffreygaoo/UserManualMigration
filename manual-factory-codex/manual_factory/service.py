@@ -403,22 +403,18 @@ class Service:
         return self.project(actor,project_id)
 
     def image_usage(self,actor,project_id,expected=None):
-        from .image_usage import image_resources,all_drafts
+        import copy
+        from .image_usage import usage_report
+        from .preview_cache import usage_cache
         with self.db.read(snapshot=True) as con:
             project=self._project(con,project_id,actor)
             if expected is not None and project['edit_version']!=expected:
                 raise FactoryError('REVISION_CONFLICT','Project changed; refresh image references')
-            baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
-            assets=self._assets(con,project_id)
-            active,_=merge(baseline,files,project['config'],assets,render=False)
-            documents=all_drafts(baseline,project['config'])
-        included={d['id'] for d in active['documents']}
-        chapters=[];usage={}
-        for document in documents:
-            chapters.append(dict(id=document['id'],title=document['title'],file=document['file'],included=document['id'] in included))
-            for resource in sorted(image_resources(document,baseline.get('base_url','/'))):
-                usage.setdefault(resource,[]).append(document['id'])
-        return dict(edit_version=project['edit_version'],chapters=chapters,by_resource=usage)
+            raw=con.execute('SELECT manifest FROM baselines WHERE id=?',(project['baseline_id'],)).fetchone()['manifest']
+        # Registered metadata is authoritative for this read-only index. File
+        # integrity remains enforced when reading images, writing and exporting.
+        key=(str(self.settings.storage),project_id,project['edit_version'],digest(raw.encode()))
+        return copy.deepcopy(usage_cache.get_or_create(key,lambda:usage_report(json.loads(raw),project['config'],project['edit_version']),lambda value:len(canonical(value))))
 
     def image_reference(self,actor,project_id,image_id,doc_id,expected):
         from urllib.parse import quote
@@ -480,6 +476,12 @@ class Service:
         return catalog
 
     def asset_content(self,actor,project_id,image_id,standard=False,full=False):
+        return self.asset_preview(actor,project_id,image_id,standard,full)[0]
+
+    def asset_preview(self,actor,project_id,image_id,standard=False,full=False,thumbnail=False,if_none_match=None,compact=False):
+        from .preview_cache import image_cache
+        from PIL import Image,__version__ as pillow_version
+        if full and (thumbnail or compact):raise FactoryError('INPUT_INVALID','Choose thumbnail or full preview')
         with self.db.read(snapshot=True) as con:
             project=self._project(con,project_id,actor)
             record=next((r for r in self._asset_catalog(con,project) if r['id']==image_id),None)
@@ -490,19 +492,29 @@ class Service:
                 row=con.execute('SELECT blob FROM assets WHERE id=? AND project_id=?',(record['override_id'],project_id)).fetchone()
                 if not row: raise FactoryError('ASSET_CHANGED','Project image is missing')
                 data=row['blob']
+                if digest(data)!=expected:raise FactoryError('ASSET_CHANGED','Image checksum mismatch')
             else:
                 data=read_snapshot_file(self.settings.storage,project['baseline_id'],record['resource'],expected)
-        if digest(data)!=expected: raise FactoryError('ASSET_CHANGED','Image checksum mismatch')
-        inspect_image(data)
-        # Rasterize previews so source metadata or active formats cannot execute in the browser.
-        from PIL import Image
-        try:
-            image=Image.open(io.BytesIO(data))
-            if not full: image.thumbnail((1600,1600))
-            output=io.BytesIO()
-            image.convert('RGBA').save(output,format='PNG')
-            return output.getvalue()
-        except Exception: raise FactoryError('ASSET_INVALID','Image preview could not be generated') from None
+        variant='full' if full else 'thumbnail' if thumbnail else 'compact' if compact else 'preview'
+        etag='"'+digest((expected+'|preview-v2|'+pillow_version+'|'+variant).encode())+'"'
+        mime='image/webp' if thumbnail or compact else 'image/png'
+        # Authorize and validate the current source before either cache or 304.
+        if if_none_match and any(tag.strip().removeprefix('W/')==etag or tag.strip()=='*' for tag in if_none_match.split(',')):
+            return None,mime,etag
+        def render():
+            inspect_image(data)
+            try:
+                with Image.open(io.BytesIO(data)) as image:
+                    if thumbnail:image.thumbnail((480,480),Image.Resampling.LANCZOS)
+                    elif not full:image.thumbnail((1600,1600))
+                    output=io.BytesIO()
+                    with image.convert('RGBA') as raster:
+                        if thumbnail or compact:raster.save(output,format='WEBP',lossless=True,method=2)
+                        else:raster.save(output,format='PNG')
+                    return output.getvalue()
+            except Exception:raise FactoryError('ASSET_INVALID','Image preview could not be generated') from None
+        payload=image_cache.get_or_create((str(self.settings.storage),etag),render,len)
+        return payload,mime,etag
 
     def validation(self, actor, project_id):
         from .reference_risks import risks,confirmation_token

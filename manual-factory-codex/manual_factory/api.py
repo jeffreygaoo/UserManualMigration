@@ -59,7 +59,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.2',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.3',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
@@ -104,7 +104,7 @@ def create_app(settings=None):
                 return JSONResponse({'error':{'code':'FORBIDDEN','message':'Same-origin requests are required'}},status_code=403)
         response=await call_next(request)
         if request.url.path.startswith('/api/v1'):
-            response.headers['Cache-Control']='no-store'
+            if 'cache-control' not in response.headers:response.headers['Cache-Control']='no-store'
             if response.status_code==401:
                 response.delete_cookie(cookie_name,path='/api/v1',httponly=True,samesite='strict',secure=secure_cookie(request))
         return response
@@ -484,8 +484,10 @@ def create_app(settings=None):
         return service.cleanup_images(actor,project_id,body.expected_revision,body.resources)
 
     @router.get('/projects/{project_id}/images/{image_id}')
-    def image(project_id:ProjectId,image_id:Annotated[str,ApiPath(pattern=r'^image_[0-9a-f]{32}$')],actor:Actor,standard:bool=False,full:bool=False):
-        return Response(service.asset_content(actor,project_id,image_id,standard,full),media_type='image/png',headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+    def image(request:Request,project_id:ProjectId,image_id:Annotated[str,ApiPath(pattern=r'^image_[0-9a-f]{32}$')],actor:Actor,standard:bool=False,full:bool=False,thumbnail:bool=False,compact:bool=False):
+        payload,mime,etag=service.asset_preview(actor,project_id,image_id,standard,full,thumbnail,request.headers.get('if-none-match'),compact)
+        headers={'Cache-Control':'private, no-cache','ETag':etag,'Vary':'Cookie, Authorization','X-Content-Type-Options':'nosniff'}
+        return Response(payload,status_code=304 if payload is None else 200,media_type=mime,headers=headers)
 
     @router.delete('/projects/{project_id}/assets/{asset_id}')
     def restore_asset(project_id:ProjectId,asset_id:Annotated[str,ApiPath(pattern=r'^asset_[0-9a-f]{32}$')],body:s.Versioned,actor:Actor)->dict[str,Any]:

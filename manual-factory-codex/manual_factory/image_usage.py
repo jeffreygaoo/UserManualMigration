@@ -22,6 +22,20 @@ def all_drafts(baseline,config):
     return list(documents.values())
 
 
+def usage_report(baseline,config,version):
+    included={d['id'] for d in baseline['documents'] if d.get('module') not in config.get('remove_modules',[])}
+    for op in config.get('operations',[]):
+        if op['op'] in ('ADD','RESTORE'):included.add(op['doc_id'])
+        elif op['op']=='REMOVE':included.discard(op['doc_id'])
+    included-=set(config.get('excluded_document_ids',[]))
+    chapters=[];usage={}
+    for document in all_drafts(baseline,config):
+        chapters.append(dict(id=document['id'],title=document['title'],file=document['file'],included=document['id'] in included))
+        for resource in sorted(image_resources(document,baseline.get('base_url','/'))):
+            usage.setdefault(resource,[]).append(document['id'])
+    return dict(edit_version=version,chapters=chapters,by_resource=usage)
+
+
 def image_resources(document,base_url='/'):
     body=without_code(document['body'])
     body=re.sub(r'<!--.*?-->|\{/\*.*?\*/\}', '',body,flags=re.S)

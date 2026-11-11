@@ -15,7 +15,7 @@ function Thumbnail({ api, project, asset, standard = false, onOpen }: {
     const [url, setUrl] = useState(''), [error,setError] = useState(''), [attempt,setAttempt] = useState(0);
     const original=standard && !!asset.override_id;
     const checksum=original ? asset.standard_checksum || '' : asset.checksum;
-    useEffect(() => { let current = true, object = '';setUrl('');setError('');api.image(project, asset.id, original,checksum,attempt>0).then(blob => { object = URL.createObjectURL(blob); if (current)
+    useEffect(() => { let current = true, object = '';setUrl('');setError('');api.image(project, asset.id, original,checksum,attempt>0,false,true).then(blob => { object = URL.createObjectURL(blob); if (current)
         setUrl(object);
     else
         URL.revokeObjectURL(object); }).catch(e => {if(current)setError((e as Error).message || '图片加载失败。');}); return () => { current = false; if (object)

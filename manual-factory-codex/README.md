@@ -4,6 +4,8 @@
 
 ## 当前实施状态
 
+2026-11-10 0.6.3 优化图片引用索引与加载：引用查询不再读取全套图片，按修订缓存；列表小缩略图、正文无损预览、原尺寸放大与经鉴权的 ETag 重验证，原图及导出不变。见 [说明](docs/IMAGE_LOADING_PERFORMANCE.md)。
+
 2026-11-10 0.6.2 按后端部署能力展示导入入口：Windows 本地目录/Git，Docker 上传 ZIP/Git；接口同步限制，不根据浏览器判断。见 [部署导入能力](docs/IMPORT_CAPABILITIES.md)。
 
 2026-11-10 已支持浏览器上传 ZIP 导入标准手册，Windows 与 Docker 使用同一入口，含上传进度、工程识别、安全校验与临时文件清理。0.6.1 更新包包含此能力，见 [ZIP 导入说明](docs/ZIP_SOURCE_IMPORT.md)。
