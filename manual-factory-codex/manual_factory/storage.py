@@ -1,4 +1,5 @@
 """Bounded filesystem access and content-addressed immutable source snapshots."""
+from .timing import timed, stage
 import hashlib
 import json
 import os
@@ -142,6 +143,7 @@ def publish_directory(staging, target):
     staging.rename(target)
 
 
+@timed('image_file_read')
 def read_snapshot_file(storage,identifier,resource,expected,max_bytes=20*1024**2):
     """Read one registered resource, retaining path and content integrity checks."""
     if not re.fullmatch(r'base_[0-9a-f]{32}',identifier): raise FactoryError('INVALID_ID','Invalid baseline identifier')
@@ -160,6 +162,7 @@ def read_snapshot_file(storage,identifier,resource,expected,max_bytes=20*1024**2
     return data
 
 
+@timed('baseline_read')
 def read_snapshot(storage, identifier):
     if not re.fullmatch(r"base_[0-9a-f]{32}", identifier):
         raise FactoryError("INVALID_ID", "Invalid baseline identifier")

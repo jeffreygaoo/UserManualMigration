@@ -15,6 +15,15 @@ class Backend : IDisposable {
     Process process; IntPtr job=IntPtr.Zero; object logGate=new object();
     public Backend(string config) { Config=config; }
     public string Python {get{return Path.Combine(Root,"runtime","python","python.exe");}}
+    public void RefreshRuntimes() {
+        var settings=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(Config));
+        settings["node"]=Path.Combine(Root,"runtime","node","node.exe");
+        settings["node_packages"]=Path.Combine(Root,"runtime","node","node_modules");
+        settings["git"]=Path.Combine(Root,"runtime","git","cmd","git.exe");
+        string temporary=Config+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try {File.WriteAllText(temporary,new JavaScriptSerializer().Serialize(settings),new UTF8Encoding(false));File.Replace(temporary,Config,null);}
+        finally {if(File.Exists(temporary))File.Delete(temporary);}
+    }
     public ProcessStartInfo Command(string module,string arguments) {
         var p=new ProcessStartInfo(Python,"-m "+module+" "+arguments);
         p.WorkingDirectory=Path.Combine(Root,"app");p.UseShellExecute=false;p.CreateNoWindow=true;
@@ -109,7 +118,7 @@ class Program {
         Application.EnableVisualStyles();
         string profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ManualManager");
         string config=Path.Combine(profile,"runtime.json");
-        if(args.Length==2&&args[0]=="--smoke"){try{using(var smoke=new Backend(args[1])){smoke.Start();}Console.WriteLine("native-job-start-stop: passed");return 0;}catch(Exception e){Console.Error.WriteLine(e.Message);return 1;}}
+        if(args.Length==2&&args[0]=="--smoke"){try{using(var smoke=new Backend(args[1])){smoke.RefreshRuntimes();smoke.Start();}Console.WriteLine("native-job-start-stop: passed");return 0;}catch(Exception e){Console.Error.WriteLine(e.Message);return 1;}}
         bool created;using(var mutex=new Mutex(true,@"Local\ManualManager",out created)){
             if(!created){MessageBox.Show("工具已经运行，请从系统托盘打开工作台。");return 0;}
             try {
@@ -117,7 +126,7 @@ class Program {
                 bool needs=!File.Exists(config);
                 if(!needs)needs=!(bool)new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(backend.Run("status"))["initialized"];
                 if(needs&&!Setup(backend,profile))return 0;
-                backend.Run("ready");backend.Run("doctor");backend.Start();Application.Run(new ToolContext(backend));return 0;
+                backend.RefreshRuntimes();backend.Run("ready");backend.Run("doctor");backend.Start();Application.Run(new ToolContext(backend));return 0;
             }catch(Exception error){MessageBox.Show(error.Message,"项目手册管理工具启动失败");return 1;}
         }
     }

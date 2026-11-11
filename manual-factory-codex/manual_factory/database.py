@@ -1,4 +1,5 @@
 """SQLite repository with transactional edits and a persistent worker queue."""
+from .timing import stage
 import json
 import sqlite3
 import uuid
@@ -13,6 +14,8 @@ CREATE TABLE IF NOT EXISTS sources(
  created_by TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS baselines(
  id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES sources(id), manifest TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS source_deletions(
+ baseline_id TEXT PRIMARY KEY REFERENCES baselines(id), deleted_at TEXT NOT NULL, cleanup_pending INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS projects(
  id TEXT PRIMARY KEY, owner TEXT NOT NULL, baseline_id TEXT NOT NULL REFERENCES baselines(id),
  name TEXT NOT NULL, customer TEXT NOT NULL, platform_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft',
@@ -103,9 +106,9 @@ class Database:
     def transaction(self):
         connection = self.connect()
         try:
-            connection.execute("BEGIN IMMEDIATE")
-            yield connection
-            connection.commit()
+            with stage('db_wait'):connection.execute("BEGIN IMMEDIATE")
+            with stage('db_write'):yield connection
+            with stage('db_commit'):connection.commit()
         except Exception:
             connection.rollback()
             raise

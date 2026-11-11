@@ -1,4 +1,5 @@
 """Shared raster validation. Inspect dimensions before loading or decoding pixels."""
+from .timing import timed, stage
 import io
 import warnings
 from PIL import Image, UnidentifiedImageError
@@ -9,6 +10,7 @@ MAX_PIXELS = 40_000_000
 FORMATS = {'PNG','JPEG','GIF','WEBP','BMP','TIFF'}
 
 
+@timed('image_validate')
 def inspect_image(data, max_bytes=MAX_BYTES):
     if len(data) > max_bytes:
         raise FactoryError('ASSET_LIMIT','Image exceeds byte limit')

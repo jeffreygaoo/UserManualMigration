@@ -1,10 +1,12 @@
 # Windows 与 Docker Compose 交付
 
-发布版本0.6.0，配置格式1，数据结构版本1。Windows包和服务器镜像共用业务代码与模板。此版本不包含K8s部署，也不自动部署生成的客户网站。
+发布版本0.6.7，配置格式1，数据结构版本1。Windows包和服务器镜像共用业务代码与模板。此版本不包含K8s部署，也不自动部署生成的客户网站。
+
+标准手册导入按运行配置展示：Windows 仅“本地目录、Git 仓库”，默认本地目录；Docker 仅“上传 ZIP、Git 仓库”，默认上传 ZIP。后端返回部署能力并对不可用接口返回 403，不依据访问浏览器的操作系统推断。原有基线与项目继续可用。
 
 ## Windows
 
-运行ManualManager-0.6.0-setup.exe。安装到当前用户程序目录，创建桌面和开始菜单快捷方式，提供系统卸载入口。首次启动选择独立数据目录、可选的手册源目录，并设置systemuser密码。运行依赖随包提供，不要求另装Python、Node、Git或Office。
+运行ManualManager-0.6.7-setup.exe。安装到当前用户程序目录，创建桌面和开始菜单快捷方式，提供系统卸载入口。首次启动选择独立数据目录、可选的手册源目录，并设置systemuser密码。运行依赖随包提供，不要求另装Python、Node、Git或Office。
 
 启动后浏览器打开工作台，系统托盘提供打开工作台、备份数据、日志目录和退出。配置默认保存在%LOCALAPPDATA%\ManualManager\runtime.json，数据与版本化程序目录分开。使用Windows凭据管理器保存AI和私有Git密钥；升级沿用相同数据目录时无需重配。
 
@@ -26,7 +28,7 @@ init构建镜像，创建独立主密钥，提示输入systemuser密码；已有
 
 源码交付包首次构建需要访问镜像仓库及依赖源。若使用流水线提供的已验证镜像归档，先执行docker load -i 镜像归档，再创建上述目录，执行docker compose -f deploy/compose.yaml run --rm --no-deps initialize与start，避免现场构建。每个新版本保留原镜像，供回退使用。
 
-源码本地目录指服务器挂载的imports目录，不是浏览器电脑的磁盘。优先使用Git导入，公司GitLab主机与内部CA可通过现有页面配置。
+源码本地目录指服务器挂载的imports目录，不是浏览器电脑的磁盘。也可在“标准手册源→导入标准手册→上传 ZIP”直接上传浏览器电脑上的完整工程，无需先搬到服务器；单次 64 MiB、展开 256 MiB、最多 20000 项。公司GitLab主机与内部CA可通过现有页面配置。
 
 数据保存于data，备份保存于backups，主密钥保存于secrets/master.key。主密钥不进入镜像、数据库或数据备份；必须单独保管，丢失后无法解密既有凭据。Compose只向所需服务挂载密钥，API/Git凭据在credentials.sqlite3中加密保存，重启仍可读取。不要提交或随交付包分发运行后的secrets、data及backups目录。
 
@@ -65,6 +67,6 @@ Windows手工维护使用包内runtime\python\python.exe：
 
 安装前端依赖并执行npm run build。运行：
 
-    python scripts/build_release.py --windows --compose --output release/0.6.0
+    python scripts/build_release.py --windows --compose --output release/0.6.7
 
 Windows包在Windows上构建，使用固定校验和的官方Python/Node/MinGit，下载地址见deploy/runtime-lock.json。使用系统.NET编译启动器及安装器，通过系统IExpress生成安装EXE；不复制开发虚拟环境。Compose包按白名单收集源码，不包含真实数据。SHA256SUMS记录最终交付文件摘要。

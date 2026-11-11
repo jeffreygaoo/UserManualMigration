@@ -1,4 +1,5 @@
 """Application services shared by HTTP routes and the independent worker."""
+from .timing import timed, stage
 import base64
 import io
 import json
@@ -87,6 +88,7 @@ class Service:
         if actor.role not in roles:
             raise FactoryError("FORBIDDEN", "This role cannot perform this operation")
 
+    @timed('project_access')
     def _project(self, con, project_id, actor, write=False):
         row = con.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
         if not row or row["status"]=="deleted": raise FactoryError("NOT_FOUND", "Project not found")
@@ -102,6 +104,7 @@ class Service:
         result['can_write']=actor.role!='viewer' and (actor.role=='admin' or owner or (access is not None and access['access']=='write'))
         return result
 
+    @timed('project_assets')
     def _assets(self, con, project_id):
         return {r['resource']: r['blob'] for r in con.execute(
             "SELECT a.resource,a.blob FROM asset_overrides o JOIN assets a ON a.id=o.asset_id WHERE o.project_id=?", (project_id,))}
@@ -119,6 +122,7 @@ class Service:
 
     def import_source(self, actor, name, kind, reference):
         self.require_role(actor,'admin')
+        self.settings.require_import_method(kind)
         with self.capacity.reserve(1024**3):
             return self._import_source(actor,name,kind,reference)
 
@@ -131,14 +135,36 @@ class Service:
             server=self.git_servers.resolve(reference['repository_url'])
             baseline = import_git(reference['repository_url'], reference['ref'], self.settings.storage,
                                   self.git_servers.allowed_hosts(), self.settings.git,credential=credential,ca_pem=server['ca_pem'])
+        return self._register_source(actor,name,kind,reference,baseline)
+
+    def import_zip(self,actor,name,stream):
+        self.require_role(actor,'admin')
+        self.settings.require_import_method('zip')
+        from .zip_import import import_zip
+        with self.capacity.reserve(1024**3):
+            baseline=import_zip(stream,self.settings.storage)
+            return self._register_source(actor,name,'zip',{'archive_sha256':baseline['provenance']['resolved_revision']},baseline)
+
+    def _register_source(self,actor,name,kind,reference,baseline):
         self.capacity.check()
         with self.db.transaction() as con:
             existing = con.execute('SELECT source_id FROM baselines WHERE id=?', (baseline['id'],)).fetchone()
+            deleted = con.execute('SELECT cleanup_pending FROM source_deletions WHERE baseline_id=?', (baseline['id'],)).fetchone()
+            if deleted and deleted['cleanup_pending']:
+                raise FactoryError('SOURCE_CLEANUP_PENDING', '标准源正在清理，请稍后重新导入')
+            from .retention import safe_directory
+            path=safe_directory(self.settings.storage,'baseline/'+baseline['id'])
+            if not (path/'manifest.json').is_file() or not (path/'source').is_dir():
+                raise FactoryError('SOURCE_CHANGED', '标准源在导入期间已删除，请重新导入')
             source_id = existing['source_id'] if existing else identifier('src')
             if not existing:
                 con.execute('INSERT INTO sources VALUES(?,?,?,?,?,?)',
                     (source_id, name, kind, encode(reference), actor.id, now()))
                 con.execute('INSERT INTO baselines VALUES(?,?,?,?)', (baseline['id'], source_id, encode(baseline), now()))
+            if deleted:
+                con.execute('DELETE FROM source_deletions WHERE baseline_id=?',(baseline['id'],))
+                con.execute('UPDATE baselines SET created_at=? WHERE id=?',(now(),baseline['id']))
+                con.execute('UPDATE sources SET name=?,kind=?,reference=? WHERE id=?',(name,kind,encode(reference),source_id))
             audit(con, actor.id, None, 'source.import', source_id)
         return dict(source_id=source_id, baseline_id=baseline['id'], source_type=kind,
                     resolved_revision=baseline['provenance']['resolved_revision'], documents=len(baseline['documents']),
@@ -147,7 +173,7 @@ class Service:
     def sources(self, actor):
         self.require_role(actor, 'admin')
         with self.db.read(snapshot=True) as con:
-            return [dict(r) for r in con.execute('SELECT id,name,kind,created_at FROM sources ORDER BY created_at DESC')]
+            return [dict(r) for r in con.execute('SELECT id,name,kind,created_at FROM sources s WHERE EXISTS(SELECT 1 FROM baselines b WHERE b.source_id=s.id AND NOT EXISTS(SELECT 1 FROM source_deletions d WHERE d.baseline_id=b.id)) ORDER BY created_at DESC')]
 
     def system_overview(self,actor):
         self.require_role(actor,'admin')
@@ -162,11 +188,11 @@ class Service:
     def baselines(self, actor, baseline_id=None):
         with self.db.read(snapshot=True) as con:
             if baseline_id:
-                row = con.execute('SELECT manifest FROM baselines WHERE id=?',(baseline_id,)).fetchone()
+                row = con.execute('SELECT manifest FROM baselines b WHERE id=? AND NOT EXISTS(SELECT 1 FROM source_deletions d WHERE d.baseline_id=b.id)',(baseline_id,)).fetchone()
                 if not row: raise FactoryError('NOT_FOUND','Baseline not found')
                 return json.loads(row['manifest'])
-            return [dict(id=r['id'],source_id=r['source_id'],created_at=r['created_at'],display_name=r['name'],documents=len(json.loads(r['manifest'])['documents']))
-                for r in con.execute('SELECT b.*,s.name FROM baselines b JOIN sources s ON s.id=b.source_id ORDER BY b.created_at DESC')]
+            return [dict(id=r['id'],source_id=r['source_id'],created_at=r['created_at'],display_name=r['name'],documents=len(json.loads(r['manifest'])['documents']),project_count=r['project_count'])
+                for r in con.execute("SELECT b.*,s.name,(SELECT COUNT(*) FROM projects p WHERE p.baseline_id=b.id AND p.status!='deleted') AS project_count FROM baselines b JOIN sources s ON s.id=b.source_id WHERE NOT EXISTS(SELECT 1 FROM source_deletions d WHERE d.baseline_id=b.id) ORDER BY b.created_at DESC")]
 
     def create_project(self, actor, values):
         self.require_role(actor, 'admin','editor')
@@ -175,9 +201,14 @@ class Service:
         config = dict(name=values['name'], baseline_id=values['baseline_id'],
                       remove_modules=values.get('remove_modules',[]), excluded_document_ids=values.get('excluded_document_ids',[]), variables={}, operations=[])
         project_id = identifier('prj')
-        baseline, files = read_snapshot(self.settings.storage,config['baseline_id'])
+        try:
+            baseline, files = read_snapshot(self.settings.storage,config['baseline_id'])
+        except FileNotFoundError:
+            raise FactoryError('SOURCE_CHANGED','标准源已变更或删除，请刷新后重试') from None
         merge(baseline,files,config)
         with self.db.transaction() as con:
+            if con.execute('SELECT 1 FROM source_deletions WHERE baseline_id=?',(config['baseline_id'],)).fetchone():
+                raise FactoryError('NOT_FOUND','标准手册源已删除，请重新选择')
             con.execute('INSERT INTO projects(id,owner,baseline_id,name,customer,platform_name,config,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',
                 (project_id,actor.id,config['baseline_id'],values['name'],values.get('customer',''),values.get('platform_name',''),encode(config),now(),now()))
             audit(con,actor.id,project_id,'project.create',project_id)
@@ -193,6 +224,7 @@ class Service:
                                (actor.role=='admin',actor.id,actor.id))
             return [self._project(con,r['id'],actor) for r in rows]
 
+    @timed('save_service')
     def mutate(self, actor, project_id, expected, kind, value):
         check_secret(value)
         with self.db.transaction() as con:
@@ -391,22 +423,18 @@ class Service:
         return self.project(actor,project_id)
 
     def image_usage(self,actor,project_id,expected=None):
-        from .image_usage import image_resources,all_drafts
+        import copy
+        from .image_usage import usage_report
+        from .preview_cache import usage_cache
         with self.db.read(snapshot=True) as con:
             project=self._project(con,project_id,actor)
             if expected is not None and project['edit_version']!=expected:
                 raise FactoryError('REVISION_CONFLICT','Project changed; refresh image references')
-            baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
-            assets=self._assets(con,project_id)
-            active,_=merge(baseline,files,project['config'],assets,render=False)
-            documents=all_drafts(baseline,project['config'])
-        included={d['id'] for d in active['documents']}
-        chapters=[];usage={}
-        for document in documents:
-            chapters.append(dict(id=document['id'],title=document['title'],file=document['file'],included=document['id'] in included))
-            for resource in sorted(image_resources(document,baseline.get('base_url','/'))):
-                usage.setdefault(resource,[]).append(document['id'])
-        return dict(edit_version=project['edit_version'],chapters=chapters,by_resource=usage)
+            raw=con.execute('SELECT manifest FROM baselines WHERE id=?',(project['baseline_id'],)).fetchone()['manifest']
+        # Registered metadata is authoritative for this read-only index. File
+        # integrity remains enforced when reading images, writing and exporting.
+        key=(str(self.settings.storage),project_id,project['edit_version'],digest(raw.encode()))
+        return copy.deepcopy(usage_cache.get_or_create(key,lambda:usage_report(json.loads(raw),project['config'],project['edit_version']),lambda value:len(canonical(value))))
 
     def image_reference(self,actor,project_id,image_id,doc_id,expected):
         from urllib.parse import quote
@@ -468,7 +496,14 @@ class Service:
         return catalog
 
     def asset_content(self,actor,project_id,image_id,standard=False,full=False):
-        with self.db.read(snapshot=True) as con:
+        return self.asset_preview(actor,project_id,image_id,standard,full)[0]
+
+    @timed('preview_service')
+    def asset_preview(self,actor,project_id,image_id,standard=False,full=False,thumbnail=False,if_none_match=None,compact=False):
+        from .preview_cache import image_cache
+        from PIL import Image,__version__ as pillow_version
+        if full and thumbnail:raise FactoryError('INPUT_INVALID','Choose thumbnail or full preview')
+        with stage('image_read'), self.db.read(snapshot=True) as con:
             project=self._project(con,project_id,actor)
             record=next((r for r in self._asset_catalog(con,project) if r['id']==image_id),None)
             if not record: raise FactoryError('NOT_FOUND','Image not found')
@@ -478,19 +513,31 @@ class Service:
                 row=con.execute('SELECT blob FROM assets WHERE id=? AND project_id=?',(record['override_id'],project_id)).fetchone()
                 if not row: raise FactoryError('ASSET_CHANGED','Project image is missing')
                 data=row['blob']
+                if digest(data)!=expected:raise FactoryError('ASSET_CHANGED','Image checksum mismatch')
             else:
                 data=read_snapshot_file(self.settings.storage,project['baseline_id'],record['resource'],expected)
-        if digest(data)!=expected: raise FactoryError('ASSET_CHANGED','Image checksum mismatch')
-        inspect_image(data)
-        # Rasterize previews so source metadata or active formats cannot execute in the browser.
-        from PIL import Image
-        try:
-            image=Image.open(io.BytesIO(data))
-            if not full: image.thumbnail((1600,1600))
-            output=io.BytesIO()
-            image.convert('RGBA').save(output,format='PNG')
-            return output.getvalue()
-        except Exception: raise FactoryError('ASSET_INVALID','Image preview could not be generated') from None
+        variant='full-compact' if full and compact else 'full' if full else 'thumbnail' if thumbnail else 'compact' if compact else 'preview'
+        etag='"'+digest((expected+'|preview-v3|'+pillow_version+'|'+variant).encode())+'"'
+        mime='image/webp' if thumbnail or compact else 'image/png'
+        # Authorize and validate the current source before either cache or 304.
+        if if_none_match and any(tag.strip().removeprefix('W/')==etag or tag.strip()=='*' for tag in if_none_match.split(',')):
+            return None,mime,etag
+        @timed('preview_encode')
+        def render():
+            inspect_image(data)
+            try:
+                with Image.open(io.BytesIO(data)) as image:
+                    if thumbnail:image.thumbnail((480,480),Image.Resampling.LANCZOS)
+                    elif not full:image.thumbnail((1600,1600))
+                    output=io.BytesIO()
+                    with image.convert('RGBA') as raster:
+                        if thumbnail or compact:raster.save(output,format='WEBP',lossless=True,method=2,exact=True)
+                        else:raster.save(output,format='PNG')
+                    return output.getvalue()
+            except Exception:raise FactoryError('ASSET_INVALID','Image preview could not be generated') from None
+        with stage('preview_cache'):
+            payload=image_cache.get_or_create((str(self.settings.storage),etag),render,len)
+        return payload,mime,etag
 
     def validation(self, actor, project_id):
         from .reference_risks import risks,confirmation_token
@@ -524,10 +571,12 @@ class Service:
                     can_export_docx=not any(d['severity']=='BLOCKER' for d in common+word),
                     build_validation='not_run_no_sandbox',visual_qa='not_run')
 
+    @timed('upload_service')
     def upload_project_image(self,actor,project_id,expected,encoded):
         with self.db.read(snapshot=True) as con: self._project(con,project_id,actor,True)
         with self.capacity.reserve(4*len(encoded)+1024**2):
-            try: data=base64.b64decode(encoded,validate=True)
+            try:
+                with stage('image_decode'):data=base64.b64decode(encoded,validate=True)
             except ValueError: raise FactoryError('ASSET_INVALID','Invalid base64 image') from None
             image=inspect_image(data,max_bytes=10*1024**2)
             extension={'PNG':'png','JPEG':'jpg','GIF':'gif','WEBP':'webp'}.get(image['format'])
@@ -560,7 +609,8 @@ class Service:
             project=self._project(con,project_id,actor,True)
             if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Restore the project before editing images')
         resource=safe_relative(resource)
-        try: data=base64.b64decode(encoded,validate=True)
+        try:
+                with stage('image_decode'):data=base64.b64decode(encoded,validate=True)
         except ValueError: raise FactoryError('ASSET_INVALID','Invalid base64 image') from None
         if len(data)>10*1024*1024: raise FactoryError('ASSET_LIMIT','Images must not exceed 10 MiB')
         mime=inspect_image(data,max_bytes=10*1024**2)['mime']

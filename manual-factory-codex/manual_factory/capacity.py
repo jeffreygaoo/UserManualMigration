@@ -1,4 +1,5 @@
 """Application disk admission with cross-process SQLite reservations, not an OS quota."""
+from .timing import timed, stage
 import os
 import shutil
 import sqlite3
@@ -47,6 +48,7 @@ class Capacity:
         storage=self.settings.storage
         return tree_bytes(storage)+tree_bytes(storage.parent/(storage.name+'-import-tmp'))
 
+    @timed('capacity_check')
     def check(self):
         used=self.usage()
         if used>self.settings.storage_quota_bytes:

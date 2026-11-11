@@ -28,6 +28,9 @@ class BodyLimitMiddleware:
 
     async def __call__(self,scope,receive,send):
         if scope['type']!='http': return await self.app(scope,receive,send)
+        # ZIP route authenticates first, then streams into a bounded disk file.
+        if scope.get('path')=='/api/v1/sources/import/zip' and scope.get('method')=='POST':
+            return await self.app(scope,receive,send)
         # Bound actual streamed bytes, not just an untrusted Content-Length header.
         messages=[]; size=0
         while True:
@@ -56,15 +59,15 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.0',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.7',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
 
     @app.exception_handler(FactoryError)
     async def domain_error(request,exc):
-        status={'UNAUTHORIZED':401,'FORBIDDEN':403,'NOT_FOUND':404,'REVISION_CONFLICT':409,
-                'JOB_BUSY':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
+        status={'UNAUTHORIZED':401,'FORBIDDEN':403,'IMPORT_METHOD_DISABLED':403,'NOT_FOUND':404,'REVISION_CONFLICT':409,
+                'JOB_BUSY':409,'SOURCE_IN_USE':409,'SOURCE_CLEANUP_PENDING':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
                 'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,'LOGIN_RATE_LIMIT':429,'USER_EXISTS':409,'USER_PROTECTED':403,'LINK_STALE':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
         return JSONResponse({'error':exc.as_dict()},status_code=status)
 
@@ -91,6 +94,10 @@ def create_app(settings=None):
 
     @app.middleware('http')
     async def session_security(request,call_next):
+        entry_page=request.method in ('GET','HEAD') and request.url.path in ('/','/index.html')
+        if entry_page:
+            # Archive timestamps and equal-sized HTML can collide in stat-based ETags.
+            request.scope['headers']=[(k,v) for k,v in request.scope['headers'] if k.lower() not in (b'if-none-match',b'if-modified-since')]
         if request.url.path.startswith('/api/v1') and request.method not in ('GET','HEAD','OPTIONS'):
             if (settings.storage/'.maintenance').exists() and request.url.path!='/api/v1/auth/logout':
                 return JSONResponse({'error':{'code':'MAINTENANCE','message':'Maintenance in progress; retry after the upgrade'}},status_code=503)
@@ -100,8 +107,10 @@ def create_app(settings=None):
             if (origin and origin!=expected) or request.headers.get('sec-fetch-site')=='cross-site' or (not origin and not bearer_request and request.headers.get('x-requested-with')!='ManualFactory'):
                 return JSONResponse({'error':{'code':'FORBIDDEN','message':'Same-origin requests are required'}},status_code=403)
         response=await call_next(request)
-        if request.url.path.startswith('/api/v1'):
+        if entry_page:
             response.headers['Cache-Control']='no-store'
+        if request.url.path.startswith('/api/v1'):
+            if 'cache-control' not in response.headers:response.headers['Cache-Control']='no-store'
             if response.status_code==401:
                 response.delete_cookie(cookie_name,path='/api/v1',httponly=True,samesite='strict',secure=secure_cookie(request))
         return response
@@ -125,6 +134,10 @@ def create_app(settings=None):
         with service.db.read() as con:
             row=con.execute('SELECT username,is_system FROM users WHERE id=?',(actor.id,)).fetchone()
         return {'id':actor.id,'role':actor.role,'username':row['username'],'protected':bool(row['is_system'])}
+
+    @router.get('/runtime/capabilities')
+    def runtime_capabilities(actor:Actor)->dict[str,Any]:
+        return {'deployment_mode':settings.deployment_mode,'source_import_methods':list(settings.source_import_methods)}
 
     @router.post('/auth/login')
     def login(body:s.UserLogin,request:Request,response:CookieResponse)->dict[str,Any]:
@@ -284,6 +297,24 @@ def create_app(settings=None):
     def import_local(body:s.LocalImport,actor:Actor)->dict[str,Any]:
         return service.import_source(actor,body.display_name,'local',{'directory':body.directory})
 
+    @router.post('/sources/import/zip',status_code=201,openapi_extra={'requestBody':{'required':True,'content':{'application/zip':{'schema':{'type':'string','format':'binary'}}}}})
+    async def import_zip(request:Request,actor:Actor,display_name:s.Name)->dict[str,Any]:
+        import tempfile
+        from starlette.concurrency import run_in_threadpool
+        from .zip_import import MAX_UPLOAD
+        service.require_role(actor,'admin')
+        settings.require_import_method('zip')
+        if request.headers.get('content-type','').split(';')[0] not in ('application/zip','application/octet-stream'):
+            raise FactoryError('ARCHIVE_INVALID','Upload a ZIP file')
+        # Reserve before receiving; release and remove partial uploads on errors/disconnect.
+        with service.capacity.reserve(MAX_UPLOAD),tempfile.TemporaryFile(dir=settings.storage) as stream:
+            size=0
+            async for chunk in request.stream():
+                size+=len(chunk)
+                if size>MAX_UPLOAD:raise FactoryError('ZIP_UPLOAD_LIMIT','ZIP upload exceeds 64 MiB')
+                await run_in_threadpool(stream.write,chunk)
+            return await run_in_threadpool(service.import_zip,actor,display_name,stream)
+
     @router.post('/sources/import/git',status_code=201)
     def import_git(body:s.GitImport,actor:Actor)->dict[str,Any]:
         return service.import_source(actor,body.display_name,'git',{'repository_url':body.repository_url,'ref':body.ref})
@@ -312,6 +343,16 @@ def create_app(settings=None):
 
     @router.get('/baselines')
     def baselines(actor:Actor)->list[dict[str,Any]]: return service.baselines(actor)
+
+    @router.get('/baselines/{baseline_id}/deletion-preview')
+    def source_deletion_preview(baseline_id:BaseId,actor:Actor)->dict[str,Any]:
+        from .source_deletion import SourceDeletion
+        return SourceDeletion(service).preview(actor,baseline_id)
+
+    @router.delete('/baselines/{baseline_id}')
+    def delete_source(baseline_id:BaseId,body:s.ProjectDeletion,actor:Actor)->dict[str,bool]:
+        from .source_deletion import SourceDeletion
+        return SourceDeletion(service).delete(actor,baseline_id,body.confirmation,body.plan_token)
 
     @router.get('/baselines/{baseline_id}/summary')
     def baseline_summary(baseline_id:BaseId,actor:Actor)->dict[str,Any]:
@@ -459,8 +500,10 @@ def create_app(settings=None):
         return service.cleanup_images(actor,project_id,body.expected_revision,body.resources)
 
     @router.get('/projects/{project_id}/images/{image_id}')
-    def image(project_id:ProjectId,image_id:Annotated[str,ApiPath(pattern=r'^image_[0-9a-f]{32}$')],actor:Actor,standard:bool=False,full:bool=False):
-        return Response(service.asset_content(actor,project_id,image_id,standard,full),media_type='image/png',headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+    def image(request:Request,project_id:ProjectId,image_id:Annotated[str,ApiPath(pattern=r'^image_[0-9a-f]{32}$')],actor:Actor,standard:bool=False,full:bool=False,thumbnail:bool=False,compact:bool=False):
+        payload,mime,etag=service.asset_preview(actor,project_id,image_id,standard,full,thumbnail,request.headers.get('if-none-match'),compact)
+        headers={'Cache-Control':'private, no-cache','ETag':etag,'Vary':'Cookie, Authorization','X-Content-Type-Options':'nosniff'}
+        return Response(payload,status_code=304 if payload is None else 200,media_type=mime,headers=headers)
 
     @router.delete('/projects/{project_id}/assets/{asset_id}')
     def restore_asset(project_id:ProjectId,asset_id:Annotated[str,ApiPath(pattern=r'^asset_[0-9a-f]{32}$')],body:s.Versioned,actor:Actor)->dict[str,Any]:
@@ -508,4 +551,6 @@ def create_app(settings=None):
     app.include_router(router)
     frontend=Path(__file__).resolve().parents[1]/'frontend'/'dist'
     if frontend.is_dir(): app.mount('/',StaticFiles(directory=frontend,html=True),name='workbench')
+    from .timing import TimingMiddleware
+    app.add_middleware(TimingMiddleware)
     return app

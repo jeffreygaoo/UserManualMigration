@@ -1,4 +1,9 @@
 const messages: Record<string, string> = {
+    IMPORT_METHOD_DISABLED:'当前部署不支持该导入方式，请重新加载页面并选择可用方式。',
+    ZIP_UPLOAD_LIMIT:'ZIP 文件不能超过 64 MiB，请移除 node_modules、build 等生成目录后重新压缩。',
+    ZIP_PROJECT_ROOT:'未找到唯一的完整 Docusaurus 工程。请将 package.json、docusaurus.config 和 docs 等一起打包，可保留一层外目录。',
+    ARCHIVE_INVALID:'ZIP 已损坏、加密或包含重复路径、特殊文件，请重新打包。',PATH_ESCAPE:'ZIP 中含有不安全的文件路径，已拒绝导入。',
+    SOURCE_LIMIT:'工程文件数量或展开大小超过限制，请移除依赖和构建目录。',
     MAINTENANCE:'系统正在升级或备份，暂时不能保存或创建任务，请稍后重试。',
     JOB_BUSY:'项目仍有排队或运行中的交付任务，请等待任务结束后再操作。',
     LINK_PREFIX_INVALID:'前缀需为有效外部网址，可包含目录路径，但不能包含查询参数或锚点。',LINK_NO_MATCH:'选中的引用没有匹配该前缀，或替换后网址未变化，请调整前缀和选择范围。',
@@ -47,7 +52,8 @@ export class Api {
     private imageRequests = new Map<string, Promise<Blob>>();
     private imageBytes = 0;
     private imageActive = 0;
-    private imageQueue: (() => void)[] = [];
+    private interactiveImages=new Set<string>();
+    private imageQueue: {key:string;interactive:boolean;run:()=>void}[] = [];
     constructor(_token?: string) { }
     async raw(path: string, init: RequestInit = {}) {
         let response: Response;
@@ -67,6 +73,19 @@ export class Api {
     }
     async get<T>(path: string) { return (await this.raw(path)).json() as Promise<T>; }
     async send<T>(path: string, method: string, data: unknown) { return (await this.raw(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })).json() as Promise<T>; }
+    uploadZip<T>(name:string,file:File,onProgress:(percent:number)=>void):Promise<T>{
+        return new Promise((resolve,reject)=>{
+            const xhr=new XMLHttpRequest();xhr.open('POST','/api/v1/sources/import/zip?display_name='+encodeURIComponent(name));
+            xhr.setRequestHeader('Content-Type','application/zip');xhr.setRequestHeader('X-Requested-With','ManualFactory');xhr.timeout=300000;
+            xhr.upload.onprogress=e=>{if(e.lengthComputable)onProgress(Math.round(e.loaded/e.total*100));};
+            xhr.onerror=()=>reject(new ApiError('NETWORK_ERROR',0,'上传连接中断，请检查网络后重试。'));
+            xhr.ontimeout=()=>reject(new ApiError('UPLOAD_TIMEOUT',0,'上传或校验超时，请稍后检查基线列表后再重试。'));
+            xhr.onload=()=>{let data;try{data=JSON.parse(xhr.responseText);}catch{reject(new ApiError('HTTP_ERROR',xhr.status,'上传失败，请检查服务器上传大小限制。'));return;}
+                if(xhr.status>=200&&xhr.status<300)resolve(data as T);
+                else{if(xhr.status===401)window.dispatchEvent(new Event('session-expired'));reject(new ApiError(data?.error?.code||'HTTP_ERROR',xhr.status,data?.error?.message));}
+            };xhr.send(file);
+        });
+    }
     async stream<T>(path:string,data:unknown,onEvent:(event:{type:string;text?:string;segment?:number;segments?:number})=>void,signal:AbortSignal):Promise<T>{
         const response=await this.raw(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
         if(!response.body)throw new ApiError('AI_NETWORK',0,'无法读取生成结果。');
@@ -78,29 +97,52 @@ export class Api {
         }if(!result)throw new ApiError('AI_OUTPUT_INVALID',0,'生成中断，未返回完整候选文章。');return result;
         }finally{await reader.cancel().catch(()=>{});}
     }
-    async image(project: string, id: string, standard = false, checksum = '', retry = false, full = false): Promise<Blob> {
-        const key=JSON.stringify([project,id,standard,checksum,full]);
+    async image(project: string, id: string, standard = false, checksum = '', retry = false, full = false, thumbnail = false, interactive = false): Promise<Blob> {
+        const key=JSON.stringify([project,id,standard,checksum,full,thumbnail]);
         if (retry && this.imageCache.has(key)) { this.imageBytes-=this.imageCache.get(key)!.size;this.imageCache.delete(key); }
         const cached=this.imageCache.get(key);if(cached)return cached;
-        const pending=this.imageRequests.get(key);if(pending)return pending;
-        const task=this.loadImage(project,id,standard,full).then(blob=>{
+        if(interactive)this.interactiveImages.add(key);
+        const pending=this.imageRequests.get(key);if(pending){if(interactive){const queued=this.imageQueue.find(item=>item.key===key);if(queued){queued.interactive=true;this.wakeImages();}}return pending;}
+        const task=(async()=>{
+            if(full&&!retry){const reused=await this.reusableOriginal(project,id,standard,checksum);if(reused)return reused;}
+            return this.loadImage(project,id,standard,full,thumbnail,interactive||this.interactiveImages.has(key),key);
+        })().then(blob=>{
             const budget=16*1024*1024;
             if(blob.size<=budget){
-                while(this.imageCache.size && (this.imageCache.size>=32 || this.imageBytes+blob.size>budget)){
+                while(this.imageCache.size && (this.imageCache.size>=128 || this.imageBytes+blob.size>budget)){
                     const oldest=this.imageCache.keys().next().value!;this.imageBytes-=this.imageCache.get(oldest)!.size;this.imageCache.delete(oldest);
                 }
                 this.imageCache.set(key,blob);this.imageBytes+=blob.size;
             }
             return blob;
-        }).finally(()=>this.imageRequests.delete(key));
+        }).finally(()=>{this.imageRequests.delete(key);this.interactiveImages.delete(key);});
         this.imageRequests.set(key,task);return task;
     }
-    private async loadImage(project: string,id: string,standard: boolean,full: boolean): Promise<Blob> {
-        if(this.imageActive<4)this.imageActive++;else await new Promise<void>(resolve=>this.imageQueue.push(resolve));
+    cachedImage(project:string,id:string,standard:boolean,checksum:string):Blob|undefined{
+        for(const [full,thumbnail] of [[true,false],[false,false],[false,true]]){
+            const found=this.imageCache.get(JSON.stringify([project,id,standard,checksum,full,thumbnail]));if(found)return found;
+        }
+    }
+    private async reusableOriginal(project:string,id:string,standard:boolean,checksum:string):Promise<Blob|undefined>{
+        if(typeof createImageBitmap!=='function')return undefined;
+        for(const [thumbnail,limit] of [[false,1600],[true,480]] as const){
+            const blob=this.imageCache.get(JSON.stringify([project,id,standard,checksum,false,thumbnail]));if(!blob)continue;
+            try{const image=await createImageBitmap(blob);const original=image.width>0&&image.height>0&&Math.max(image.width,image.height)<limit;image.close();if(original)return blob;}catch{/* Invalid or unsupported cached images fall back to a fresh request. */}
+        }
+    }
+    private wakeImages(){
+        while(this.imageActive<4&&this.imageQueue.length){
+            let index=this.imageQueue.findIndex(item=>item.interactive);
+            if(index<0){if(this.imageActive>=3)return;index=0;}
+            this.imageActive++;this.imageQueue.splice(index,1)[0].run();
+        }
+    }
+    private async loadImage(project: string,id: string,standard: boolean,full: boolean,thumbnail: boolean,interactive:boolean,key:string): Promise<Blob> {
+        await new Promise<void>(resolve=>{this.imageQueue.push({key,interactive,run:resolve});this.wakeImages();});
         const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
-        try { return await (await this.raw(`/projects/${project}/images/${id}?standard=${standard}${full?'&full=true':''}`,{signal:controller.signal})).blob(); }
+        try { return await (await this.raw(`/projects/${project}/images/${id}?standard=${standard}${full?'&full=true&compact=true':thumbnail?'&thumbnail=true':'&compact=true'}`,{signal:controller.signal})).blob(); }
         catch(e){if(controller.signal.aborted)throw new ApiError('IMAGE_TIMEOUT',408,'图片加载超时，请重试。');throw e;}
-        finally {clearTimeout(timer);const next=this.imageQueue.shift();if(next)next();else this.imageActive--;}
+        finally {this.imageActive--;this.wakeImages();}
     }
     async download(job: string, kind: string) { const blob = await (await this.raw(`/exports/${job}/artifacts/${kind}`)).blob(); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `用户手册.${kind}`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
 }
