@@ -146,11 +146,22 @@ class Service:
         self.capacity.check()
         with self.db.transaction() as con:
             existing = con.execute('SELECT source_id FROM baselines WHERE id=?', (baseline['id'],)).fetchone()
+            deleted = con.execute('SELECT cleanup_pending FROM source_deletions WHERE baseline_id=?', (baseline['id'],)).fetchone()
+            if deleted and deleted['cleanup_pending']:
+                raise FactoryError('SOURCE_CLEANUP_PENDING', '标准源正在清理，请稍后重新导入')
+            from .retention import safe_directory
+            path=safe_directory(self.settings.storage,'baseline/'+baseline['id'])
+            if not (path/'manifest.json').is_file() or not (path/'source').is_dir():
+                raise FactoryError('SOURCE_CHANGED', '标准源在导入期间已删除，请重新导入')
             source_id = existing['source_id'] if existing else identifier('src')
             if not existing:
                 con.execute('INSERT INTO sources VALUES(?,?,?,?,?,?)',
                     (source_id, name, kind, encode(reference), actor.id, now()))
                 con.execute('INSERT INTO baselines VALUES(?,?,?,?)', (baseline['id'], source_id, encode(baseline), now()))
+            if deleted:
+                con.execute('DELETE FROM source_deletions WHERE baseline_id=?',(baseline['id'],))
+                con.execute('UPDATE baselines SET created_at=? WHERE id=?',(now(),baseline['id']))
+                con.execute('UPDATE sources SET name=?,kind=?,reference=? WHERE id=?',(name,kind,encode(reference),source_id))
             audit(con, actor.id, None, 'source.import', source_id)
         return dict(source_id=source_id, baseline_id=baseline['id'], source_type=kind,
                     resolved_revision=baseline['provenance']['resolved_revision'], documents=len(baseline['documents']),
@@ -159,7 +170,7 @@ class Service:
     def sources(self, actor):
         self.require_role(actor, 'admin')
         with self.db.read(snapshot=True) as con:
-            return [dict(r) for r in con.execute('SELECT id,name,kind,created_at FROM sources ORDER BY created_at DESC')]
+            return [dict(r) for r in con.execute('SELECT id,name,kind,created_at FROM sources s WHERE EXISTS(SELECT 1 FROM baselines b WHERE b.source_id=s.id AND NOT EXISTS(SELECT 1 FROM source_deletions d WHERE d.baseline_id=b.id)) ORDER BY created_at DESC')]
 
     def system_overview(self,actor):
         self.require_role(actor,'admin')
@@ -174,11 +185,11 @@ class Service:
     def baselines(self, actor, baseline_id=None):
         with self.db.read(snapshot=True) as con:
             if baseline_id:
-                row = con.execute('SELECT manifest FROM baselines WHERE id=?',(baseline_id,)).fetchone()
+                row = con.execute('SELECT manifest FROM baselines b WHERE id=? AND NOT EXISTS(SELECT 1 FROM source_deletions d WHERE d.baseline_id=b.id)',(baseline_id,)).fetchone()
                 if not row: raise FactoryError('NOT_FOUND','Baseline not found')
                 return json.loads(row['manifest'])
-            return [dict(id=r['id'],source_id=r['source_id'],created_at=r['created_at'],display_name=r['name'],documents=len(json.loads(r['manifest'])['documents']))
-                for r in con.execute('SELECT b.*,s.name FROM baselines b JOIN sources s ON s.id=b.source_id ORDER BY b.created_at DESC')]
+            return [dict(id=r['id'],source_id=r['source_id'],created_at=r['created_at'],display_name=r['name'],documents=len(json.loads(r['manifest'])['documents']),project_count=r['project_count'])
+                for r in con.execute("SELECT b.*,s.name,(SELECT COUNT(*) FROM projects p WHERE p.baseline_id=b.id AND p.status!='deleted') AS project_count FROM baselines b JOIN sources s ON s.id=b.source_id WHERE NOT EXISTS(SELECT 1 FROM source_deletions d WHERE d.baseline_id=b.id) ORDER BY b.created_at DESC")]
 
     def create_project(self, actor, values):
         self.require_role(actor, 'admin','editor')
@@ -187,9 +198,14 @@ class Service:
         config = dict(name=values['name'], baseline_id=values['baseline_id'],
                       remove_modules=values.get('remove_modules',[]), excluded_document_ids=values.get('excluded_document_ids',[]), variables={}, operations=[])
         project_id = identifier('prj')
-        baseline, files = read_snapshot(self.settings.storage,config['baseline_id'])
+        try:
+            baseline, files = read_snapshot(self.settings.storage,config['baseline_id'])
+        except FileNotFoundError:
+            raise FactoryError('SOURCE_CHANGED','标准源已变更或删除，请刷新后重试') from None
         merge(baseline,files,config)
         with self.db.transaction() as con:
+            if con.execute('SELECT 1 FROM source_deletions WHERE baseline_id=?',(config['baseline_id'],)).fetchone():
+                raise FactoryError('NOT_FOUND','标准手册源已删除，请重新选择')
             con.execute('INSERT INTO projects(id,owner,baseline_id,name,customer,platform_name,config,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',
                 (project_id,actor.id,config['baseline_id'],values['name'],values.get('customer',''),values.get('platform_name',''),encode(config),now(),now()))
             audit(con,actor.id,project_id,'project.create',project_id)

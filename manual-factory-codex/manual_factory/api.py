@@ -59,7 +59,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.4',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.6',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
@@ -67,7 +67,7 @@ def create_app(settings=None):
     @app.exception_handler(FactoryError)
     async def domain_error(request,exc):
         status={'UNAUTHORIZED':401,'FORBIDDEN':403,'IMPORT_METHOD_DISABLED':403,'NOT_FOUND':404,'REVISION_CONFLICT':409,
-                'JOB_BUSY':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
+                'JOB_BUSY':409,'SOURCE_IN_USE':409,'SOURCE_CLEANUP_PENDING':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
                 'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,'LOGIN_RATE_LIMIT':429,'USER_EXISTS':409,'USER_PROTECTED':403,'LINK_STALE':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
         return JSONResponse({'error':exc.as_dict()},status_code=status)
 
@@ -94,6 +94,10 @@ def create_app(settings=None):
 
     @app.middleware('http')
     async def session_security(request,call_next):
+        entry_page=request.method in ('GET','HEAD') and request.url.path in ('/','/index.html')
+        if entry_page:
+            # Archive timestamps and equal-sized HTML can collide in stat-based ETags.
+            request.scope['headers']=[(k,v) for k,v in request.scope['headers'] if k.lower() not in (b'if-none-match',b'if-modified-since')]
         if request.url.path.startswith('/api/v1') and request.method not in ('GET','HEAD','OPTIONS'):
             if (settings.storage/'.maintenance').exists() and request.url.path!='/api/v1/auth/logout':
                 return JSONResponse({'error':{'code':'MAINTENANCE','message':'Maintenance in progress; retry after the upgrade'}},status_code=503)
@@ -103,6 +107,8 @@ def create_app(settings=None):
             if (origin and origin!=expected) or request.headers.get('sec-fetch-site')=='cross-site' or (not origin and not bearer_request and request.headers.get('x-requested-with')!='ManualFactory'):
                 return JSONResponse({'error':{'code':'FORBIDDEN','message':'Same-origin requests are required'}},status_code=403)
         response=await call_next(request)
+        if entry_page:
+            response.headers['Cache-Control']='no-store'
         if request.url.path.startswith('/api/v1'):
             if 'cache-control' not in response.headers:response.headers['Cache-Control']='no-store'
             if response.status_code==401:
@@ -337,6 +343,16 @@ def create_app(settings=None):
 
     @router.get('/baselines')
     def baselines(actor:Actor)->list[dict[str,Any]]: return service.baselines(actor)
+
+    @router.get('/baselines/{baseline_id}/deletion-preview')
+    def source_deletion_preview(baseline_id:BaseId,actor:Actor)->dict[str,Any]:
+        from .source_deletion import SourceDeletion
+        return SourceDeletion(service).preview(actor,baseline_id)
+
+    @router.delete('/baselines/{baseline_id}')
+    def delete_source(baseline_id:BaseId,body:s.ProjectDeletion,actor:Actor)->dict[str,bool]:
+        from .source_deletion import SourceDeletion
+        return SourceDeletion(service).delete(actor,baseline_id,body.confirmation,body.plan_token)
 
     @router.get('/baselines/{baseline_id}/summary')
     def baseline_summary(baseline_id:BaseId,actor:Actor)->dict[str,Any]:
