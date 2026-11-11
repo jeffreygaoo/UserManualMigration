@@ -52,7 +52,8 @@ export class Api {
     private imageRequests = new Map<string, Promise<Blob>>();
     private imageBytes = 0;
     private imageActive = 0;
-    private imageQueue: (() => void)[] = [];
+    private interactiveImages=new Set<string>();
+    private imageQueue: {key:string;interactive:boolean;run:()=>void}[] = [];
     constructor(_token?: string) { }
     async raw(path: string, init: RequestInit = {}) {
         let response: Response;
@@ -96,12 +97,16 @@ export class Api {
         }if(!result)throw new ApiError('AI_OUTPUT_INVALID',0,'生成中断，未返回完整候选文章。');return result;
         }finally{await reader.cancel().catch(()=>{});}
     }
-    async image(project: string, id: string, standard = false, checksum = '', retry = false, full = false, thumbnail = false): Promise<Blob> {
+    async image(project: string, id: string, standard = false, checksum = '', retry = false, full = false, thumbnail = false, interactive = false): Promise<Blob> {
         const key=JSON.stringify([project,id,standard,checksum,full,thumbnail]);
         if (retry && this.imageCache.has(key)) { this.imageBytes-=this.imageCache.get(key)!.size;this.imageCache.delete(key); }
         const cached=this.imageCache.get(key);if(cached)return cached;
-        const pending=this.imageRequests.get(key);if(pending)return pending;
-        const task=this.loadImage(project,id,standard,full,thumbnail).then(blob=>{
+        if(interactive)this.interactiveImages.add(key);
+        const pending=this.imageRequests.get(key);if(pending){if(interactive){const queued=this.imageQueue.find(item=>item.key===key);if(queued){queued.interactive=true;this.wakeImages();}}return pending;}
+        const task=(async()=>{
+            if(full&&!retry){const reused=await this.reusableOriginal(project,id,standard,checksum);if(reused)return reused;}
+            return this.loadImage(project,id,standard,full,thumbnail,interactive||this.interactiveImages.has(key),key);
+        })().then(blob=>{
             const budget=16*1024*1024;
             if(blob.size<=budget){
                 while(this.imageCache.size && (this.imageCache.size>=128 || this.imageBytes+blob.size>budget)){
@@ -110,15 +115,34 @@ export class Api {
                 this.imageCache.set(key,blob);this.imageBytes+=blob.size;
             }
             return blob;
-        }).finally(()=>this.imageRequests.delete(key));
+        }).finally(()=>{this.imageRequests.delete(key);this.interactiveImages.delete(key);});
         this.imageRequests.set(key,task);return task;
     }
-    private async loadImage(project: string,id: string,standard: boolean,full: boolean,thumbnail: boolean): Promise<Blob> {
-        if(this.imageActive<4)this.imageActive++;else await new Promise<void>(resolve=>this.imageQueue.push(resolve));
+    cachedImage(project:string,id:string,standard:boolean,checksum:string):Blob|undefined{
+        for(const [full,thumbnail] of [[true,false],[false,false],[false,true]]){
+            const found=this.imageCache.get(JSON.stringify([project,id,standard,checksum,full,thumbnail]));if(found)return found;
+        }
+    }
+    private async reusableOriginal(project:string,id:string,standard:boolean,checksum:string):Promise<Blob|undefined>{
+        if(typeof createImageBitmap!=='function')return undefined;
+        for(const [thumbnail,limit] of [[false,1600],[true,480]] as const){
+            const blob=this.imageCache.get(JSON.stringify([project,id,standard,checksum,false,thumbnail]));if(!blob)continue;
+            try{const image=await createImageBitmap(blob);const original=image.width>0&&image.height>0&&Math.max(image.width,image.height)<limit;image.close();if(original)return blob;}catch{/* Invalid or unsupported cached images fall back to a fresh request. */}
+        }
+    }
+    private wakeImages(){
+        while(this.imageActive<4&&this.imageQueue.length){
+            let index=this.imageQueue.findIndex(item=>item.interactive);
+            if(index<0){if(this.imageActive>=3)return;index=0;}
+            this.imageActive++;this.imageQueue.splice(index,1)[0].run();
+        }
+    }
+    private async loadImage(project: string,id: string,standard: boolean,full: boolean,thumbnail: boolean,interactive:boolean,key:string): Promise<Blob> {
+        await new Promise<void>(resolve=>{this.imageQueue.push({key,interactive,run:resolve});this.wakeImages();});
         const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
-        try { return await (await this.raw(`/projects/${project}/images/${id}?standard=${standard}${full?'&full=true':thumbnail?'&thumbnail=true':'&compact=true'}`,{signal:controller.signal})).blob(); }
+        try { return await (await this.raw(`/projects/${project}/images/${id}?standard=${standard}${full?'&full=true&compact=true':thumbnail?'&thumbnail=true':'&compact=true'}`,{signal:controller.signal})).blob(); }
         catch(e){if(controller.signal.aborted)throw new ApiError('IMAGE_TIMEOUT',408,'图片加载超时，请重试。');throw e;}
-        finally {clearTimeout(timer);const next=this.imageQueue.shift();if(next)next();else this.imageActive--;}
+        finally {this.imageActive--;this.wakeImages();}
     }
     async download(job: string, kind: string) { const blob = await (await this.raw(`/exports/${job}/artifacts/${kind}`)).blob(); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `用户手册.${kind}`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
 }

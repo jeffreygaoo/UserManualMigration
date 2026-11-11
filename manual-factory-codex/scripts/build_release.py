@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
-VERSION='0.6.3'
+VERSION='0.6.6'
 def run(args,**kwargs):subprocess.run([str(a) for a in args],check=True,**kwargs)
 def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def source(target):

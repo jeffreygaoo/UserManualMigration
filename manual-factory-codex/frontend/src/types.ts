@@ -62,6 +62,7 @@ export type Baseline = {
     source_id: string;
     display_name?: string;
     documents?: number;
+    project_count?: number;
     created_at: string;
 };
 export type Manifest = {

@@ -64,6 +64,19 @@ class ImagePerformanceTests(unittest.TestCase):
         path=self.settings.storage/'baseline'/self.baseline/'source/static/img/screen.png';path.write_bytes(b'changed')
         response=self.client.get(route+'?thumbnail=true',headers=conditional);self.assertEqual(response.status_code,400);self.assertEqual(response.json()['error']['code'],'ASSET_CHANGED')
 
+    def test_full_compact_keeps_original_pixels_and_distinct_etag(self):
+        import base64
+        pixels=Image.new('RGBA',(7,9),(23,70,120,0));pixels.putpixel((0,0),(1,2,3,123));stream=io.BytesIO();pixels.save(stream,format='PNG')
+        self.request('POST',self.base+'/assets',{'expected_revision':1,'resource':'static/img/screen.png','data_base64':base64.b64encode(stream.getvalue()).decode()},status=201)
+        route=self.route();headers={'Authorization':'Bearer '+'b'*32}
+        png=self.client.get(route+'?full=true',headers=headers)
+        webp=self.client.get(route+'?full=true&compact=true',headers=headers)
+        self.assertEqual(webp.status_code,200);self.assertEqual(webp.headers['content-type'],'image/webp')
+        a=Image.open(io.BytesIO(png.content)).convert('RGBA');b=Image.open(io.BytesIO(webp.content)).convert('RGBA')
+        self.assertEqual(a.size,b.size);self.assertEqual(a.tobytes(),b.tobytes());self.assertNotEqual(png.headers['etag'],webp.headers['etag'])
+        response=self.client.get(route+'?full=true&compact=true',headers={**headers,'If-None-Match':webp.headers['etag']})
+        self.assertEqual(response.status_code,304)
+
     def test_cache_is_bounded_and_single_flight(self):
         cache=BoundedCache(10,2);calls=[]
         def make():calls.append(1);return b'12345'
