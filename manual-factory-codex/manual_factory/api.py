@@ -59,7 +59,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.6',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.7',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
@@ -551,4 +551,6 @@ def create_app(settings=None):
     app.include_router(router)
     frontend=Path(__file__).resolve().parents[1]/'frontend'/'dist'
     if frontend.is_dir(): app.mount('/',StaticFiles(directory=frontend,html=True),name='workbench')
+    from .timing import TimingMiddleware
+    app.add_middleware(TimingMiddleware)
     return app

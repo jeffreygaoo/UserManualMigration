@@ -1,4 +1,5 @@
 """Application services shared by HTTP routes and the independent worker."""
+from .timing import timed, stage
 import base64
 import io
 import json
@@ -87,6 +88,7 @@ class Service:
         if actor.role not in roles:
             raise FactoryError("FORBIDDEN", "This role cannot perform this operation")
 
+    @timed('project_access')
     def _project(self, con, project_id, actor, write=False):
         row = con.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
         if not row or row["status"]=="deleted": raise FactoryError("NOT_FOUND", "Project not found")
@@ -102,6 +104,7 @@ class Service:
         result['can_write']=actor.role!='viewer' and (actor.role=='admin' or owner or (access is not None and access['access']=='write'))
         return result
 
+    @timed('project_assets')
     def _assets(self, con, project_id):
         return {r['resource']: r['blob'] for r in con.execute(
             "SELECT a.resource,a.blob FROM asset_overrides o JOIN assets a ON a.id=o.asset_id WHERE o.project_id=?", (project_id,))}
@@ -221,6 +224,7 @@ class Service:
                                (actor.role=='admin',actor.id,actor.id))
             return [self._project(con,r['id'],actor) for r in rows]
 
+    @timed('save_service')
     def mutate(self, actor, project_id, expected, kind, value):
         check_secret(value)
         with self.db.transaction() as con:
@@ -494,11 +498,12 @@ class Service:
     def asset_content(self,actor,project_id,image_id,standard=False,full=False):
         return self.asset_preview(actor,project_id,image_id,standard,full)[0]
 
+    @timed('preview_service')
     def asset_preview(self,actor,project_id,image_id,standard=False,full=False,thumbnail=False,if_none_match=None,compact=False):
         from .preview_cache import image_cache
         from PIL import Image,__version__ as pillow_version
         if full and thumbnail:raise FactoryError('INPUT_INVALID','Choose thumbnail or full preview')
-        with self.db.read(snapshot=True) as con:
+        with stage('image_read'), self.db.read(snapshot=True) as con:
             project=self._project(con,project_id,actor)
             record=next((r for r in self._asset_catalog(con,project) if r['id']==image_id),None)
             if not record: raise FactoryError('NOT_FOUND','Image not found')
@@ -517,6 +522,7 @@ class Service:
         # Authorize and validate the current source before either cache or 304.
         if if_none_match and any(tag.strip().removeprefix('W/')==etag or tag.strip()=='*' for tag in if_none_match.split(',')):
             return None,mime,etag
+        @timed('preview_encode')
         def render():
             inspect_image(data)
             try:
@@ -529,7 +535,8 @@ class Service:
                         else:raster.save(output,format='PNG')
                     return output.getvalue()
             except Exception:raise FactoryError('ASSET_INVALID','Image preview could not be generated') from None
-        payload=image_cache.get_or_create((str(self.settings.storage),etag),render,len)
+        with stage('preview_cache'):
+            payload=image_cache.get_or_create((str(self.settings.storage),etag),render,len)
         return payload,mime,etag
 
     def validation(self, actor, project_id):
@@ -564,10 +571,12 @@ class Service:
                     can_export_docx=not any(d['severity']=='BLOCKER' for d in common+word),
                     build_validation='not_run_no_sandbox',visual_qa='not_run')
 
+    @timed('upload_service')
     def upload_project_image(self,actor,project_id,expected,encoded):
         with self.db.read(snapshot=True) as con: self._project(con,project_id,actor,True)
         with self.capacity.reserve(4*len(encoded)+1024**2):
-            try: data=base64.b64decode(encoded,validate=True)
+            try:
+                with stage('image_decode'):data=base64.b64decode(encoded,validate=True)
             except ValueError: raise FactoryError('ASSET_INVALID','Invalid base64 image') from None
             image=inspect_image(data,max_bytes=10*1024**2)
             extension={'PNG':'png','JPEG':'jpg','GIF':'gif','WEBP':'webp'}.get(image['format'])
@@ -600,7 +609,8 @@ class Service:
             project=self._project(con,project_id,actor,True)
             if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Restore the project before editing images')
         resource=safe_relative(resource)
-        try: data=base64.b64decode(encoded,validate=True)
+        try:
+                with stage('image_decode'):data=base64.b64decode(encoded,validate=True)
         except ValueError: raise FactoryError('ASSET_INVALID','Invalid base64 image') from None
         if len(data)>10*1024*1024: raise FactoryError('ASSET_LIMIT','Images must not exceed 10 MiB')
         mime=inspect_image(data,max_bytes=10*1024**2)['mime']

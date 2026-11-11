@@ -1,4 +1,5 @@
 """Pure deterministic overlay. Both exporters consume this exact result."""
+from .timing import timed, stage
 import copy
 import json
 import posixpath
@@ -48,6 +49,7 @@ def resolve_resource(file, url, base_url="/"):
     return safe_relative(key)
 
 
+@timed('content_merge')
 def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=None):
     from .platform_settings import apply
     files = apply(source_files,project,baseline)

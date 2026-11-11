@@ -1,4 +1,5 @@
 """SQLite repository with transactional edits and a persistent worker queue."""
+from .timing import stage
 import json
 import sqlite3
 import uuid
@@ -105,9 +106,9 @@ class Database:
     def transaction(self):
         connection = self.connect()
         try:
-            connection.execute("BEGIN IMMEDIATE")
-            yield connection
-            connection.commit()
+            with stage('db_wait'):connection.execute("BEGIN IMMEDIATE")
+            with stage('db_write'):yield connection
+            with stage('db_commit'):connection.commit()
         except Exception:
             connection.rollback()
             raise
