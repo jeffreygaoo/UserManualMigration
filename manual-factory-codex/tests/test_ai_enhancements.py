@@ -53,7 +53,7 @@ class EnhancementTests(unittest.TestCase):
         for url in ['http://allowed.test/v1','https://wrong.test/v1','https://u:p@allowed.test/v1','https://allowed.test:8443/v1','https://allowed.test/v1?key=secret','https://allowed.test/../private']:
             with self.subTest(url=url),self.assertRaises(FactoryError):endpoint('custom',url,('allowed.test',))
         self.assertEqual(endpoint('custom','https://allowed.test/v1/',('allowed.test',)),'https://allowed.test/v1')
-        self.service.ai.allowed_hosts=('allowed.test',)
+        self.service.ai_services.save(self.admin,dict(host='allowed.test',name='Allowed fixture',enabled=True,expected_version=0))
         status=self.request('PUT','/ai/config',dict(provider='custom',base_url='https://allowed.test/v1',model='local-model',api_key=old.FAKE_KEY))
         self.assertEqual(status['base_url'],'https://allowed.test/v1')
         self.request('PUT','/ai/config',dict(provider='custom',base_url='https://wrong.test/v1',model='local-model'),status=400)

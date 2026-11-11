@@ -382,3 +382,15 @@ class ExternalLinkPreview(Versioned):
 
 class ExternalLinkApply(ExternalLinkPreview):
     plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]
+
+
+class AIServiceSave(Input):
+    host: Annotated[str,Field(min_length=1,max_length=253)]
+    name: Name
+    enabled: bool = True
+    expected_version: Annotated[int,Field(ge=0)] = 0
+
+class AIServiceDelete(Input):
+    host: Annotated[str,Field(min_length=1,max_length=253)]
+    expected_version: Annotated[int,Field(ge=0)]
+    confirmation: Annotated[str,Field(max_length=250)]

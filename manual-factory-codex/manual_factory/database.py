@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS ai_drafts(
  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), actor TEXT NOT NULL,
  payload TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ai_drafts_owner ON ai_drafts(project_id,actor);
+CREATE TABLE IF NOT EXISTS ai_services(
+ host TEXT PRIMARY KEY,name TEXT NOT NULL,enabled INTEGER NOT NULL,deleted INTEGER NOT NULL,version INTEGER NOT NULL,updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS git_servers(
  authority TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL,
  ca_pem TEXT NOT NULL, version INTEGER NOT NULL, updated_at TEXT NOT NULL);

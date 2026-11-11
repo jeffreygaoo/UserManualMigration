@@ -51,8 +51,12 @@ def split_masked(text,limit=6000):
 class AIWriting:
     def __init__(self, storage, allowed_hosts=()):
         self.credentials=CredentialStore(storage)
-        self.allowed_hosts=allowed_hosts
+        self._allowed_hosts=allowed_hosts
         self.guard=threading.Lock();self.active=set()
+
+    @property
+    def allowed_hosts(self):
+        return tuple(self._allowed_hosts() if callable(self._allowed_hosts) else self._allowed_hosts)
 
     def status(self, actor):
         from .ai_provider import PROVIDERS
