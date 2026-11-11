@@ -11,7 +11,7 @@ const messages: Record<string, string> = {
     USER_PROTECTED:'系统超级管理员受保护，不允许修改、禁用、重置或删除。',
     USER_EXISTS:'该用户名已存在，请使用其他名称。', LOGIN_RATE_LIMIT:'登录尝试过多，请等待5分钟后重试。',
     GIT_SERVER_INVALID:'请填写不含协议和路径的有效主机名与端口。',GIT_CA_INVALID:'CA 证书无效，请提供 PEM 格式的公开证书，不要填写私钥。',
-    AI_ENDPOINT_DENIED:'该地址尚未获准使用。请使用 DeepSeek、通义千问，或由管理员配置允许的自定义 HTTPS 主机。',
+    AI_ENDPOINT_DENIED:'该地址尚未获准使用。请使用 DeepSeek、通义千问，或由管理员在“AI 服务配置”中添加并启用对应域名。',
     AI_REFERENCE_LIMIT:'参考文章内容过多，请减少篇数或选择较短的文章。', AI_CANCELLED:'已停止生成，文章未修改。',
     AI_DRAFT_LIMIT:'草稿达到数量或大小上限，请删除不再需要的候选后重试。', AI_DRAFT_CONFLICT:'其他窗口已修改这份草稿，请重新载入或另存一份。',
     WORD_TEMPLATE_INVALID:'模板格式或样式设置不受支持，请检查文件和填写内容。', WORD_TEMPLATE_LIMIT:'模板文件超过 2 MiB，请缩小文件后再上传。',

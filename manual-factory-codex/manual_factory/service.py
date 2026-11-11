@@ -37,7 +37,9 @@ class Service:
         self.users=Users(self)
         self.capacity = Capacity(settings)
         from .ai_writing import AIWriting
-        self.ai = AIWriting(settings.storage,settings.ai_hosts)
+        from .ai_services import AIServices
+        self.ai_services=AIServices(self)
+        self.ai = AIWriting(settings.storage,self.ai_services.allowed_hosts)
         from .template_manager import TemplateManager
         self.templates = TemplateManager(self)
         from .git_credentials import GitCredentials

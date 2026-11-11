@@ -59,7 +59,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.8',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.9',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
@@ -322,6 +322,15 @@ def create_app(settings=None):
     @router.post('/sources/git/credential')
     def git_credential(body:s.GitCredential,actor:Actor)->dict[str,Any]:
         return service.git_credentials.save(actor,body.repository_url,body.username,body.token)
+
+    @router.get('/system/ai-services')
+    def ai_services(actor:Actor)->list[dict[str,Any]]:return service.ai_services.list(actor)
+
+    @router.put('/system/ai-services')
+    def save_ai_service(body:s.AIServiceSave,actor:Actor)->dict[str,Any]:return service.ai_services.save(actor,body.model_dump())
+
+    @router.delete('/system/ai-services')
+    def delete_ai_service(body:s.AIServiceDelete,actor:Actor)->dict[str,bool]:return service.ai_services.delete(actor,body.model_dump())
 
     @router.get('/system/git-servers')
     def git_servers(actor:Actor)->list[dict[str,Any]]:return service.git_servers.list(actor)
