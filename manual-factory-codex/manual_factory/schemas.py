@@ -80,6 +80,7 @@ class AIGenerate(Versioned):
     title: Annotated[str, Field(max_length=200)] = ''
     doc_id: DocId | None = None
     reference_ids: Annotated[list[DocId],Field(max_length=5)] = []
+    screenshot_ids: Annotated[list[Annotated[str,StringConstraints(pattern=r'^shot_[0-9a-f]{32}$')]],Field(max_length=10)] = []
 
 
 class AICandidate(Input):
@@ -105,6 +106,7 @@ class AIDraftSave(Input):
     prompt: Annotated[str,Field(max_length=8000)] = ''
     doc_id: DocId | None = None
     reference_ids: Annotated[list[DocId],Field(max_length=5)] = []
+    screenshot_ids: Annotated[list[Annotated[str,StringConstraints(pattern=r'^shot_[0-9a-f]{32}$')]],Field(max_length=10)] = []
     document_ids: Annotated[list[DocId],Field(max_length=10)] = []
     candidates: Annotated[list[AICandidate],Field(max_length=10)] = []
 

@@ -132,3 +132,5 @@ Phase 3 已推进安全及转换加固：统一 ZIP 校验、Git 环境隔离、
 # Windows 与 Docker Compose 交付（0.6.0）
 
 安装包、统一运行配置、密钥保存、升级备份与回退操作见 [部署说明](docs/DEPLOYMENT.md)。Windows 包自带运行依赖，首次启动初始化管理员；Compose 分离 API 与 worker，采用外置主密钥的加密凭据存储。构建脚本只收集白名单源码与运行依赖，不打包试用数据。
+
+AI 写作支持选填参考截图（最多10张，每张10 MB），并在候选展示前检查和修正正文外行动说明。使用及限制见 [AI 截图与正文检查](docs/AI_SCREENSHOTS.md)。
