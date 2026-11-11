@@ -16,14 +16,17 @@ from tests import test_api as api_tests
 
 
 class ManagedTemplateTests(unittest.TestCase):
-    setUp=api_tests.ApiTests.setUp
+    def setUp(self):
+        api_tests.ApiTests.setUp(self)
+        from unittest.mock import patch
+        mock=patch('manual_factory.word_fields.refresh',return_value='unavailable');mock.start();self.addCleanup(mock.stop)
     tearDown=api_tests.ApiTests.tearDown
     request=api_tests.ApiTests.request
 
     def catalog(self):return self.request('GET','/word-templates')
 
     def create(self,parent=None,size=20):
-        default=next(t for t in self.catalog()['templates'] if t['id']=='manual-zh-v3')
+        default=next(t for t in self.catalog()['templates'] if t['id']=='manual-zh-v5')
         settings=copy.deepcopy(default['settings'])
         settings['page'].update(width=21.,height=29.7,left=2.,right=2.)
         settings['styles']['Heading 1'].update(font='黑体',size=float(size),color='203A52')
@@ -39,18 +42,18 @@ class ManagedTemplateTests(unittest.TestCase):
         return r.content
 
     def test_catalog_selection_and_access(self):
-        c=self.catalog();self.assertEqual(c['default_id'],'manual-zh-v3');self.assertFalse(c['can_manage'])
-        self.assertEqual(len(c['templates']),2);self.assertEqual(c['templates'][0]['version'],1)
+        c=self.catalog();self.assertEqual(c['default_id'],'manual-zh-v5');self.assertFalse(c['can_manage'])
+        self.assertEqual(len(c['templates']),1);self.assertEqual(c['templates'][0]['version'],1)
         template=self.create()
         selected=self.select(template['id']);self.assertEqual(selected['config']['word_template'],template['identity'])
         self.assertEqual(selected['edit_version'],2)
-        self.select('manual-zh-v3',version=1,status=409)
+        self.select('manual-zh-v5',version=1,status=409)
         self.select('wt_'+'f'*32,version=2,status=404)
         self.request('PUT',self.base+'/word-template',dict(expected_revision=2,template_id=template['id']),account='c',status=404)
         self.request('POST','/word-templates',dict(name='Forbidden',settings=template['settings']),status=403)
         self.request('PUT','/word-templates/'+template['id']+'/availability',{'active':False},status=403)
-        restored=self.select('manual-zh-v3',version=2)
-        self.assertEqual(restored['config']['word_template']['id'],'manual-zh-v3')
+        restored=self.select('manual-zh-v5',version=2)
+        self.assertEqual(restored['config']['word_template']['id'],'manual-zh-v5')
 
     def test_immutable_versions_and_archived_current_selection(self):
         first=self.create();self.select(first['id'])
@@ -67,7 +70,7 @@ class ManagedTemplateTests(unittest.TestCase):
         self.assertEqual(updated['config']['word_template'],second['identity'])
         self.request('PUT','/word-templates/'+first['id']+'/availability',{'active':True},account='a')
         self.select(first['id'],version=3)
-        self.request('PUT','/word-templates/manual-zh-v3/availability',{'active':False},account='a',status=400)
+        self.request('PUT','/word-templates/manual-zh-v5/availability',{'active':False},account='a',status=400)
 
     def test_style_and_sample_really_use_chinese_fonts(self):
         template=self.create();data=self.raw('/word-templates/'+template['id']+'/download')
@@ -93,7 +96,7 @@ class ManagedTemplateTests(unittest.TestCase):
         self.assertEqual(len(template['settings']['styles']),13)
 
     def test_invalid_uploads_and_settings_are_atomic(self):
-        reference=self.raw('/word-templates/manual-zh-v3/download')
+        reference=self.raw('/word-templates/manual-zh-v5/download')
         def corrupt(key,value):
             stream=io.BytesIO()
             with zipfile.ZipFile(io.BytesIO(reference)) as old,zipfile.ZipFile(stream,'w',zipfile.ZIP_DEFLATED) as new:

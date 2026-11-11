@@ -59,7 +59,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.13',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.14',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
@@ -298,6 +298,7 @@ def create_app(settings=None):
 
     @router.get('/word-templates/{template_id}/download')
     def download_word_template(template_id:s.TemplateId,actor:Actor):
+        service.templates.visible(template_id)
         _,data=service.templates.resolve(template_id)
         return Response(data,media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
             headers={'Content-Disposition':'attachment; filename="word-style-reference.docx"'})
@@ -310,6 +311,14 @@ def create_app(settings=None):
     @router.put('/word-templates/{template_id}/availability')
     def word_template_availability(template_id:s.TemplateId,body:s.TemplateAvailability,actor:Actor)->dict[str,Any]:
         return service.templates.availability(actor,template_id,body.active)
+
+    @router.get('/word-templates/{template_id}/deletion-preview')
+    def preview_template_deletion(template_id:s.TemplateId,actor:Actor,scope:Literal['version','family']='version')->dict[str,Any]:
+        return service.templates.deletion_preview(actor,template_id,scope)
+
+    @router.delete('/word-templates/{template_id}')
+    def delete_template(template_id:s.TemplateId,body:s.TemplateDeletion,actor:Actor)->dict[str,Any]:
+        return service.templates.delete(actor,template_id,body.model_dump())
 
     @router.put('/projects/{project_id}/word-template')
     def select_word_template(project_id:ProjectId,body:s.WordTemplateSelection,actor:Actor)->s.ProjectResponse:

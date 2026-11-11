@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS ai_drafts(
  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), actor TEXT NOT NULL,
  payload TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ai_drafts_owner ON ai_drafts(project_id,actor);
+CREATE TABLE IF NOT EXISTS word_template_deletions(
+ template_id TEXT PRIMARY KEY REFERENCES word_template_versions(id),actor TEXT NOT NULL,deleted_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ai_screenshots(
  id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),actor TEXT NOT NULL,mime TEXT NOT NULL,blob BLOB NOT NULL,thumb BLOB NOT NULL,width INTEGER NOT NULL,height INTEGER NOT NULL,created REAL NOT NULL,expires REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS ai_screenshots_owner ON ai_screenshots(project_id,actor,expires);

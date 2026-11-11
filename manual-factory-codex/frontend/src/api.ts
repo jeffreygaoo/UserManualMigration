@@ -1,4 +1,5 @@
 const messages: Record<string, string> = {
+    WORD_TEMPLATE_IN_USE:'仍有项目使用此模板，请先切换关联项目的模板。',WORD_TEMPLATE_DELETED:'模板已删除，历史交付仍保留。',WORD_OUTLINE_DEPTH:'目录或正文标题超过Word九级限制，请减少嵌套后再导出。',
     IMPORT_METHOD_DISABLED:'当前部署不支持该导入方式，请重新加载页面并选择可用方式。',
     ZIP_UPLOAD_LIMIT:'ZIP 文件不能超过 64 MiB，请移除 node_modules、build 等生成目录后重新压缩。',
     ZIP_PROJECT_ROOT:'未找到唯一的完整 Docusaurus 工程。请将 package.json、docusaurus.config 和 docs 等一起打包，可保留一层外目录。',

@@ -157,6 +157,11 @@ class WordTemplateSelection(Versioned):
 class TemplateAvailability(Input):
     active: bool
 
+class TemplateDeletion(Input):
+    scope: Literal['version','family'] = 'version'
+    confirmation: Annotated[str,Field(max_length=200)]
+    plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]
+
 
 class Delivery(Versioned):
     manual_version: Annotated[str, Field(max_length=80)] = ''

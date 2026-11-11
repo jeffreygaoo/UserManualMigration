@@ -8,8 +8,8 @@ from .errors import FactoryError
 from .storage import digest
 
 ROOT = Path(__file__).with_name('resources') / 'word'
-CURRENT = 'manual-zh-v3'
-BUILTINS = ((CURRENT, '内置中文手册'), ('manual-zh-v4', '内置用户操作手册'))
+CURRENT = 'manual-zh-v5'
+BUILTINS = ((CURRENT, '内置用户手册'),)
 SELECTABLE = frozenset(item[0] for item in BUILTINS)
 RENDERER = 3
 

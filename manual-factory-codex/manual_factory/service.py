@@ -104,6 +104,11 @@ class Service:
         if write and (actor.role == 'viewer' or (actor.role != 'admin' and not owner and access['access'] != 'write')):
             raise FactoryError("FORBIDDEN", "Project is read-only for this account")
         result=decode(row,'config')
+        # Older projects inherited the former default without storing its ID.
+        # Keep that effective binding; new projects always pin their edition.
+        if not result['config'].get('word_template'):
+            from .template_manager import load_template_id
+            result['config']['word_template']=load_template_id('manual-zh-v3')
         creator=con.execute('SELECT username FROM users WHERE id=?',(row['owner'],)).fetchone()
         result['creator_name']=creator['username'] if creator else row['owner']
         result['can_write']=actor.role!='viewer' and (actor.role=='admin' or owner or (access is not None and access['access']=='write'))
@@ -205,6 +210,8 @@ class Service:
         self.baselines(actor,values['baseline_id'])
         config = dict(name=values['name'], baseline_id=values['baseline_id'],
                       remove_modules=values.get('remove_modules',[]), excluded_document_ids=values.get('excluded_document_ids',[]), variables={}, operations=[])
+        from .word_templates import current_template
+        config['word_template']=current_template()
         project_id = identifier('prj')
         try:
             baseline, files = read_snapshot(self.settings.storage,config['baseline_id'])
@@ -283,6 +290,7 @@ class Service:
                     raise FactoryError('DELIVERY_INVALID','Delivery fields must be single-line text')
                 config['delivery']=value
             elif kind == 'word_template':
+                self.templates.selectable(value,con)
                 from .word_templates import SELECTABLE
                 if value.startswith('manual-') and value not in SELECTABLE:
                     raise FactoryError('WORD_TEMPLATE_ARCHIVED','This historical built-in template is no longer selectable')

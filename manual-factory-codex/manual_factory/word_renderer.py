@@ -23,6 +23,11 @@ def render_word(revision, files, target, convert, template_data=None):
         return render_old(revision,files,target,convert)
     identity, _ = load_template(revision['word_template'],template_data)
     doc = open_template(identity,template_data)
+    hierarchical='Factory Native TOC' in doc.styles
+    if hierarchical:
+        from .word_outline import outline
+        chapters=outline(revision['documents'],files)
+    else:chapters=revision['documents']
     # Optional trusted style markers survive "save as new version" and leave
     # all existing template bytes and their default palette unchanged.
     def shade_style(name,default):
@@ -50,7 +55,7 @@ def render_word(revision, files, target, convert, template_data=None):
     diagnostics, index = [], []
     images = 0
     width_cm = (doc.sections[0].page_width-doc.sections[0].left_margin-doc.sections[0].right_margin)/360000
-    bookmarks = {chapter['id']:'chapter_'+str(i) for i,chapter in enumerate(revision['documents'])}
+    bookmarks = {chapter['id']:'chapter_'+str(i) for i,chapter in enumerate(chapters)}
     routes = {chapter['slug'].rstrip('/') or '/':bookmarks[chapter['id']] for chapter in revision['documents']}
     by_file = {chapter['file']:bookmarks[chapter['id']] for chapter in revision['documents']}
     for paragraph in list(doc.paragraphs):
@@ -65,12 +70,13 @@ def render_word(revision, files, target, convert, template_data=None):
             paragraph._p.getparent().remove(paragraph._p)
     previous_navigation=False
     previous_module=None
-    for chapter_index, chapter in enumerate(revision['documents']):
-        converted = convert(chapter['body'])
+    for chapter_index, chapter in enumerate(chapters):
+        converted = convert(chapter['body']) if not chapter.get('_directory') else {'html':'','diagnostics':[]}
         diagnostics += [dict(d,file=chapter['file']) for d in converted['diagnostics']]
         if any(d['severity']=='BLOCKER' for d in converted['diagnostics']):
             raise FactoryError('MDX_UNSUPPORTED','Unsupported MDX in '+chapter['file'])
-        heading = doc.add_heading(chapter['title'],1)
+        chapter_level=chapter.get('_word_level',1)
+        heading = doc.add_heading(chapter['title'],chapter_level)
         # A navigation-only index and its first child should share the page flow.
         if previous_navigation and chapter.get('module')==previous_module:
             heading.paragraph_format.page_break_before=False
@@ -82,7 +88,15 @@ def render_word(revision, files, target, convert, template_data=None):
         start = OxmlElement('w:bookmarkStart'); start.set(qn('w:id'),str(chapter_index)); start.set(qn('w:name'),bookmarks[chapter['id']])
         end = OxmlElement('w:bookmarkEnd'); end.set(qn('w:id'),str(chapter_index))
         heading._p.insert(0,start); heading._p.append(end)
+        if chapter.get('_directory'):
+            previous_navigation=True
+            continue
         tree = html.fragment_fromstring(converted['html'] or '<p></p>',create_parent='div')
+        if hierarchical:
+            children=list(tree)
+            if children and re.fullmatch(r'h[1-6]',children[0].tag) and children[0].text_content().strip() in (chapter['title'].strip(),chapter.get('_article_title','').strip()):tree.remove(children[0])
+            heading_levels=[int(e.tag[1]) for e in tree.iter() if isinstance(e.tag,str) and re.fullmatch(r'h[1-6]',e.tag)]
+            first_level=min(heading_levels,default=1)
 
         def warn(code, message):
             diagnostics.append(diagnostic(code,message,file=chapter['file']))
@@ -289,8 +303,13 @@ def render_word(revision, files, target, convert, template_data=None):
                         paragraph.paragraph_format.space_after=Pt(3)
                         offset+=count
                 elif isinstance(tag,str) and re.fullmatch(r'h[1-6]',tag):
+                    if hierarchical and element.text:
+                        from .word_outline import clean_title
+                        element.text=clean_title(element.text)
                     if tag=='h1' and element.text_content().strip()==chapter['title'].strip(): continue
-                    paragraph=container.add_paragraph(style='Heading '+str(max(2,int(tag[1]))))
+                    level=chapter_level+1+int(tag[1])-first_level if hierarchical else max(2,int(tag[1]))
+                    if level>9:raise FactoryError('WORD_OUTLINE_DEPTH','文章内部标题超过Word九级标题限制，请减少嵌套')
+                    paragraph=container.add_paragraph(style='Heading '+str(level))
                     inline(paragraph,element,available=available)
                 elif tag=='hr':
                     container.add_paragraph()
@@ -304,9 +323,18 @@ def render_word(revision, files, target, convert, template_data=None):
                         container.add_paragraph('图 '+str(images)+('  '+'；'.join(captions) if captions else ''),'Caption')
                 if element.tail and element.tail.strip(): container.add_paragraph(element.tail)
         blocks(tree)
-        index.append({'id':chapter['id'],'sha256':chapter['sha256']})
+        if not chapter.get('_directory'):index.append({'id':chapter['id'],'sha256':chapter['sha256']})
     doc.core_properties.title=revision['project_name']+' 用户帮助手册'
     doc.core_properties.author=''; doc.core_properties.last_modified_by=''
+    if hierarchical:
+        from .word_fields import native_toc
+        for paragraph in list(doc.paragraphs):
+            if paragraph.text=='{{WORD_TOC}}':native_toc(doc,paragraph)
     doc.save(target)
+    toc='static_chapter_links_no_page_numbers'
+    if hierarchical:
+        from .word_fields import refresh
+        status=refresh(target);toc='native_multilevel_'+status
+        if status!='updated':diagnostics.append(diagnostic('WORD_TOC_UPDATE_REQUIRED','目录为原生Word目录，自动排版不可用或失败；请在Word中选择更新整个目录以显示准确页码','WARNING'))
     return {'documents':index,'images':images,'diagnostics':diagnostics,'template':identity,
-            'visual_qa':'not_run','toc':'static_chapter_links_no_page_numbers'}
+            'visual_qa':'not_run','toc':toc}
