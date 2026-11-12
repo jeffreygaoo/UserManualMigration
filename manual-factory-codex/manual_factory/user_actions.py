@@ -35,7 +35,7 @@ def batch_members(service,actor,project_id,ids,action,access):
     service.require_role(actor,'admin')
     if not ids or len(ids)>100 or len(set(ids))!=len(ids) or action not in ('add','remove') or access not in ('read','write'):raise FactoryError('INPUT_INVALID','Select 1-100 distinct users and valid membership options')
     with service.db.transaction() as con:
-        project=service._project(con,project_id,actor,True)
+        project=service._project(con,project_id,actor,True,allow_material=True)
         if project['owner'] in ids:raise FactoryError('INPUT_INVALID','Project owner access cannot be added or removed as membership')
         for uid in ids:
             user=con.execute('SELECT active,deleted_at FROM users WHERE id=?',(uid,)).fetchone()

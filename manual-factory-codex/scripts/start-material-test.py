@@ -1,0 +1,52 @@
+"""Start the stage-one API on loopback with a dedicated, non-production database."""
+import argparse
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+
+import httpx
+
+root = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser()
+parser.add_argument('--port', type=int, default=8766)
+args = parser.parse_args()
+work = root / '.local' / 'material-phase1'
+work.mkdir(parents=True, exist_ok=True)
+with socket.socket() as probe:
+    probe.bind(('127.0.0.1', args.port))
+# Do not inherit a production config, account token, key file or source root.
+env = {k:v for k,v in os.environ.items() if not k.startswith('MF_')}
+env.update(MF_STORAGE=str(work/'storage'), MF_ACCOUNTS='[]', MF_ALLOWED_ROOTS='[]',
+           MF_SECRET_BACKEND='memory', PYTHONUTF8='1')
+flags = (subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP) if os.name=='nt' else 0
+with (work/'api.log').open('ab') as log:
+    process = subprocess.Popen([sys.executable,'-m','uvicorn','manual_factory.api:create_app',
+        '--factory','--host','127.0.0.1','--port',str(args.port),'--no-access-log'],
+        cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+        creationflags=flags)
+url = f'http://127.0.0.1:{args.port}'
+try:
+    with httpx.Client(base_url=url,trust_env=False,timeout=5) as client:
+        for _ in range(100):
+            try:
+                if client.get('/health').is_success:
+                    break
+            except httpx.ConnectError:
+                pass
+            if process.poll() is not None:
+                raise RuntimeError('API exited; inspect .local/material-phase1/api.log')
+            time.sleep(.2)
+        else:
+            raise RuntimeError('Local API startup timed out')
+    status = dict(url=url, docs=url+'/docs', pid=process.pid, storage=env['MF_STORAGE'],
+                  scope='material-stage-one-local-only', worker_started=False)
+    (work/'status.json').write_text(json.dumps(status,indent=2),encoding='utf-8')
+    print(json.dumps(status))
+except Exception:
+    process.terminate()
+    process.wait(timeout=10)
+    raise
