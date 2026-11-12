@@ -468,3 +468,8 @@ class MaterialChapter(Input):
 
 class MaterialContentSave(Versioned):
     chapters: Annotated[list[MaterialChapter],Field(max_length=1000)]
+
+
+class MaterialBatchCreate(Input):
+    name: Name
+    project_id: Annotated[str,StringConstraints(pattern=r'^prj_[0-9a-f]{32}$')] | None = None

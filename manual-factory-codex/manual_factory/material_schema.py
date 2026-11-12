@@ -50,6 +50,18 @@ TABLES = [
  "CREATE INDEX IF NOT EXISTS material_chapter_tree ON material_chapters(project_id,parent_id,position)",
  "CREATE INDEX IF NOT EXISTS material_parse_queue ON material_parse_jobs(state,created_at)",
  "CREATE INDEX IF NOT EXISTS material_owner ON materials(owner,project_id)",
+ """CREATE TABLE IF NOT EXISTS material_parse_reports(
+ job_id TEXT PRIMARY KEY REFERENCES material_parse_jobs(id), diagnostics TEXT NOT NULL, block_count INTEGER NOT NULL)""",
+ """CREATE TABLE IF NOT EXISTS material_batches(
+ id TEXT PRIMARY KEY,owner TEXT NOT NULL,project_id TEXT REFERENCES projects(id),name TEXT NOT NULL,
+ source_key TEXT,sha256 TEXT,state TEXT NOT NULL,claim TEXT,lease_until REAL,attempts INTEGER NOT NULL DEFAULT 0,
+ report TEXT NOT NULL DEFAULT '[]',created_at TEXT NOT NULL,updated_at TEXT NOT NULL)""",
+ """CREATE TABLE IF NOT EXISTS material_entries(
+ version_id TEXT PRIMARY KEY REFERENCES material_versions(id),batch_id TEXT NOT NULL REFERENCES material_batches(id),
+ relative_path TEXT NOT NULL,UNIQUE(batch_id,relative_path))""",
+ """CREATE TABLE IF NOT EXISTS material_image_previews(
+ image_id TEXT PRIMARY KEY REFERENCES material_images(id),storage_key TEXT NOT NULL UNIQUE,sha256 TEXT NOT NULL)""",
+
 ]
 
 
