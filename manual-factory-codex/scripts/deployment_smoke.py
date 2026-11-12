@@ -61,7 +61,8 @@ def exercise(url,password,source):
             assert archive.testzip() is None
             assert ('word/document.xml' in archive.namelist()) if kind=='docx' else any(n.endswith('.md') for n in archive.namelist())
     fake='sk-'+secrets.token_hex(20)
-    status=request('PUT','/ai/config',{'api_key':fake,'model':'deepseek-flash'})
+    request('POST','/ai/connections',dict(name='Release smoke shared fixture',provider='custom',base_url='https://93.184.216.34/v1',api_key=fake,models=['model-a'],default_model='model-a',enabled=True))
+    status=request('GET','/ai/config')
     assert status['configured'] and status['credential_storage']=='encrypted_store',status
     return client,project['id'],fake
 
@@ -132,8 +133,8 @@ def container(work):
         assert fake.encode() not in (ROOT/'data/credentials.sqlite3').read_bytes()
         manage('backup')
         pointer=json.loads((ROOT/'backups/latest-upgrade.json').read_text())['backup']
-        manage('upgrade','manual-manager:0.6.14')
-        manage('rollback',pointer,'manual-manager:0.6.14')
+        manage('upgrade','manual-manager:0.6.16')
+        manage('rollback',pointer,'manual-manager:0.6.16')
         response=client.get('/api/v1/projects');response.raise_for_status();assert any(p['id']==pid for p in response.json())
         response=client.get('/api/v1/ai/config');response.raise_for_status();assert response.json()['configured']
         print(json.dumps(dict(platform='linux-compose',startup=True,exports=['zip','docx'],encrypted_restart=True,backup=True,upgrade=True,rollback=True,cookie_restart=True)))

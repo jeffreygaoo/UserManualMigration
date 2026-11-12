@@ -13,6 +13,7 @@ from .errors import FactoryError
 class CredentialStore:
     def __init__(self, storage, namespace='ai'):
         self.prefix = 'ManualFactory/AI/' + hashlib.sha256(str(storage).encode()).hexdigest()[:24] + '/'
+        if namespace!='ai':self.prefix='ManualFactory/'+namespace+'/'+hashlib.sha256(str(storage).encode()).hexdigest()[:24]+'/'
         self.memory = {}
         self.lock = threading.Lock()
         backend=os.environ.get('MF_SECRET_BACKEND','windows' if os.name=='nt' else 'memory')

@@ -23,27 +23,24 @@ class AIAPITests(unittest.TestCase):
     edit=api_tests.ApiTests.edit
 
     def configure(self):
-        self.service.ai.credentials.persistent=False
-        return self.request('PUT','/ai/config',{'api_key':FAKE_KEY,'model':'deepseek-flash'})
+        from tests.shared_ai_support import configure
+        return configure(self)
 
     def generate(self, **extra):
         return self.request('POST',self.base+'/ai/generate',dict(expected_revision=1,mode='new',prompt='Write a brief guide',title='Guide',**extra))
 
-    def test_no_key_and_account_isolation(self):
+    def test_shared_configuration_and_personal_key_removal_are_separate(self):
         self.service.ai.credentials.persistent=False
         self.assertFalse(self.request('GET','/ai/config')['configured'])
-        body=dict(expected_revision=1,mode='new',prompt='Write a guide')
         with patch.object(self.service.ai,'_complete') as call:
-            r=self.request('POST',self.base+'/ai/generate',body,status=400)
-            self.assertEqual(r['error']['code'],'AI_NOT_CONFIGURED');call.assert_not_called()
-        configured=self.configure()
-        self.assertTrue(configured['configured']);self.assertNotIn(FAKE_KEY,json.dumps(configured))
-        self.assertFalse(self.request('GET','/ai/config',account='a')['configured'])
+            result=self.request('POST',self.base+'/ai/generate',dict(expected_revision=1,mode='new',prompt='介绍'),status=400)
+            self.assertEqual(result['error']['code'],'AI_SELECTION_REQUIRED');call.assert_not_called()
+        configured=self.configure();self.assertTrue(configured['configured']);self.assertNotIn(FAKE_KEY,json.dumps(configured))
+        self.assertTrue(self.request('GET','/ai/config',account='a')['configured'])
         self.request('PUT','/ai/config',{'api_key':FAKE_KEY},account='d',status=403)
         self.request('DELETE','/ai/config',account='d',status=403)
-        self.request('PUT','/ai/config',{'api_key':'bad\nvalue-value-value'},status=400)
-        self.assertFalse(self.request('DELETE','/ai/config')['configured'])
-        self.assertFalse(self.request('GET','/ai/config')['configured'])
+        self.assertTrue(self.request('DELETE','/ai/config')['configured'])
+        self.assertFalse(self.request('GET','/ai/config')['legacy_configured'])
 
     def test_new_is_preview_only_and_saves_via_normal_operations(self):
         self.configure()

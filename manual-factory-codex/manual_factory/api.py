@@ -59,7 +59,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.14',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.16',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
@@ -203,27 +203,61 @@ def create_app(settings=None):
         return {'removed':True}
 
     @router.get('/ai/config')
-    def ai_config(actor:Actor)->dict[str,Any]: return service.ai.status(actor)
+    def ai_config(actor:Actor)->dict[str,Any]: return service.ai_shared.status(actor)
 
     @router.put('/ai/config')
     def configure_ai(body:s.AIConfig,actor:Actor)->dict[str,Any]:
         service.require_role(actor,'admin','editor')
-        return service.ai.configure(actor,body.api_key,body.model,body.provider,body.base_url)
+        raise FactoryError('AI_CONFIGURATION_MOVED','个人配置已停止用于写作，请由管理员在AI服务管理中创建共享服务')
 
     @router.delete('/ai/config')
     def clear_ai(actor:Actor)->dict[str,Any]:
         service.require_role(actor,'admin','editor')
-        return service.ai.clear(actor)
+        service.ai.clear(actor)
+        return service.ai_shared.status(actor)
 
     @router.post('/ai/models')
     def ai_models(body:s.AIModelList,actor:Actor)->dict[str,Any]:
         service.require_role(actor,'admin','editor')
-        return service.ai.models(actor,body.api_key,body.provider,body.base_url)
+        raise FactoryError('AI_CONFIGURATION_MOVED','请在AI服务管理中获取共享服务模型')
 
     @router.post('/ai/test')
     def test_ai(actor:Actor)->dict[str,Any]:
         service.require_role(actor,'admin','editor')
-        return service.ai.generate(actor,'',test=True)
+        raise FactoryError('AI_CONFIGURATION_MOVED','请在AI服务管理中测试共享服务')
+
+    @router.get('/ai/connections')
+    def ai_connections(actor:Actor)->dict[str,Any]:return service.ai_shared.list(actor)
+
+    @router.post('/ai/connections',status_code=201)
+    def create_ai_connection(body:s.AIConnectionSave,actor:Actor)->dict[str,Any]:return service.ai_shared.save(actor,body.model_dump())
+
+    @router.put('/ai/connections/{connection_id}')
+    def edit_ai_connection(connection_id:s.AIConnectionId,body:s.AIConnectionSave,actor:Actor)->dict[str,Any]:return service.ai_shared.save(actor,body.model_dump(),connection_id)
+
+    @router.post('/ai/connections/discover')
+    def discover_ai_models(body:s.AIConnectionProbe,actor:Actor)->dict[str,Any]:return service.ai_shared.probe(actor,body.model_dump())
+
+    @router.get('/ai/connections/{connection_id}/impacts')
+    def ai_impacts(connection_id:s.AIConnectionId,actor:Actor)->dict[str,Any]:return service.ai_shared.impacts(actor,connection_id)
+
+    @router.put('/ai/connections/{connection_id}/availability')
+    def ai_availability(connection_id:s.AIConnectionId,body:s.AIConnectionAvailability,actor:Actor)->dict[str,Any]:return service.ai_shared.availability(actor,connection_id,body.model_dump())
+
+    @router.delete('/ai/connections/{connection_id}')
+    def remove_ai_connection(connection_id:s.AIConnectionId,body:s.AIConnectionDelete,actor:Actor)->dict[str,Any]:return service.ai_shared.delete(actor,connection_id,body.model_dump())
+
+    @router.post('/ai/connections/{connection_id}/test')
+    def test_ai_connection(connection_id:s.AIConnectionId,body:s.AIConnectionVersion,actor:Actor)->dict[str,Any]:return service.ai_shared.test(actor,connection_id,body.expected_version)
+
+    @router.get('/ai/calls')
+    def ai_calls(actor:Actor)->list[dict[str,Any]]:return service.ai_shared.records(actor)
+
+    @router.get('/projects/{project_id}/ai/preference')
+    def ai_preference(project_id:ProjectId,actor:Actor)->dict[str,Any]:return service.ai_shared.preference(actor,project_id)
+
+    @router.put('/projects/{project_id}/ai/preference')
+    def save_ai_preference(project_id:ProjectId,body:s.AIPreference,actor:Actor)->dict[str,Any]:return service.ai_shared.preference(actor,project_id,body.model_dump())
 
     @router.post('/projects/{project_id}/ai/generate')
     def generate_ai(project_id:ProjectId,body:s.AIGenerate,actor:Actor)->dict[str,Any]:
@@ -358,10 +392,12 @@ def create_app(settings=None):
     def ai_services(actor:Actor)->list[dict[str,Any]]:return service.ai_services.list(actor)
 
     @router.put('/system/ai-services')
-    def save_ai_service(body:s.AIServiceSave,actor:Actor)->dict[str,Any]:return service.ai_services.save(actor,body.model_dump())
+    def save_ai_service(body:s.AIServiceSave,actor:Actor)->dict[str,Any]:
+        service.require_role(actor,'admin');raise FactoryError('AI_CONFIGURATION_MOVED','地址授权已整合进AI服务管理')
 
     @router.delete('/system/ai-services')
-    def delete_ai_service(body:s.AIServiceDelete,actor:Actor)->dict[str,bool]:return service.ai_services.delete(actor,body.model_dump())
+    def delete_ai_service(body:s.AIServiceDelete,actor:Actor)->dict[str,bool]:
+        service.require_role(actor,'admin');raise FactoryError('AI_CONFIGURATION_MOVED','历史域名策略已保留，地址授权在AI服务管理中维护')
 
     @router.get('/system/git-servers')
     def git_servers(actor:Actor)->list[dict[str,Any]]:return service.git_servers.list(actor)
