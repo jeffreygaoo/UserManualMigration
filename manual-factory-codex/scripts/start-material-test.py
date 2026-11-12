@@ -1,4 +1,4 @@
-"""Start the stage-one API on loopback with a dedicated, non-production database."""
+"""Start the material API and parser worker on loopback with a dedicated, non-production database."""
 import argparse
 import json
 import os
@@ -42,11 +42,17 @@ try:
             time.sleep(.2)
         else:
             raise RuntimeError('Local API startup timed out')
-    status = dict(url=url, docs=url+'/docs', pid=process.pid, storage=env['MF_STORAGE'],
-                  scope='material-stage-one-local-only', worker_started=False)
+    with (work/'material-worker.log').open('ab') as log:
+        worker=subprocess.Popen([sys.executable,'-m','manual_factory.material_worker'],cwd=root,env=env,
+            stdin=subprocess.DEVNULL,stdout=log,stderr=log,creationflags=flags)
+    time.sleep(.3)
+    if worker.poll() is not None:raise RuntimeError('Material worker exited; inspect material-worker.log')
+    status = dict(url=url, docs=url+'/docs', pid=process.pid, worker_pid=worker.pid, storage=env['MF_STORAGE'],
+                  scope='material-local-only', worker_started=True)
     (work/'status.json').write_text(json.dumps(status,indent=2),encoding='utf-8')
     print(json.dumps(status))
 except Exception:
+    if 'worker' in locals():worker.terminate();worker.wait(timeout=10)
     process.terminate()
     process.wait(timeout=10)
     raise

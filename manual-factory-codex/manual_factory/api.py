@@ -29,7 +29,7 @@ class BodyLimitMiddleware:
     async def __call__(self,scope,receive,send):
         if scope['type']!='http': return await self.app(scope,receive,send)
         # ZIP route authenticates first, then streams into a bounded disk file.
-        if scope.get('path')=='/api/v1/sources/import/zip' and scope.get('method')=='POST':
+        if scope.get('path') in ('/api/v1/sources/import/zip','/api/v1/materials/upload') and scope.get('method')=='POST':
             return await self.app(scope,receive,send)
         # Bound actual streamed bytes, not just an untrusted Content-Length header.
         messages=[]; size=0
@@ -437,6 +437,9 @@ def create_app(settings=None):
 
     @router.get('/baselines/{baseline_id}')
     def baseline(baseline_id:BaseId,actor:Actor)->dict[str,Any]: return service.baselines(actor,baseline_id)
+
+    from .material_api import install as install_material_api
+    install_material_api(router,service,Actor)
 
     @router.post('/material-projects',status_code=201)
     def create_material_project(body:s.CreateMaterialProject,actor:Actor)->s.ProjectResponse:

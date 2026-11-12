@@ -95,7 +95,9 @@ class Worker:
 
     def run_once(self):
         job=self.claim()
-        if job is None: return None
+        if job is None:
+            from .material_worker import MaterialWorker
+            return MaterialWorker(self.service).run_once()
         job['_deadline']=time.monotonic()+self.settings.export_timeout_seconds
         stop=threading.Event()
         thread=threading.Thread(target=self._heartbeat,args=(job,stop),daemon=True)
