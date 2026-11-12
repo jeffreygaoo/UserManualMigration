@@ -37,7 +37,11 @@ class Service:
         self.users=Users(self)
         self.capacity = Capacity(settings)
         from .ai_writing import AIWriting
-        self.ai = AIWriting(settings.storage,settings.ai_hosts)
+        from .ai_services import AIServices
+        self.ai_services=AIServices(self)
+        from .ai_screenshots import AIScreenshots
+        self.ai_screenshots=AIScreenshots(self)
+        self.ai = AIWriting(settings.storage,self.ai_services.allowed_hosts)
         from .template_manager import TemplateManager
         self.templates = TemplateManager(self)
         from .git_credentials import GitCredentials
@@ -75,7 +79,8 @@ class Service:
         check_secret([values['prompt'],values['title'],source,reference_text])
         if re.search(r'\bsk-[A-Za-z0-9_-]{16,}',values['prompt']+(source or '')):
             raise FactoryError('SECRET_DETECTED','Remove credentials from the prompt or article')
-        result = self.ai.generate(actor, values['prompt'], values['title'], source,references=reference_text,on_event=on_event,cancel=cancel)
+        screenshots=self.ai_screenshots.load(actor,project_id,values.get('screenshot_ids',[]))
+        result = self.ai.generate(actor, values['prompt'], values['title'], source,references=reference_text,on_event=on_event,cancel=cancel,screenshots=screenshots)
         # Never keep a database transaction open across a remote model request.
         with self.db.read() as con:
             current = self._project(con,project_id,actor,write=True)
@@ -278,8 +283,8 @@ class Service:
                     raise FactoryError('DELIVERY_INVALID','Delivery fields must be single-line text')
                 config['delivery']=value
             elif kind == 'word_template':
-                from .word_templates import CURRENT
-                if value.startswith('manual-') and value!=CURRENT:
+                from .word_templates import SELECTABLE
+                if value.startswith('manual-') and value not in SELECTABLE:
                     raise FactoryError('WORD_TEMPLATE_ARCHIVED','This historical built-in template is no longer selectable')
                 identity,_=self.templates.resolve(value,con)
                 row=con.execute('SELECT active FROM word_template_versions WHERE id=?',(value,)).fetchone()
@@ -581,6 +586,7 @@ class Service:
             image=inspect_image(data,max_bytes=10*1024**2)
             extension={'PNG':'png','JPEG':'jpg','GIF':'gif','WEBP':'webp'}.get(image['format'])
             if extension is None: raise FactoryError('ASSET_INVALID','Use PNG, JPEG, GIF or WebP')
+            checksum=digest(data)
             asset_id=identifier('asset')
             resource=f'static/img/projects/{project_id}/{asset_id}.{extension}'
             with self.db.transaction() as con:
@@ -589,15 +595,14 @@ class Service:
                 if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; reload before uploading')
                 config=project['config']
                 config.setdefault('project_assets',[]).append(resource)
-                baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
-                images=self._assets(con,project_id);images[resource]=data
-                merge(baseline,files,config,images)
-                con.execute('INSERT INTO assets VALUES(?,?,?,?,?,?,?)',(asset_id,project_id,resource,digest(data),image['mime'],data,now()))
+                # A generated project-local resource is independent of document merging.
+                # Full baseline integrity remains checked during validation/export.
+                con.execute('INSERT INTO assets VALUES(?,?,?,?,?,?,?)',(asset_id,project_id,resource,checksum,image['mime'],data,now()))
                 con.execute('INSERT INTO asset_overrides VALUES(?,?,?)',(project_id,resource,asset_id))
                 con.execute('UPDATE projects SET config=?,edit_version=edit_version+1,updated_at=? WHERE id=?',(encode(config),now(),project_id))
                 audit(con,actor.id,project_id,'asset.upload',asset_id)
             return dict(asset_id=asset_id,resource=resource,url='/'+resource[len('static/'):],
-                        checksum=digest(data),edit_version=expected+1)
+                        checksum=checksum,edit_version=expected+1)
 
     def upload_asset(self, actor, project_id, expected, resource, encoded):
         with self.db.read(snapshot=True) as con: self._project(con,project_id,actor,True)

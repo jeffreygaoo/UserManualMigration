@@ -23,18 +23,28 @@ def render_word(revision, files, target, convert, template_data=None):
         return render_old(revision,files,target,convert)
     identity, _ = load_template(revision['word_template'],template_data)
     doc = open_template(identity,template_data)
+    # Optional trusted style markers survive "save as new version" and leave
+    # all existing template bytes and their default palette unchanged.
+    def shade_style(name,default):
+        if name not in doc.styles:return default
+        nodes=doc.styles[name].element.xpath('./w:pPr/w:shd')
+        return nodes[0].get(qn('w:fill'),default) if nodes else default
+    header_fill=shade_style('Factory Table Header','243B53')
+    stripe_fill=shade_style('Factory Table Alternate','F3F6F9')
+    header_color=doc.styles['Factory Table Header'].font.color.rgb if 'Factory Table Header' in doc.styles else None
     metadata = revision.get('word_metadata', {})
     delivery=revision.get('delivery',{})
     version_text='；'.join(label+delivery[key] for key,label in (('manual_version','手册版本：'),('release_date','发布日期：'),('platform_version','适用平台版本：')) if delivery.get(key))
     replacements = {'{{PROJECT_NAME}}':revision['project_name'],
                     '{{CUSTOMER}}':'客户：'+metadata['customer'] if metadata.get('customer') else '',
                     '{{PLATFORM}}':'平台：'+metadata['platform_name'] if metadata.get('platform_name') else '',
-                    '{{CONTENT_VERSION}}':(version_text+'\n' if version_text else '')+'内容版本：'+revision['revision_id'][4:16]}
-    for paragraph in [*doc.paragraphs, *doc.sections[0].header.paragraphs]:
+                    '{{CONTENT_VERSION}}':(version_text+'\n' if version_text else '')+'内容版本：'+revision['revision_id'][4:16],
+                    '{{RELEASE_DATE}}':delivery.get('release_date',''), '{{MANUAL_VERSION}}':delivery.get('manual_version','')}
+    for paragraph in [*doc.paragraphs, *doc.sections[0].header.paragraphs,*[p for table in doc.tables for row in table.rows for cell in row.cells for p in cell.paragraphs]]:
         for key, value in replacements.items():
             if key in paragraph.text:
                 paragraph.text = paragraph.text.replace(key,value)
-                if not paragraph.text:
+                if not paragraph.text and paragraph._p.getparent().tag!=qn('w:tc'):
                     paragraph._p.getparent().remove(paragraph._p)
                 break
     diagnostics, index = [], []
@@ -79,7 +89,9 @@ def render_word(revision, files, target, convert, template_data=None):
 
         def text(paragraph, value, bold=False, italic=False, code=False):
             run = paragraph.add_run(value or '')
-            run.bold, run.italic = bold, italic
+            if 'Factory Table Header' in doc.styles:
+                run.bold,run.italic=True if bold else None,True if italic else None
+            else:run.bold, run.italic = bold, italic
             if code:
                 run.font.name = 'Consolas'; run.font.size = Pt(10)
             return run
@@ -227,7 +239,7 @@ def render_word(revision, files, target, convert, template_data=None):
             for column,width in zip(result.columns,widths): column.width=Cm(width)
             borders=OxmlElement('w:tblBorders')
             for side in ('top','left','bottom','right','insideH','insideV'):
-                border=OxmlElement('w:'+side); border.set(qn('w:val'),'single'); border.set(qn('w:sz'),'4'); border.set(qn('w:color'),'D9D9D9'); borders.append(border)
+                border=OxmlElement('w:'+side); border.set(qn('w:val'),'single'); border.set(qn('w:sz'),'4'); border.set(qn('w:color'),'000000' if 'Factory Table Header' in doc.styles else 'D9D9D9'); borders.append(border)
             result._tbl.tblPr.append(borders)
             if any(c.tag=='th' for c in rows[0]):
                 repeat=OxmlElement('w:tblHeader'); result.rows[0]._tr.get_or_add_trPr().append(repeat)
@@ -236,7 +248,7 @@ def render_word(revision, files, target, convert, template_data=None):
                 if rs>1 or cs>1: cell=cell.merge(result.cell(y+rs-1,x+cs-1))
                 cell.width=Cm(sum(widths[x:x+cs])); cell.vertical_alignment=WD_CELL_VERTICAL_ALIGNMENT.CENTER
                 props=cell._tc.get_or_add_tcPr()
-                shade=OxmlElement('w:shd'); shade.set(qn('w:fill'),'243B53' if source.tag=='th' else ('F3F6F9' if y%2 else 'FFFFFF')); props.append(shade)
+                shade=OxmlElement('w:shd'); shade.set(qn('w:fill'),header_fill if source.tag=='th' else (stripe_fill if y%2 else 'FFFFFF')); props.append(shade)
                 margins=OxmlElement('w:tcMar')
                 for side in ('top','left','bottom','right'):
                     margin=OxmlElement('w:'+side); margin.set(qn('w:w'),'100'); margin.set(qn('w:type'),'dxa'); margins.append(margin)
@@ -249,7 +261,7 @@ def render_word(revision, files, target, convert, template_data=None):
                 for paragraph in cell.paragraphs:
                     paragraph.style=doc.styles['Factory Table']
                     if source.tag=='th':
-                        for run in paragraph.runs: run.font.color.rgb=RGBColor(255,255,255); run.bold=True
+                        for run in paragraph.runs: run.font.color.rgb=header_color if header_color is not None else RGBColor(255,255,255); run.bold=True
             container.add_paragraph()
 
         def blocks(parent, container=doc, available=width_cm):

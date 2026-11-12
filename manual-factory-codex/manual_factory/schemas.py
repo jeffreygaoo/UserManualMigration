@@ -80,6 +80,7 @@ class AIGenerate(Versioned):
     title: Annotated[str, Field(max_length=200)] = ''
     doc_id: DocId | None = None
     reference_ids: Annotated[list[DocId],Field(max_length=5)] = []
+    screenshot_ids: Annotated[list[Annotated[str,StringConstraints(pattern=r'^shot_[0-9a-f]{32}$')]],Field(max_length=10)] = []
 
 
 class AICandidate(Input):
@@ -105,6 +106,7 @@ class AIDraftSave(Input):
     prompt: Annotated[str,Field(max_length=8000)] = ''
     doc_id: DocId | None = None
     reference_ids: Annotated[list[DocId],Field(max_length=5)] = []
+    screenshot_ids: Annotated[list[Annotated[str,StringConstraints(pattern=r'^shot_[0-9a-f]{32}$')]],Field(max_length=10)] = []
     document_ids: Annotated[list[DocId],Field(max_length=10)] = []
     candidates: Annotated[list[AICandidate],Field(max_length=10)] = []
 
@@ -382,3 +384,21 @@ class ExternalLinkPreview(Versioned):
 
 class ExternalLinkApply(ExternalLinkPreview):
     plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]
+
+
+class AIServiceSave(Input):
+    host: Annotated[str,Field(min_length=1,max_length=253)]
+    name: Name
+    enabled: bool = True
+    expected_version: Annotated[int,Field(ge=0)] = 0
+
+class AIServiceDelete(Input):
+    host: Annotated[str,Field(min_length=1,max_length=253)]
+    expected_version: Annotated[int,Field(ge=0)]
+    confirmation: Annotated[str,Field(max_length=250)]
+
+
+class AIModelList(Input):
+    api_key: Annotated[str,Field(max_length=512,repr=False)] = ''
+    provider: Literal['deepseek','qwen','custom'] = 'deepseek'
+    base_url: Annotated[str,Field(max_length=2048)] = ''

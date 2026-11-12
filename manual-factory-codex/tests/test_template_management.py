@@ -40,7 +40,7 @@ class ManagedTemplateTests(unittest.TestCase):
 
     def test_catalog_selection_and_access(self):
         c=self.catalog();self.assertEqual(c['default_id'],'manual-zh-v3');self.assertFalse(c['can_manage'])
-        self.assertEqual(len(c['templates']),1);self.assertEqual(c['templates'][0]['version'],1)
+        self.assertEqual(len(c['templates']),2);self.assertEqual(c['templates'][0]['version'],1)
         template=self.create()
         selected=self.select(template['id']);self.assertEqual(selected['config']['word_template'],template['identity'])
         self.assertEqual(selected['edit_version'],2)
