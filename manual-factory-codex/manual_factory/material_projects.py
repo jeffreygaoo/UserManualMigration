@@ -2,6 +2,15 @@
 from .database import audit, identifier, now
 from .errors import FactoryError
 from .service import check_secret, encode
+from .settings import Principal
+
+
+def template_identity(service,con,tid):
+    service.templates.selectable(tid,con)
+    if tid.startswith("wt_"):
+        row=con.execute("SELECT active FROM word_template_versions WHERE id=?",(tid,)).fetchone()
+        if not row or not row["active"]:raise FactoryError("WORD_TEMPLATE_ARCHIVED","Choose an active template")
+    return service.templates.resolve(tid,con)[0]
 
 
 class MaterialProjects:
@@ -9,6 +18,10 @@ class MaterialProjects:
         self.service, self.db = service, service.db
 
     def project(self, con, actor, pid, write=False):
+        if write:
+            row=con.execute('SELECT role,active,deleted_at FROM users WHERE id=?',(actor.id,)).fetchone()
+            if not row or not row['active'] or row['deleted_at']:raise FactoryError('FORBIDDEN','Account is no longer active')
+            actor=Principal(actor.id,row['role'])
         project = self.service._project(con, pid, actor, write, allow_material=True)
         if project['project_kind'] != 'material':
             raise FactoryError('PROJECT_KIND_UNSUPPORTED', 'Choose a material writing project')
@@ -21,8 +34,11 @@ class MaterialProjects:
         pid, stamp = identifier('prj'), now()
         config = dict(name=values['name'], baseline_id=None, remove_modules=[],
                       excluded_document_ids=[], variables={}, operations=[],
-                      word_template=current_template(), audience=values['audience'], purpose=values['purpose'])
+                      word_template=current_template(), manual_title=(values.get('manual_title') or '').strip() or values['name'], audience=values['audience'], purpose=values['purpose'])
         with self.db.transaction() as con:
+            user=con.execute('SELECT role,active,deleted_at FROM users WHERE id=?',(actor.id,)).fetchone()
+            if not user or not user['active'] or user['deleted_at'] or user['role'] not in ('admin','editor'):raise FactoryError('FORBIDDEN','Account cannot create projects')
+            if values.get('word_template_id'):config['word_template']=template_identity(self.service,con,values['word_template_id'])
             con.execute('INSERT INTO projects(id,owner,baseline_id,name,customer,platform_name,config,created_at,updated_at,project_kind) VALUES(?,?,NULL,?,?,?,?,?,?,?)',
                         (pid, actor.id, values['name'], values['customer'], values['platform_name'], encode(config), stamp, stamp, 'material'))
             audit(con, actor.id, pid, 'material_project.create', pid)
@@ -35,6 +51,7 @@ class MaterialProjects:
             return dict(project_id=pid, edit_version=project['edit_version'], chapters=chapters, outputs=['docx'])
 
     def save(self, actor, pid, expected, chapters):
+        if len(chapters)>1000 or sum(len(c['content']) for c in chapters)>10*1024**2:raise FactoryError('MATERIAL_CONTENT_LIMIT','Project content exceeds limit')
         check_secret(chapters)
         index = {c['id']: c for c in chapters}
         if len(index) != len(chapters):

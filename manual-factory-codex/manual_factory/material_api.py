@@ -144,3 +144,47 @@ def install(router,service,Actor):
     def image(version_id:str,image_id:str,actor:Actor,thumbnail:bool=True):
         data,mime=library.image(actor,version_id,image_id,thumbnail)
         return Response(data,media_type=mime,headers={'X-Content-Type-Options':'nosniff','Cache-Control':'no-store'})
+
+    from .material_workspace import MaterialWorkspace
+    workspace=MaterialWorkspace(service)
+
+    @router.get('/material-projects/{project_id}/workspace')
+    def workspace_read(project_id:str,actor:Actor,include_content:bool=True):return workspace.read(actor,project_id,include_content)
+
+    @router.put('/material-projects/{project_id}/settings')
+    def workspace_settings(project_id:str,body:s.MaterialSettings,actor:Actor)->s.ProjectResponse:
+        return workspace.settings(actor,project_id,body.model_dump())
+
+    @router.get('/material-projects/{project_id}/materials')
+    def workspace_materials(project_id:str,actor:Actor):return workspace.bindings(actor,project_id)
+
+    @router.put('/material-projects/{project_id}/materials')
+    def workspace_bind(project_id:str,body:s.MaterialBinding,actor:Actor)->s.ProjectResponse:
+        return workspace.bind(actor,project_id,body.expected_revision,body.version_id,body.parse_job_id)
+
+    @router.delete('/material-projects/{project_id}/materials/{version_id}')
+    def workspace_unbind(project_id:str,version_id:str,body:s.Versioned,actor:Actor)->s.ProjectResponse:
+        return workspace.unbind(actor,project_id,body.expected_revision,version_id)
+
+    @router.get('/material-projects/{project_id}/removed')
+    def removed_chapters(project_id:str,actor:Actor):return workspace.removed(actor,project_id)
+
+    @router.post('/material-projects/{project_id}/removed/{chapter_id}/restore')
+    def restore_chapter(project_id:str,chapter_id:str,body:s.Versioned,actor:Actor)->s.ProjectResponse:
+        return workspace.restore(actor,project_id,body.expected_revision,chapter_id)
+
+    @router.get('/material-projects/{project_id}/assets')
+    def workspace_assets(project_id:str,actor:Actor):return workspace.assets(actor,project_id)
+
+    @router.post('/material-projects/{project_id}/assets',status_code=201)
+    def workspace_image_upload(project_id:str,body:s.ProjectImageUpload,actor:Actor):
+        return workspace.upload(actor,project_id,body.expected_revision,body.data_base64)
+
+    @router.post('/material-projects/{project_id}/assets/adopt',status_code=201)
+    def workspace_image_adopt(project_id:str,body:s.MaterialAdoptImage,actor:Actor):
+        return workspace.adopt(actor,project_id,body.expected_revision,body.version_id,body.image_id)
+
+    @router.get('/material-projects/{project_id}/assets/{asset_id}')
+    def workspace_image(project_id:str,asset_id:str,actor:Actor):
+        data,mime=workspace.asset(actor,project_id,asset_id)
+        return Response(data,media_type=mime,headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})

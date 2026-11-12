@@ -40,3 +40,5 @@
 .source-card .source-detail{display:block;width:100%;text-align:left;color:inherit;padding:0}
 .source-actions{display:flex;gap:10px;justify-content:space-between;align-items:center;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);font-size:12px}
 .source-card .source-detail:focus-visible{outline:2px solid #285e4c;outline-offset:6px;border-radius:4px}
+
+.app-sidebar nav{min-height:0;overflow-y:auto}

@@ -360,6 +360,7 @@ class ProjectConfig(BaseModel):
     project_assets: list[str] = []
     variables: dict[str,str]
     operations: list[Operation]
+    manual_title: str = ""
     audience: str = ""
     purpose: str = ""
     delivery: dict[str,str] = Field(default_factory=dict)
@@ -453,6 +454,8 @@ class AIModelList(Input):
 
 class CreateMaterialProject(Input):
     name: Name
+    manual_title: Annotated[str,Field(max_length=200)] = ""
+    word_template_id: Annotated[str,Field(max_length=80)] | None = None
     customer: Annotated[str,Field(max_length=200)] = ''
     platform_name: Annotated[str,Field(max_length=200)] = ''
     audience: Annotated[str,Field(max_length=2000)] = ''
@@ -487,3 +490,18 @@ class MaterialCopy(Input):
     version_id: Annotated[str,StringConstraints(pattern=r'^mver_[0-9a-f]{32}$')]
     project_id: Annotated[str,StringConstraints(pattern=r'^prj_[0-9a-f]{32}$')]
     confirmation: Annotated[str,Field(max_length=500)]
+
+
+class MaterialSettings(Versioned):
+    manual_title: Name
+    audience: Annotated[str,Field(max_length=2000)] = ''
+    purpose: Annotated[str,Field(max_length=4000)] = ''
+    word_template_id: Annotated[str,Field(min_length=1,max_length=80)]
+
+class MaterialBinding(Versioned):
+    version_id: Annotated[str,StringConstraints(pattern=r'^mver_[0-9a-f]{32}$')]
+    parse_job_id: Annotated[str,StringConstraints(pattern=r'^mparse_[0-9a-f]{32}$')]
+
+class MaterialAdoptImage(Versioned):
+    version_id: Annotated[str,StringConstraints(pattern=r'^mver_[0-9a-f]{32}$')]
+    image_id: Annotated[str,StringConstraints(pattern=r'^mimg_[0-9a-f]{32}$')]
