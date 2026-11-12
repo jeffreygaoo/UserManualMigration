@@ -122,7 +122,7 @@ class AIConnections:
         if not cid or not model:raise FactoryError('AI_SELECTION_REQUIRED','请先选择AI服务和模型')
         start=time.monotonic();stamp=time.time();token=identifier('aicall')
         with self.db.transaction() as con:
-            if pid:self.service._project(con,pid,actor,True)
+            project=self.service._project(con,pid,actor,True) if pid else None
             row=self._row(con,cid)
             if not admin:self._valid(row,model)
             elif model not in json.loads(row['models']):raise FactoryError('AI_MODEL_UNAVAILABLE','请选择已保存模型')
@@ -135,7 +135,7 @@ class AIConnections:
             if vision and con.execute('SELECT 1 FROM ai_leases WHERE vision=1').fetchone():raise FactoryError('AI_BUSY','已有图片写作请求正在进行')
             if con.execute('SELECT COUNT(*) FROM ai_call_records WHERE actor=? AND started>?',(actor.id,stamp-60)).fetchone()[0]>=10 or con.execute('SELECT COUNT(*) FROM ai_call_records WHERE started>?',(stamp-60,)).fetchone()[0]>=30:raise FactoryError('AI_RATE_LIMIT','请求过于频繁：每人每分钟10次，全平台30次')
             con.execute('INSERT INTO ai_leases VALUES(?,?,?,?,?)',(token,actor.id,cid,int(vision),stamp+900))
-            con.execute('INSERT INTO ai_call_records VALUES(?,?,?,?,?,?,?,?,NULL,?,NULL,NULL,NULL)',(token,actor.id,pid,cid,row['name'],model,values.get('mode','test'),stamp,'running'))
+            con.execute('INSERT INTO ai_call_records(id,actor,project_id,connection_id,service_name,model,mode,started,duration_ms,outcome,error_code,input_tokens,output_tokens,project_name_snapshot) VALUES(?,?,?,?,?,?,?,?,NULL,?,NULL,NULL,NULL,?)',(token,actor.id,pid,cid,row['name'],model,values.get('mode','test'),stamp,'running',project['name'] if project else None))
         usage=[None,None];outcome='failed';error='AI_PROVIDER_ERROR'
         def check():
             with self.db.read() as con:latest=self._row(con,cid)
@@ -181,4 +181,4 @@ class AIConnections:
         return {'connected':True}
     def records(self,actor):
         self.service.require_role(actor,'admin')
-        with self.db.read() as con:return [dict(r) for r in con.execute('SELECT c.*,u.username,p.name AS project_name FROM ai_call_records c LEFT JOIN users u ON u.id=c.actor LEFT JOIN projects p ON p.id=c.project_id ORDER BY c.started DESC LIMIT 200')]
+        with self.db.read() as con:return [dict(r) for r in con.execute('SELECT c.*,u.username,COALESCE(p.name,c.project_name_snapshot) AS project_name,CASE WHEN c.project_id IS NOT NULL AND (p.id IS NULL OR d.project_id IS NOT NULL) THEN 1 ELSE 0 END AS project_deleted FROM ai_call_records c LEFT JOIN users u ON u.id=c.actor LEFT JOIN projects p ON p.id=c.project_id LEFT JOIN project_deletions d ON d.project_id=c.project_id ORDER BY c.started DESC LIMIT 200')]
