@@ -1,4 +1,6 @@
 const messages: Record<string, string> = {
+    MATERIAL_COPY_REQUIRED:'请先将个人素材复制到项目，再关联使用。',MATERIAL_NOT_READY:'素材还未完成解析，请等待或检查解析结果。',MATERIAL_NOT_LINKED:'请先关联对应的素材版本，再采用插图。',MATERIAL_CONTENT_LIMIT:'章节数量或正文总量超过限制，请拆分手册。',
+
     MATERIAL_FILE_LIMIT:'文件为空或超过上传大小限制。',MATERIAL_TYPE_UNSUPPORTED:'不支持此素材格式，请选择Word、文本、图片或ZIP。',
     MATERIAL_BATCH_LIMIT:'批次超过文件数量或总体积限制。',MATERIAL_DUPLICATE_PATH:'批次中已有同名路径，原件未覆盖。',
     MATERIAL_CHANGED:'素材校验失败，请刷新后重新上传。',MATERIAL_PARSE_TIMEOUT:'解析超时，可缩小文件后重试。',

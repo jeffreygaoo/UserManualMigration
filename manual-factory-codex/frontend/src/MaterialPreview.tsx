@@ -13,13 +13,13 @@ function OriginalImage({version,image,caption}:{version:string;image:string;capt
  return <>{!loaded&&!failed&&<><Busy text="正在读取原图…"/><img className="material-full-image" src={imageUrl(version,image)} alt="原图加载前的预览"/></>}{failed?<><p role="alert">原图读取失败，请重试。</p><Button onClick={()=>{setFailed(false);setLoaded(false);setRetry(n=>n+1);}}>重试原图</Button></>:<img style={{display:loaded?'block':'none'}} className="material-full-image" src={imageUrl(version,image,true)+`&retry=${retry}`} alt={caption||'素材图片原图'} onLoad={()=>setLoaded(true)} onError={()=>setFailed(true)}/>}</>;
 }
 
-export default function MaterialPreview({api,detail,onClose,onVersion}:{api:Api;detail:MaterialDetail;onClose:()=>void;onVersion:()=>void}){
- const [vid,setVid]=useState(detail.versions[0]?.id||''),[offset,setOffset]=useState(0),[report,setReport]=useState<ParseReport|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[refresh,setRefresh]=useState(0),[zoom,setZoom]=useState<{vid:string;id:string;caption:string}|null>(null),[target,setTarget]=useState<number|null>(null),[download,setDownload]=useState(false);
+export default function MaterialPreview({api,detail,onClose,onVersion,initialVersionId,parseJobId}:{api:Api;detail:MaterialDetail;onClose:()=>void;onVersion:()=>void;initialVersionId?:string;parseJobId?:string}){
+ const [vid,setVid]=useState(initialVersionId||detail.versions[0]?.id||''),[offset,setOffset]=useState(0),[report,setReport]=useState<ParseReport|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[refresh,setRefresh]=useState(0),[zoom,setZoom]=useState<{vid:string;id:string;caption:string}|null>(null),[target,setTarget]=useState<number|null>(null),[download,setDownload]=useState(false);
  const epoch=useRef(0),locked=useRef(false),version=detail.versions.find(v=>v.id===vid);
  useEffect(()=>{const current=++epoch.current;let live=true;setBusy(true);setError('');
-  const load=()=>api.get<ParseReport>(`/materials/versions/${vid}/parse?offset=${offset}`).then(data=>{if(live&&epoch.current===current)setReport(data);}).catch(e=>{if(live&&epoch.current===current){setError(e.message);if(e instanceof ApiError&&[403,404].includes(e.status))setReport(null);}}).finally(()=>{if(live&&epoch.current===current)setBusy(false);});
+  const load=()=>api.get<ParseReport>(`/materials/versions/${vid}/parse?offset=${offset}${vid===initialVersionId&&parseJobId?'&job_id='+parseJobId:''}`).then(data=>{if(live&&epoch.current===current)setReport(data);}).catch(e=>{if(live&&epoch.current===current){setError(e.message);if(e instanceof ApiError&&[403,404].includes(e.status))setReport(null);}}).finally(()=>{if(live&&epoch.current===current)setBusy(false);});
   void load();const interval=setInterval(()=>{if(document.visibilityState==='visible')void load();},4000);return()=>{live=false;clearInterval(interval);};
- },[api,vid,offset,refresh]);
+ },[api,vid,offset,refresh,initialVersionId,parseJobId]);
  useEffect(()=>{if(target!==null&&report?.blocks.some(b=>b.position===target))document.getElementById('material-block-'+target)?.scrollIntoView({block:'center',behavior:'smooth'});},[report,target]);
  async function retry(){if(locked.current)return;locked.current=true;try{await api.send('/materials/versions/'+vid+'/parse','POST',{});setNotice('已重新排队，旧解析快照仍保留。');setRefresh(n=>n+1);}catch(e){setError((e as Error).message);}finally{locked.current=false;}}
  async function original(){if(locked.current)return;locked.current=true;setDownload(true);setError('');try{await api.downloadFile('/materials/versions/'+vid+'/original',version?.filename||'素材',()=>{});setNotice('已交给浏览器下载，请查看下载列表。');}catch(e){setError((e as Error).message);}finally{locked.current=false;setDownload(false);}}
@@ -27,7 +27,7 @@ export default function MaterialPreview({api,detail,onClose,onVersion}:{api:Api;
  const data=report&&report.filename===version?.filename&&report.offset===offset?report:null;
  return <Modal title={`素材预览：${detail.name}`} onClose={onClose}>
  <div className="material-preview-toolbar"><Field label="素材版本"><select value={vid} onChange={e=>{setVid(e.target.value);setOffset(0);setReport(null);setTarget(null);}}>{detail.versions.map(v=><option key={v.id} value={v.id}>版本{v.version} · {v.filename} · {bytes(v.bytes)}</option>)}</select></Field><Button disabled={download} onClick={()=>void original()}>{download?'正在下载…':'下载原件'}</Button>{detail.can_write&&<Button onClick={onVersion}>上传新版本</Button>}</div>
- <ErrorBox error={error}/>{notice&&<p role="status">{notice}</p>}{busy&&!data&&<Busy text="正在读取解析内容…"/>}
+ {parseJobId&&<p className="muted">当前查看项目固定的解析快照。切换文件版本仅用于核对，不会修改项目关联。</p>}<ErrorBox error={error}/>{notice&&<p role="status">{notice}</p>}{busy&&!data&&<Busy text="正在读取解析内容…"/>}
  {data&&<><div className="material-status"><b>{states[data.state]||data.state}</b><span>共{data.block_count}个内容块，原件独立保留。</span>{detail.can_write&&!['queued','running'].includes(data.state)&&<Button onClick={()=>void retry()}>重新解析</Button>}</div>
  {['queued','running'].includes(data.state)&&<Busy text={data.state==='queued'?'正在等待后台解析…':'后台正在解析，页面将自动更新…'}/>}
  {data.error_code&&<p role="alert">{note(data.error_code)}</p>}

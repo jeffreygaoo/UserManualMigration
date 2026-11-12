@@ -47,6 +47,8 @@ TABLES = [
  block_id TEXT REFERENCES material_blocks(id), source_name TEXT NOT NULL, locator TEXT NOT NULL,
  created_at TEXT NOT NULL,
  FOREIGN KEY(project_id,chapter_id) REFERENCES material_chapters(project_id,id))""",
+ "CREATE INDEX IF NOT EXISTS material_asset_metadata ON assets(project_id,checksum,id,resource,mime_type,created_at)",
+ "CREATE INDEX IF NOT EXISTS material_chapter_restore ON material_chapters(project_id,id,parent_id,title,node_kind,position,deleted_at)",
  "CREATE INDEX IF NOT EXISTS material_chapter_tree ON material_chapters(project_id,parent_id,position)",
  "CREATE INDEX IF NOT EXISTS material_parse_queue ON material_parse_jobs(state,created_at)",
  "CREATE INDEX IF NOT EXISTS material_owner ON materials(owner,project_id)",
@@ -66,6 +68,10 @@ TABLES = [
  """CREATE TABLE IF NOT EXISTS material_copies(
  material_id TEXT PRIMARY KEY REFERENCES materials(id),source_version_id TEXT NOT NULL REFERENCES material_versions(id),created_by TEXT NOT NULL,created_at TEXT NOT NULL)""",
 
+ """CREATE TABLE IF NOT EXISTS material_project_image_sources(
+ project_id TEXT NOT NULL REFERENCES projects(id),source_image_id TEXT NOT NULL,
+ asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,version_id TEXT NOT NULL REFERENCES material_versions(id),
+ PRIMARY KEY(project_id,source_image_id))""",
 ]
 
 
