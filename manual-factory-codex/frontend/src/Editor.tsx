@@ -19,6 +19,7 @@ import RichEditor from './RichEditor';
 import StandardPreview from './StandardPreview';
 import Images from './Images';
 import Exports from './Exports';
+import {newDocumentId} from './identifiers';
 export default function Editor({ api, projectId, onBack, onManageTemplates, onManageAI }: {
     api: Api;
     projectId: string;
@@ -241,7 +242,7 @@ export default function Editor({ api, projectId, onBack, onManageTemplates, onMa
         });
         return success ? result : null;
     }
-    async function add(e: React.FormEvent) { e.preventDefault(); const id = 'new_' + crypto.randomUUID().replaceAll('-', ''); const module = newModule || 'custom'; const file = module === '__root__' ? `docs/${id}.md` : `docs/${module}/${id}.md`; const content = `---\ntitle: ${JSON.stringify(newTitle)}\nslug: /custom/${id}\nsidebar_position: 999\n---\n\n## 功能说明\n\n请补充本章节内容。\n`; if (await ops([{ op: 'ADD', doc_id: id, file, content }])) {
+    async function add(e: React.FormEvent) { e.preventDefault(); let id:string; try{id=newDocumentId();}catch(e){setError((e as Error).message);return;} const module = newModule || 'custom'; const file = module === '__root__' ? `docs/${id}.md` : `docs/${module}/${id}.md`; const content = `---\ntitle: ${JSON.stringify(newTitle)}\nslug: /custom/${id}\nsidebar_position: 999\n---\n\n## 功能说明\n\n请补充本章节内容。\n`; if (await ops([{ op: 'ADD', doc_id: id, file, content }])) {
         setDialog('');
         const t = await api.get<Tree>(`/projects/${projectId}/tree`);
         const c = t.modules.flatMap(m => m.documents).find(c => c.id === id);
@@ -249,7 +250,7 @@ export default function Editor({ api, projectId, onBack, onManageTemplates, onMa
             await loadChapter(c);
     } }
     async function adoptAI(result:AIResult,title:string,module:string){
-        const id=result.doc_id||'new_'+crypto.randomUUID().replaceAll('-','');
+        const id=result.doc_id||newDocumentId();
         const success=await mutate(async version=>{
             if(version!==result.expected_revision)throw new Error('项目已变化，候选内容仍保留。请重新生成后再采用。');
             if(result.doc_id){await api.send(`/projects/${projectId}/docs/${id}`,'PUT',{expected_revision:version,content:result.content});}

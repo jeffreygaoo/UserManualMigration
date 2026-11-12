@@ -194,3 +194,8 @@ Windows 选择系统 .NET 编译原生设置/托盘程序，使用 Job Object �
 
 ## AI实时正文预览与完成检查（0.6.17）
 模型delta即时转发为只读临时预览，不再等待完整段检查；完整候选仍只由服务层完成正文/结构/项目修订和连接版本检查后发出。preview_reset按段清除修正前内容，不拼接两次尝试；checked进度不等于complete，断流或失败不可采用。预览采用增量凭证前缀/保护标记过滤，隐藏跨分片密钥和内部占位符；不渲染不可信HTML，也不把未检查片段保存为候选草稿。保留停止、分段和批量已检查候选的既有语义。
+
+
+## HTTP下创建文章ID（0.6.18）
+服务器HTTP地址不提供仅安全上下文可用的crypto.randomUUID。AI采用创建与手工新增统一使用newDocumentId，通过crypto.getRandomValues生成UUIDv4兼容的new_<32位小写十六进制>，不以Math.random或时间戳降级。缺少安全随机数能力时明确提示并保留候选；不重算已有文章ID和地址。
+浏览器用真实非安全HTTP测试域名验证isSecureContext=false、randomUUID不存在且getRandomValues可用，实际完成AI创建、改写和手动新增；请求路由到隔离本机服务以排除测试机器DNS/代理差异。此前仅在localhost测试会遗漏该场景。遇到错误的候选在刷新前可先保存为草稿，升级后载入继续采用。
