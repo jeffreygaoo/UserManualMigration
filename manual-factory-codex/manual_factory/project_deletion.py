@@ -33,7 +33,9 @@ class ProjectDeletion:
         delivery=DeliveryDeletion(self.service)
         directories=[item for path in sorted(paths-protected) if (item:=delivery.inventory(path,pid,'project'))]
         counts={table:con.execute('SELECT count(*) FROM '+table+' WHERE project_id=?',(pid,)).fetchone()[0] for table in ('overrides','assets','ai_drafts','memberships','revisions')}
-        identity=dict(project=project,jobs=jobs,counts=counts,directories=directories)
+        material_inventory=[dict(r) for r in con.execute('SELECT v.id,v.material_id,v.sha256,v.bytes FROM material_versions v JOIN materials m ON m.id=v.material_id WHERE m.project_id=? AND m.deleted_at IS NULL ORDER BY v.id',(pid,))]
+        if project['project_kind']=='material':counts['materials']=len({r['material_id'] for r in material_inventory})
+        identity=dict(project=project,jobs=jobs,counts=counts,directories=directories,material_inventory=material_inventory)
         return dict(project_id=pid,name=project['name'],counts=counts,delivery_count=len(jobs),bytes=sum(d['bytes'] for d in directories),
                     confirmation='删除项目'+''.join(project['name'].split()),plan_token=digest(canonical(identity)),directories=directories)
 
@@ -49,13 +51,19 @@ class ProjectDeletion:
             con.execute('INSERT INTO project_deletions VALUES(?,?,?)',(pid,canonical(paths).decode(),now()))
             con.execute("UPDATE artifacts SET state='deleted',file=NULL,error=NULL WHERE job_id IN (SELECT id FROM jobs WHERE project_id=?)",(pid,))
             con.execute("UPDATE jobs SET state='deleted',result=NULL,error=NULL WHERE project_id=?",(pid,))
+            from .material_management import MaterialManagement
+            management=MaterialManagement(self.service)
+            for row in con.execute('SELECT id FROM materials WHERE project_id=? AND deleted_at IS NULL',(pid,)).fetchall():management.retire(con,row['id'])
+            con.execute("UPDATE material_batches SET state='failed',claim=NULL,lease_until=NULL WHERE project_id=? AND state IN ('queued','running','open')",(pid,))
             for table in ('material_generation_sources','project_materials','material_chapters','asset_overrides','assets','overrides','variables','ai_drafts','ai_screenshots','memberships'):
                 con.execute('DELETE FROM '+table+' WHERE project_id=?',(pid,))
             con.execute("UPDATE revisions SET manifest='{}',config='{}' WHERE project_id=?",(pid,))
             con.execute("UPDATE projects SET status='deleted',config='{}',edit_version=edit_version+1,updated_at=? WHERE id=?",(now(),pid))
             audit(con,actor.id,pid,'project.delete',pid)
         pending=self.cleanup(pid)
-        return dict(deleted=True,cleanup_pending=bool(pending))
+        with self.db.read() as con:
+            material_pending=con.execute('SELECT 1 FROM material_deletions d JOIN materials m ON m.id=d.material_id WHERE m.project_id=? AND d.pending=1',(pid,)).fetchone() or con.execute('SELECT 1 FROM material_batches WHERE project_id=? AND source_key IS NOT NULL',(pid,)).fetchone()
+        return dict(deleted=True,cleanup_pending=bool(pending or material_pending))
 
     def cleanup(self,pid):
         # The project is inaccessible before any file is removed. Failed cleanup is

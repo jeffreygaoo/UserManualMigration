@@ -35,9 +35,10 @@ def xml(data):
 
 
 def parse(path, extension, output):
-    output=Path(output);blocks=[];images=[];image_index={};notes=[];characters=0
+    output=Path(output);blocks=[];images=[];image_index={};notes=[];locations={};current_locator=None;characters=0
     def note(code):
         if code not in notes:notes.append(code)
+        if current_locator is not None and len(locations.setdefault(code,[]))<1000 and current_locator not in locations[code]:locations[code].append(dict(current_locator))
     def add(kind,content,locator):
         nonlocal characters
         characters+=len(json.dumps(content,ensure_ascii=False))
@@ -104,7 +105,7 @@ def parse(path, extension, output):
         body=document.find(W+'body')
         if body is None:raise FactoryError('MATERIAL_DOCX_INVALID','Missing document body')
         for index,node in enumerate(body):
-            locator=dict(body_index=index)
+            locator=dict(body_index=index);current_locator=locator
             if node.tag==W+'p':
                 text=text_of(node);style=node.find('./'+W+'pPr/'+W+'pStyle');outline=node.find('./'+W+'pPr/'+W+'outlineLvl')
                 level=styles.get(style.get(W+'val')) if style is not None else None
@@ -133,6 +134,7 @@ def parse(path, extension, output):
                     if node.tag==W+'p' and text_of(node).strip():note('INLINE_IMAGE_TEXT_ORDER_APPROXIMATE')
                     picture(files[resource],locator,caption)
                 except FactoryError:note('IMAGE_REFERENCE_UNSAFE')
+        current_locator=None
         if any('header' in p or 'footer' in p or p.startswith('word/embeddings/') for p in files):note('HEADER_FOOTER_OR_EMBEDDED_OBJECT_NOT_IMPORTED')
         if any(p in files for p in ('word/footnotes.xml','word/endnotes.xml','word/comments.xml')):note('FOOTNOTE_ENDNOTE_OR_COMMENT_NOT_IMPORTED')
         tags={etree.QName(e).localname for e in document.iter() if isinstance(e.tag,str)}
@@ -141,7 +143,7 @@ def parse(path, extension, output):
         if tags & {'anchor','pict','txbxContent','object','altChunk','fldSimple','fldChar','ins','del'}:note('FLOATING_GRAPHIC_FIELD_OR_REVISION_REQUIRES_REVIEW')
     else:raise FactoryError('MATERIAL_TYPE_UNSUPPORTED','Unsupported material file type')
     if not blocks:note('NO_CONTENT_EXTRACTED')
-    return dict(blocks=blocks,images=images,diagnostics=notes)
+    return dict(blocks=blocks,images=images,diagnostics=notes,diagnostic_locations=locations)
 
 
 def main():

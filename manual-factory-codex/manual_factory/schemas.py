@@ -473,3 +473,17 @@ class MaterialContentSave(Versioned):
 class MaterialBatchCreate(Input):
     name: Name
     project_id: Annotated[str,StringConstraints(pattern=r'^prj_[0-9a-f]{32}$')] | None = None
+
+
+class MaterialRename(Input):
+    name: Name
+    expected_name: Annotated[str,Field(min_length=1,max_length=200)]
+
+class MaterialDelete(Input):
+    confirmation: Annotated[str,Field(max_length=500)]
+    plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]
+
+class MaterialCopy(Input):
+    version_id: Annotated[str,StringConstraints(pattern=r'^mver_[0-9a-f]{32}$')]
+    project_id: Annotated[str,StringConstraints(pattern=r'^prj_[0-9a-f]{32}$')]
+    confirmation: Annotated[str,Field(max_length=500)]

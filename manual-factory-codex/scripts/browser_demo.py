@@ -18,7 +18,7 @@ p.add_argument('--node-packages',required=True)
 p.add_argument('--playwright-module',required=True)
 p.add_argument('--base-url',choices=['/','/help/'],default='/')
 p.add_argument('--deployment-mode',choices=['development','windows','server'],default='development')
-p.add_argument('--scenario',choices=['chapter-status','live-ai','shared-ai','download-feedback','template-center','ai-screenshots','ai-models','ai-services','source-deletion','import-modes','zip-import','workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements','private-git','git-servers','delivery-deletion','reference-risks','article-search','source-search','platform-settings','performance','users','project-deletion','cookie-session','project-details','external-links','link-return'],default='workbench')
+p.add_argument('--scenario',choices=['material-library','chapter-status','live-ai','shared-ai','download-feedback','template-center','ai-screenshots','ai-models','ai-services','source-deletion','import-modes','zip-import','workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements','private-git','git-servers','delivery-deletion','reference-risks','article-search','source-search','platform-settings','performance','users','project-deletion','cookie-session','project-details','external-links','link-return'],default='workbench')
 a=p.parse_args()
 if a.work.exists(): raise SystemExit('Choose a new browser-test work directory')
 a.work=a.work.resolve(); source=fixture(a.work/'source')
@@ -85,6 +85,14 @@ try:
         client.cookies.clear()
         response=client.post(url+'/api/v1/auth/login',json={'username':'browser-viewer','password':viewer_password});response.raise_for_status();viewer_token=response.cookies.get('manual_factory_session')
     payload=json.dumps({'url':url,'token':token,'viewerToken':viewer_token,'password':password,'viewerPassword':viewer_password,'systemPassword':system_password,'source':str(source),'work':str(a.work),'replacement':str(replacement),'deploymentMode':a.deployment_mode})
+    if a.scenario=='material-library':
+        from docx import Document
+        import io,zipfile
+        document=Document();document.add_heading('运营说明',1);document.add_paragraph('创建用户的说明。');document.add_paragraph('选择菜单',style='List Bullet');document.add_picture(io.BytesIO(png('blue')));document.add_paragraph('图1 用户管理')
+        document.save(a.work/'library.docx')
+        with zipfile.ZipFile(a.work/'library.zip','w',zipfile.ZIP_DEFLATED) as z:
+            z.writestr('运营/说明.md','# 操作说明\n![截图](screen.png)');z.writestr('运营/screen.png',png('green'));z.writestr('unsupported.pdf',b'fixture')
+        folder=a.work/'upload-folder';folder.mkdir();(folder/'guide.txt').write_text('文件夹正文',encoding='utf-8')
     print('Preview URL: '+url,flush=True)
     result=subprocess.run([a.node,'frontend/e2e/'+a.scenario+'.cjs'],input=payload,text=True,encoding='utf-8',env=env,capture_output=True,timeout=180,creationflags=flags)
     print(result.stdout)

@@ -61,6 +61,10 @@ TABLES = [
  relative_path TEXT NOT NULL,UNIQUE(batch_id,relative_path))""",
  """CREATE TABLE IF NOT EXISTS material_image_previews(
  image_id TEXT PRIMARY KEY REFERENCES material_images(id),storage_key TEXT NOT NULL UNIQUE,sha256 TEXT NOT NULL)""",
+ """CREATE TABLE IF NOT EXISTS material_deletions(
+ material_id TEXT PRIMARY KEY REFERENCES materials(id),paths TEXT NOT NULL,pending INTEGER NOT NULL,deleted_at TEXT NOT NULL)""",
+ """CREATE TABLE IF NOT EXISTS material_copies(
+ material_id TEXT PRIMARY KEY REFERENCES materials(id),source_version_id TEXT NOT NULL REFERENCES material_versions(id),created_by TEXT NOT NULL,created_at TEXT NOT NULL)""",
 
 ]
 

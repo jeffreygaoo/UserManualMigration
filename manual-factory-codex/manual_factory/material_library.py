@@ -74,9 +74,9 @@ class MaterialLibrary:
             if row['project_id']:self.access(con,actor,row['project_id'])
             elif row['owner']!=actor.id:raise FactoryError('NOT_FOUND','Import batch not found')
             return dict(id=bid,name=row['name'],project_id=row['project_id'],state=row['state'],report=json.loads(row['report']),
-                entries=[dict(r) for r in con.execute('SELECT e.version_id,e.relative_path,j.state,j.id AS job_id FROM material_entries e JOIN material_parse_jobs j ON j.version_id=e.version_id WHERE e.batch_id=? AND j.id=(SELECT id FROM material_parse_jobs WHERE version_id=e.version_id ORDER BY created_at DESC,id DESC LIMIT 1) ORDER BY e.relative_path',(bid,))])
+                entries=[dict(r) for r in con.execute('SELECT e.version_id,e.relative_path,CASE WHEN m.deleted_at IS NOT NULL THEN \'deleted\' ELSE j.state END AS state,j.id AS job_id FROM material_entries e JOIN material_parse_jobs j ON j.version_id=e.version_id JOIN material_versions v ON v.id=e.version_id JOIN materials m ON m.id=v.material_id WHERE e.batch_id=? AND j.id=(SELECT id FROM material_parse_jobs WHERE version_id=e.version_id ORDER BY created_at DESC,id DESC LIMIT 1) ORDER BY e.relative_path',(bid,))])
 
-    def register(self,actor,path,filename,project_id=None,mid=None,batch_id=None,relative_path=None,claim=None):
+    def register(self,actor,path,filename,project_id=None,mid=None,batch_id=None,relative_path=None,claim=None,source_version=None):
         filename=safe_relative(filename)
         if '/' in filename or len(filename)>200:raise FactoryError('INPUT_INVALID','Supply an ordinary filename')
         extension=Path(filename).suffix.lower()
@@ -106,14 +106,21 @@ class MaterialLibrary:
                         raise FactoryError('MATERIAL_BATCH_LIMIT','A batch may contain at most 200 files')
                     if any(r['relative_path'].casefold()==relative_path.casefold() for r in con.execute('SELECT relative_path FROM material_entries WHERE batch_id=?',(batch_id,))):
                         raise FactoryError('MATERIAL_DUPLICATE_PATH','Batch already contains this path; originals were not overwritten')
+                source=None
+                if source_version:
+                    source=self.version(con,actor,source_version)
+                    source_material=self.material(con,actor,source['material_id'])
+                    if source_material['project_id'] or hashlib.sha256(data).hexdigest()!=source['sha256']:raise FactoryError('MATERIAL_CHANGED','Source copy changed')
                 stamp=now()
                 if not mid:
                     mid=identifier('mat')
-                    con.execute('INSERT INTO materials(id,owner,project_id,name,created_at) VALUES(?,?,?,?,?)',(mid,actor.id,project_id,Path(filename).stem,stamp))
+                    con.execute('INSERT INTO materials(id,owner,project_id,name,created_at) VALUES(?,?,?,?,?)',(mid,actor.id,project_id,source_material['name'] if source else Path(filename).stem,stamp))
                 number=con.execute('SELECT COALESCE(MAX(version),0)+1 FROM material_versions WHERE material_id=?',(mid,)).fetchone()[0]
                 con.execute('INSERT INTO material_versions VALUES(?,?,?,?,?,?,?,?,?)',(vid,mid,number,filename,MIMES[extension],hashlib.sha256(data).hexdigest(),size,key,stamp))
                 con.execute('INSERT INTO material_parse_jobs(id,version_id,parser_version,state,created_at,updated_at) VALUES(?,?,?,?,?,?)',(jid,vid,PARSER_VERSION,'queued',stamp,stamp))
                 if batch_id:con.execute('INSERT INTO material_entries VALUES(?,?,?)',(vid,batch_id,relative_path))
+                if source:
+                    con.execute('INSERT INTO material_copies VALUES(?,?,?,?)',(mid,source_version,actor.id,stamp))
                 audit(con,actor.id,project_id,'material.upload',vid)
             return dict(material_id=mid,version_id=vid,version=number,job_id=jid,state='queued',filename=filename)
         except Exception:
@@ -155,9 +162,12 @@ class MaterialLibrary:
                         image=con.execute('SELECT i.id FROM material_images i JOIN material_parse_jobs j ON j.id=i.job_id WHERE j.version_id=? AND j.state IN (\'succeeded\',\'partial\') ORDER BY j.created_at DESC LIMIT 1',(target,)).fetchone() if target else None
                         references.append(dict(reference=url,relative_path=key,version_id=target,image_id=image['id'] if image else None,state='resolved' if image else 'pending' if target else 'missing'))
                     if references:block['references']=references
+            diagnostics=json.loads(details['diagnostics']) if details else []
+            codes=diagnostics if isinstance(diagnostics,list) else diagnostics['codes']
+            outline=[dict(position=r['position'],id=r['id'],title=json.loads(r['content']).get('text','')[:300],level=json.loads(r['content']).get('level',1)) for r in con.execute("SELECT position,id,content FROM material_blocks WHERE job_id=? AND kind='heading' ORDER BY position LIMIT 1000",(job['id'],))]
             return dict(version_id=vid,filename=version['filename'],job_id=job['id'],state=job['state'],attempts=job['attempts'],
                 error_code=job['error_code'],block_count=details['block_count'] if details else 0,offset=offset,
-                diagnostics=json.loads(details['diagnostics']) if details else [],blocks=blocks,
+                diagnostics=codes,diagnostic_locations=[] if isinstance(diagnostics,list) else diagnostics.get('locations',[]),outline=outline,blocks=blocks,
                 images=[dict(r) for r in con.execute('SELECT id,block_id,width,height,mime,caption FROM material_images WHERE job_id=?',(job['id'],))])
 
     def original(self,actor,vid):

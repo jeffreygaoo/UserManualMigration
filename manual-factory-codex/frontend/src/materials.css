@@ -1,0 +1,38 @@
+.material-page .page-heading { align-items: center; }
+.material-filters { display:grid;grid-template-columns:1.1fr 1.3fr 1fr 1fr auto;gap:16px;align-items:end;margin:24px 0 12px; }
+.material-filters .field { margin:0; }
+.material-table-scroll { overflow:auto; }
+.material-page .data-table { width:100%;background:white; }
+.material-page td small { display:block;margin-top:6px;color:var(--muted,#7c8b80); }
+.material-title { border:0;background:none;color:var(--primary,#245c49);padding:0;font:inherit;text-align:left;font-weight:600;cursor:pointer; }
+.material-row-actions { display:flex;gap:6px;flex-wrap:wrap;max-width:310px; }
+.material-row-actions .button { padding:7px 10px;min-height:34px; }
+.material-pagination { display:flex;align-items:center;justify-content:flex-end;gap:16px;margin-top:16px; }
+.material-batch-summary { border:1px solid #dce5d9;background:#f0f5ed;border-radius:10px;padding:14px 18px;margin:18px 0;display:flex;justify-content:space-between;gap:12px;align-items:center; }
+.material-upload-list { max-height:310px;overflow:auto;margin:16px 0;border:1px solid #e0e6de;border-radius:10px; }
+.material-upload-list>div { padding:12px 16px;border-bottom:1px solid #e9ede6;display:flex;justify-content:space-between;gap:16px; }
+.material-upload-list span { overflow-wrap:anywhere; }.material-upload-list small { color:#687a6b;min-width:120px;text-align:right; }
+.material-preview-toolbar { display:flex;align-items:end;gap:12px;margin-bottom:20px;flex-wrap:wrap; }
+.material-preview-toolbar .field { flex:1;min-width:220px;margin:0; }
+.material-status { display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin:16px 0; }
+.material-status span,.material-locator { color:#798879;font-size:12px; }
+.material-diagnostics { background:#faf8ee;border:1px solid #e7dfbf;padding:14px 18px;border-radius:9px;margin-bottom:18px; }
+.material-diagnostics summary { cursor:pointer;font-weight:600; }.material-diagnostics .button { font-size:12px;padding:4px 8px; }
+.material-preview-grid { display:grid;grid-template-columns:190px minmax(0,1fr);gap:24px; }
+.material-preview-grid aside { border-right:1px solid #e0e7dc;padding-right:14px;max-height:65vh;overflow:auto; }
+.material-preview-grid aside button { display:block;width:100%;text-align:left;border:0;background:none;padding:8px;font:inherit;font-size:13px;color:#43644b;cursor:pointer;overflow-wrap:anywhere; }
+.material-parsed-content { max-height:65vh;overflow:auto;padding:4px 12px; }
+.material-block { padding:12px 6px;border-bottom:1px solid #edf0e8;scroll-margin:16px; }
+.material-block.focused { outline:2px solid #8db69d;background:#f2f7ef;border-radius:6px; }
+.material-block pre { white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.8;margin:8px 0; }
+.material-block td { white-space:pre-wrap;min-width:100px;vertical-align:top; }
+.material-picture { margin:16px 0; }.material-picture button { background:#f8faf6;border:1px solid #dfe6da;cursor:zoom-in;padding:8px;border-radius:8px; }
+.material-picture img { max-width:100%;max-height:280px;display:block; }.material-picture figcaption { font-size:13px;color:#718374;margin-top:8px; }
+.material-full-image { display:block;max-width:100%;height:auto;margin:0 auto; }
+.material-share-consent { display:flex;align-items:center;gap:10px;margin:20px 0; }.material-share-consent input { width:auto; }
+@media(max-width:1000px){.material-filters{grid-template-columns:1fr 1fr}.material-preview-grid{grid-template-columns:1fr}.material-preview-grid aside{max-height:150px;border-right:0;border-bottom:1px solid #e0e7dc}.material-preview-toolbar{align-items:stretch}.material-batch-summary{flex-direction:column;align-items:start}.material-upload-list>div{flex-direction:column;gap:4px}.material-upload-list small{text-align:left}}
+
+.material-page .data-table { border-collapse:collapse;text-align:left;border:1px solid #dfe7dc;font-size:13px; }
+.material-page .data-table th,.material-page .data-table td { padding:14px 16px;border-bottom:1px solid #e8eee5;vertical-align:middle; }
+.material-page .data-table th { background:#f8faf6;color:#718471;font-weight:500;white-space:nowrap; }
+.material-page .data-table td:first-child { min-width:150px; }
