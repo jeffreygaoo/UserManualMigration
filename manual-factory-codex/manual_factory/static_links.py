@@ -6,7 +6,7 @@ from .replacement_protection import syntax_ranges
 
 def normalize_static_links(body,base_url,resources):
     prefix=base_url.rstrip('/')
-    if not prefix or prefix=='/':return body
+    if not prefix or prefix=='/' or prefix+'/' not in body:return body
     protected=[];offset=0;fence=None;opening=0
     for line in body.splitlines(keepends=True):
         marker=re.match(r'^\s*(?:>\s*)*(`{3,}|~{3,})',line)

@@ -241,6 +241,9 @@ class Service:
     @timed('save_service')
     def mutate(self, actor, project_id, expected, kind, value):
         check_secret(value)
+        if kind=='operations' and value and all(op.get('op') in ('REMOVE','RESTORE') for op in value):
+            from .chapter_status import save
+            return save(self,actor,project_id,expected,value)
         with self.db.transaction() as con:
             project = self._project(con,project_id,actor,True)
             if project['status']=='archived': raise FactoryError('PROJECT_ARCHIVED','Restore the project before editing')
@@ -340,7 +343,9 @@ class Service:
     def tree(self, actor, project_id):
         with self.db.read(snapshot=True) as con:
             project = self._project(con,project_id,actor)
-            baseline, revision, _ = self._merge(con,project,fast_view=True)
+            from .chapter_status import baseline_manifest,resolve
+            raw=baseline_manifest(con,project)
+        baseline,revision=resolve(self,project,raw)
         groups = {}
         visible = {d['id'] for d in revision['documents']}
         for d in revision['documents'] + [dict(d,state='removed') for d in baseline['documents'] if d['id'] not in visible]:
@@ -356,11 +361,11 @@ class Service:
     def document(self, actor, project_id, doc_id):
         with self.db.read(snapshot=True) as con:
             project=self._project(con,project_id,actor)
-            from .view_cache import read_view_snapshot
-            baseline,files=read_view_snapshot(self.settings.storage,project['baseline_id'])
-            assets=self._assets(con,project_id)
-            revision,_=merge(baseline,files,project['config'],assets,view_doc_id=doc_id)
-            draft,_=merge(baseline,files,project['config'],assets,render=False,view_doc_id=doc_id)
+            from .chapter_status import baseline_manifest,resolve,verify_article
+            raw=baseline_manifest(con,project)
+        baseline,revision=resolve(self,project,raw)
+        verify_article(self,baseline,doc_id)
+        _,draft=resolve(self,project,raw,render=False)
         original=next((d for d in baseline['documents'] if d['id']==doc_id),None)
         final=next((d for d in revision['documents'] if d['id']==doc_id),None)
         editable=next((d for d in draft['documents'] if d['id']==doc_id),None)

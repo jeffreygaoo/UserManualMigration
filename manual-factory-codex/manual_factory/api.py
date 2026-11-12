@@ -59,7 +59,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.18',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.19',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
@@ -512,6 +512,9 @@ def create_app(settings=None):
 
     @router.post('/projects/{project_id}/ops')
     def operations(project_id:ProjectId,body:s.Operations,actor:Actor)->s.ProjectResponse:
+        from .timing import current
+        record=current.get()
+        if record is not None:record.update(operation_count=len(body.operations),operation_types=sorted({o.op for o in body.operations}),operation_path='status' if all(o.op in ('REMOVE','RESTORE') for o in body.operations) else 'full')
         return service.mutate(actor,project_id,body.expected_revision,'operations',[o.model_dump() for o in body.operations])
 
     @router.put('/projects/{project_id}/scope')
