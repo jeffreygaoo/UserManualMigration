@@ -59,7 +59,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.20',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.21',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)

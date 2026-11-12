@@ -32,7 +32,8 @@ class AIScreenshotTests(unittest.TestCase):
     def test_limits_invalid_images_expiry_and_duplicate_ids(self):
         for data in (b'',b'not an image',b'x'*(10*1024**2+1)):
             self.assertGreaterEqual(self.upload(data).status_code,400)
-        ids=[self.upload().json()['id'] for _ in range(10)]
+        ids=[self.upload().json()['id'] for _ in range(100)]
+        with self.assertRaises(FactoryError):self.service.ai_screenshots.load(self.alice,self.pid,ids[:11])
         self.assertGreaterEqual(self.upload().status_code,400)
         with self.assertRaises(FactoryError):self.service.ai_screenshots.load(self.alice,self.pid,[ids[0]]*2)
         with self.service.db.transaction() as con:con.execute('UPDATE ai_screenshots SET expires=?',(time.time()-1,))

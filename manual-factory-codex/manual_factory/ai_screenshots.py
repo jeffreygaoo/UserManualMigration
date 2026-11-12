@@ -26,7 +26,8 @@ class AIScreenshots:
             with self.db.transaction() as con:
                 self._access(con,actor,pid)
                 con.execute('DELETE FROM ai_screenshots WHERE expires<=?',(created,))
-                if con.execute('SELECT COUNT(*) FROM ai_screenshots WHERE project_id=? AND actor=?',(pid,actor.id)).fetchone()[0]>=10:raise FactoryError('AI_SCREENSHOT_LIMIT','每个账户在本项目最多保留10张参考截图，请先移除不用的截图')
+                count,total=con.execute('SELECT COUNT(*),COALESCE(SUM(length(blob)),0) FROM ai_screenshots WHERE project_id=? AND actor=?',(pid,actor.id)).fetchone()
+                if count>=100 or total+len(data)>100*1024**2:raise FactoryError('AI_SCREENSHOT_LIMIT','本项目临时截图存储已满（100张或100 MB），请移除不用的截图或等待24小时过期')
                 con.execute('INSERT INTO ai_screenshots VALUES(?,?,?,?,?,?,?,?,?,?)',(sid,pid,actor.id,info['mime'],data,output.getvalue(),width,height,created,expires))
         return dict(id=sid,mime=info['mime'],width=width,height=height,bytes=len(data),expires=expires)
     def content(self,actor,pid,sid,thumbnail=True):
