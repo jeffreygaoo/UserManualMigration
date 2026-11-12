@@ -11,6 +11,7 @@ def validate_slug(value):
 
 
 def rewrite_links(body,aliases,targets,base_url='/'):
+    if not aliases:return body
     # Preserve code, while allowing the link destinations deliberately protected
     # by the prose replacement tool to be updated here.
     protected=[];offset=0;fence=None;opening=0

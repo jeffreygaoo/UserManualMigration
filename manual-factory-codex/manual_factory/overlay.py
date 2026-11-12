@@ -50,9 +50,9 @@ def resolve_resource(file, url, base_url="/"):
 
 
 @timed('content_merge')
-def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=None):
+def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=None,structure_only=False):
     from .platform_settings import apply
-    files = apply(source_files,project,baseline)
+    files = dict(source_files) if structure_only else apply(source_files,project,baseline)
     docs = {d["id"]: copy.deepcopy(d) for d in baseline["documents"]}
     if project.get("baseline_id") != baseline["id"]:
         raise FactoryError("BASELINE_MISMATCH", "Project must reference this immutable baseline")
@@ -140,6 +140,10 @@ def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=
             d["title"] = render_variables(d["title"], variables)
         if d["meta"].get("title"):
             d["meta"]["title"] = d["title"]
+        if structure_only:
+            files[d["file"]]=b''
+            final.append(d)
+            continue
         # Preserve byte-identical untouched source, including imports/frontmatter.
         original = next((x for x in baseline["documents"] if x["id"] == d["id"]), None)
         if original is None or d["body"] != original["body"] or d["meta"] != original["meta"]:
@@ -148,17 +152,20 @@ def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=
         final.append(d)
     final.sort(key=lambda d: d["order"])
     replacements = assets or {}
-    additions=set(project.get('project_assets',[]))
-    if any(not re.fullmatch(r'static/img/projects/prj_[0-9a-f]{32}/asset_[0-9a-f]{32}\.(png|jpg|gif|webp)',key) or key in source_files for key in additions):
-        raise FactoryError('ASSET_UNKNOWN','Invalid project image registration')
-    if additions-set(replacements): raise FactoryError('ASSET_UNKNOWN','Registered project image is missing')
-    for key, data in replacements.items():
-        key = safe_relative(key)
-        if (key not in source_files and key not in additions) or not key.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")):
-            raise FactoryError("ASSET_UNKNOWN", "Image must exist in the baseline or be registered for this project")
-        from .images import inspect_image
-        inspect_image(data)
-        files[key] = data
+    if structure_only:
+        files.update({key:b'' for key in project.get('project_assets',[])})
+    else:
+        additions=set(project.get('project_assets',[]))
+        if any(not re.fullmatch(r'static/img/projects/prj_[0-9a-f]{32}/asset_[0-9a-f]{32}\.(png|jpg|gif|webp)',key) or key in source_files for key in additions):
+            raise FactoryError('ASSET_UNKNOWN','Invalid project image registration')
+        if additions-set(replacements): raise FactoryError('ASSET_UNKNOWN','Registered project image is missing')
+        for key, data in replacements.items():
+            key = safe_relative(key)
+            if (key not in source_files and key not in additions) or not key.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")):
+                raise FactoryError("ASSET_UNKNOWN", "Image must exist in the baseline or be registered for this project")
+            from .images import inspect_image
+            inspect_image(data)
+            files[key] = data
     removed = {d["slug"] for d in docs.values() if d["state"] == "removed"}
     # Article reads need only this article's rendered/draft body. Full manifest
     # hashing and whole-manual quality checks remain on validation/export paths.
@@ -188,6 +195,7 @@ def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=
             resource = resolve_resource(d["file"], url, baseline.get("base_url", "/"))
             if resource is None or resource not in files:
                 diagnostics.append(diagnostic("IMAGE_MISSING", "Image must exist locally: " + url, "BLOCKER", d["file"]))
+    if structure_only:return {'documents':final},{}
     from .reference_risks import chapter_reference_risks
     diagnostics.extend(chapter_reference_risks(final,list(docs.values()),files,baseline.get('base_url','/')))
     revision = dict(schema_version=1, baseline_id=baseline["id"], project_name=project.get("name", "Project manual"),

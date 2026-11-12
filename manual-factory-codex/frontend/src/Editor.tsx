@@ -185,7 +185,7 @@ export default function Editor({ api, projectId, onBack, onManageTemplates, onMa
         catch(e){setError((e as Error).message);}finally{setPending(false);}
     }
     async function refresh() { const [p, t, a] = await Promise.all([api.get<Project>(`/projects/${projectId}`), api.get<Tree>(`/projects/${projectId}/tree`), api.get<ImageAsset[]>(`/projects/${projectId}/assets/catalog`)]); applyProject(p); setTree(t); setCatalog(a); return t; }
-    async function mutate(operation: (version: number) => Promise<unknown>, reloadDoc = false) {
+    async function mutate(operation: (version: number) => Promise<unknown>, reloadDoc = false, chapterStatus = false) {
         if (mutation.current)
             return false;
         mutation.current = true;
@@ -194,16 +194,28 @@ export default function Editor({ api, projectId, onBack, onManageTemplates, onMa
         try {
             if (!await flush())
                 return false;
-            await operation(projectRef.current!.edit_version);
-            const t = await refresh();
+            if(chapterStatus)setStatus('正在提交章节操作…');
+            const updated=await operation(projectRef.current!.edit_version);
+            let t:Tree;
+            if(chapterStatus){
+                setStatus('正在更新目录…');
+                t=await api.get<Tree>(`/projects/${projectId}/tree`);
+                if(t.edit_version===(updated as Project).edit_version){applyProject(updated as Project);setTree(t);}
+                else t=await refresh();
+            }else t=await refresh();
             if (reloadDoc && selectedRef.current) {
                 const c = t.modules.flatMap(m => m.documents).find(c => c.id === selectedRef.current!.id);
-                if (c)
-                    await loadChapter(c);
+                if (c){
+                    if(chapterStatus&&c.state==='removed'){
+                        ++loadEpoch.current;setDocLoading(false);selectedRef.current=c;setSelected(c);setData(d=>d?{...d,removed:true,final_content:null,edit_version:t.edit_version}:d);
+                    }else{if(chapterStatus)setStatus('正在读取章节…');await loadChapter(c);}
+                }
             }
+            if(chapterStatus)setStatus('已保存 · 章节操作完成');
             return true;
         }
         catch (e) {
+            if(chapterStatus)setStatus('章节操作未完成');
             setError((e as Error).message);
             return false;
         }
@@ -212,7 +224,7 @@ export default function Editor({ api, projectId, onBack, onManageTemplates, onMa
             setPending(false);
         }
     }
-    const ops = (operations: Operation[], reloadDoc = false) => mutate(version => api.send(`/projects/${projectId}/ops`, 'POST', { expected_revision: version, operations }), reloadDoc);
+    const ops = (operations: Operation[], reloadDoc = false) => mutate(version => api.send(`/projects/${projectId}/ops`, 'POST', { expected_revision: version, operations }), reloadDoc, operations.length>0&&operations.every(op=>op.op==='REMOVE'||op.op==='RESTORE'));
     async function restore() { if (!selected || !confirm(selected.id.startsWith('new_')?'重新纳入这篇项目新增章节？':'恢复标准内容将替换这篇章节的项目改写。确认继续？'))
         return; await ops([{ op: 'RESTORE', doc_id: selected.id }], true); }
     async function remove() { if (!selected || !confirm('将此章节从项目交付范围移除？可以查看基线并恢复标准章节。'))

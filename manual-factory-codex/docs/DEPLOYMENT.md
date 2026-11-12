@@ -1,12 +1,12 @@
 # Windows 与 Docker Compose 交付
 
-发布版本0.6.18，配置格式1，数据结构版本1。Windows包和服务器镜像共用业务代码与模板。此版本不包含K8s部署，也不自动部署生成的客户网站。
+发布版本0.6.19，配置格式1，数据结构版本1。Windows包和服务器镜像共用业务代码与模板。此版本不包含K8s部署，也不自动部署生成的客户网站。
 
 标准手册导入按运行配置展示：Windows 仅“本地目录、Git 仓库”，默认本地目录；Docker 仅“上传 ZIP、Git 仓库”，默认上传 ZIP。后端返回部署能力并对不可用接口返回 403，不依据访问浏览器的操作系统推断。原有基线与项目继续可用。
 
 ## Windows
 
-运行ManualManager-0.6.18-setup.exe。安装到当前用户程序目录，创建桌面和开始菜单快捷方式，提供系统卸载入口。首次启动选择独立数据目录、可选的手册源目录，并设置systemuser密码。运行依赖随包提供，不要求另装Python、Node、Git或Office。
+运行ManualManager-0.6.19-setup.exe。安装到当前用户程序目录，创建桌面和开始菜单快捷方式，提供系统卸载入口。首次启动选择独立数据目录、可选的手册源目录，并设置systemuser密码。运行依赖随包提供，不要求另装Python、Node、Git或Office。
 
 启动后浏览器打开工作台，系统托盘提供打开工作台、备份数据、日志目录和退出。配置默认保存在%LOCALAPPDATA%\ManualManager\runtime.json，数据与版本化程序目录分开。使用Windows凭据管理器保存AI和私有Git密钥；升级沿用相同数据目录时无需重配。
 
@@ -67,6 +67,6 @@ Windows手工维护使用包内runtime\python\python.exe：
 
 安装前端依赖并执行npm run build。运行：
 
-    python scripts/build_release.py --windows --compose --output release/0.6.18
+    python scripts/build_release.py --windows --compose --output release/0.6.19
 
 Windows包在Windows上构建，使用固定校验和的官方Python/Node/MinGit，下载地址见deploy/runtime-lock.json。使用系统.NET编译启动器及安装器，通过系统IExpress生成安装EXE；不复制开发虚拟环境。Compose包按白名单收集源码，不包含真实数据。SHA256SUMS记录最终交付文件摘要。

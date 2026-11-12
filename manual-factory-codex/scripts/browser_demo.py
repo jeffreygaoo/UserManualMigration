@@ -18,7 +18,7 @@ p.add_argument('--node-packages',required=True)
 p.add_argument('--playwright-module',required=True)
 p.add_argument('--base-url',choices=['/','/help/'],default='/')
 p.add_argument('--deployment-mode',choices=['development','windows','server'],default='development')
-p.add_argument('--scenario',choices=['live-ai','shared-ai','download-feedback','template-center','ai-screenshots','ai-models','ai-services','source-deletion','import-modes','zip-import','workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements','private-git','git-servers','delivery-deletion','reference-risks','article-search','source-search','platform-settings','performance','users','project-deletion','cookie-session','project-details','external-links','link-return'],default='workbench')
+p.add_argument('--scenario',choices=['chapter-status','live-ai','shared-ai','download-feedback','template-center','ai-screenshots','ai-models','ai-services','source-deletion','import-modes','zip-import','workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements','private-git','git-servers','delivery-deletion','reference-risks','article-search','source-search','platform-settings','performance','users','project-deletion','cookie-session','project-details','external-links','link-return'],default='workbench')
 a=p.parse_args()
 if a.work.exists(): raise SystemExit('Choose a new browser-test work directory')
 a.work=a.work.resolve(); source=fixture(a.work/'source')
@@ -57,8 +57,10 @@ env={**os.environ,'MF_STORAGE':str(a.work/'storage'),'MF_ALLOWED_ROOTS':json.dum
 if a.scenario=='private-git':env['MF_GIT_HOSTS']=json.dumps(['git.example.test'])
 with socket.socket() as sock: sock.bind(('127.0.0.1',0)); port=sock.getsockname()[1]
 flags=getattr(subprocess,'CREATE_NO_WINDOW',0)
-server=subprocess.Popen([sys.executable,'-m','uvicorn','manual_factory.api:create_app','--factory','--host','127.0.0.1','--port',str(port),'--no-access-log'],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,creationflags=flags)
-worker=subprocess.Popen([sys.executable,'-m','manual_factory.worker','--poll-seconds','.2'],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,creationflags=flags)
+server_log=(a.work/'api.log').open('w',encoding='utf-8')
+worker_log=(a.work/'worker.log').open('w',encoding='utf-8')
+server=subprocess.Popen([sys.executable,'-m','uvicorn','manual_factory.api:create_app','--factory','--host','127.0.0.1','--port',str(port),'--no-access-log'],env=env,stdout=subprocess.DEVNULL,stderr=server_log,creationflags=flags)
+worker=subprocess.Popen([sys.executable,'-m','manual_factory.worker','--poll-seconds','.2'],env=env,stdout=subprocess.DEVNULL,stderr=worker_log,creationflags=flags)
 try:
     url=f'http://127.0.0.1:{port}'
     with httpx.Client(trust_env=False,headers={'X-Requested-With':'ManualFactory'}) as client:
@@ -92,3 +94,5 @@ finally:
         process.terminate()
         try: process.communicate(timeout=5)
         except subprocess.TimeoutExpired: process.kill(); process.communicate()
+
+    server_log.close();worker_log.close()
