@@ -39,3 +39,5 @@ Windows使用当前运行账户的凭据管理器；服务器使用外部主密�
 
 后端：`python -m unittest discover -s tests -p "test_ai*.py" -q`。
 浏览器场景：`scripts/browser_demo.py --scenario shared-ai`，并复测`ai-writing`、`ai-enhancements`、`ai-screenshots`。浏览器模型发现和正文生成使用确定的模拟响应，服务保存、权限、偏好、删除和截图存储调用真实隔离API；上游协议、用量与地址固定由后端测试覆盖。不在自动测试中使用真实付费密钥。
+
+调用记录优先展示当前项目名称；删除后显示名称及（已删除），悬停可查看项目ID。新增调用保存项目名称快照；启动时为历史调用补齐仍保留的项目名称。无法恢复名称的历史记录显示项目名称未知。

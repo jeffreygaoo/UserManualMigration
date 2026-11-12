@@ -104,6 +104,23 @@ class SharedAITests(unittest.TestCase):
             r=self.request('POST',self.base+'/ai/generate',dict(connection_id=s['id'],model='model-a',expected_revision=1,mode='new',prompt='介绍'),status=400)
         self.assertEqual(r['error']['code'],'AI_SERVICE_CHANGED');self.assertEqual(call.call_count,1)
 
+    def test_call_project_names_survive_rename_and_deletion(self):
+        service=self.create()
+        pid=self.base.rsplit('/',1)[-1]
+        self.service.ai_shared.execute(self.alice,pid,dict(connection_id=service['id'],model='model-a'),lambda _:None)
+        with self.service.db.transaction() as con:
+            con.execute("UPDATE projects SET name='Renamed manual' WHERE id=?",(pid,))
+        record=self.request('GET','/ai/calls',account='a')[0]
+        self.assertEqual(record['project_name'],'Renamed manual')
+        self.assertFalse(record['project_deleted'])
+        with self.service.db.transaction() as con:
+            con.execute("INSERT INTO project_deletions VALUES(?,?,?)",(pid,'[]','2026-11-12'))
+        record=self.request('GET','/ai/calls',account='a')[0]
+        self.assertEqual(record['project_name'],'Renamed manual')
+        self.assertTrue(record['project_deleted'])
+        with self.service.db.read() as con:
+            self.assertTrue(con.execute('SELECT project_name_snapshot FROM ai_call_records').fetchone()[0])
+
 class AddressTests(unittest.TestCase):
     def dns(self,ip):return patch('manual_factory.ai_network.socket.getaddrinfo',return_value=[(socket.AF_INET,socket.SOCK_STREAM,6,'',(ip,443))])
     def test_special_addresses_always_rejected_and_private_requires_confirmation(self):

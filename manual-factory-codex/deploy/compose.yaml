@@ -1,6 +1,6 @@
 name: manual-manager
 x-app: &app
-  image: ${MF_IMAGE:-manual-manager:0.6.19}
+  image: ${MF_IMAGE:-manual-manager:0.6.20}
   build: {context: .., dockerfile: Dockerfile}
   init: true
   restart: unless-stopped
@@ -41,7 +41,7 @@ services:
       retries: 4
       start_period: 30s
   initialize:
-    image: ${MF_IMAGE:-manual-manager:0.6.19}
+    image: ${MF_IMAGE:-manual-manager:0.6.20}
     build: {context: .., dockerfile: Dockerfile}
     profiles: [tools]
     user: "0:0"

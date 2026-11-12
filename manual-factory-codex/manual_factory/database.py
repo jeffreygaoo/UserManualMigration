@@ -106,6 +106,15 @@ class Database:
                     raise FactoryError('SCHEMA_TOO_NEW','Data schema is newer than this application; restore matching code or backup')
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
+            connection.execute('BEGIN IMMEDIATE')
+            try:
+                if 'project_name_snapshot' not in {r['name'] for r in connection.execute('PRAGMA table_info(ai_call_records)')}:
+                    connection.execute('ALTER TABLE ai_call_records ADD COLUMN project_name_snapshot TEXT')
+                connection.execute('UPDATE ai_call_records SET project_name_snapshot=(SELECT name FROM projects WHERE projects.id=ai_call_records.project_id) WHERE project_name_snapshot IS NULL AND project_id IS NOT NULL')
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
 
     def connect(self):
         connection = sqlite3.connect(self.path, timeout=30)
