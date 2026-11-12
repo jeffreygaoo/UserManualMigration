@@ -5,6 +5,7 @@ import time
 from urllib.parse import urlsplit
 import httpx
 from .errors import FactoryError
+from .ai_network import client as ai_client
 
 PROVIDERS={'deepseek':('https://api.deepseek.com','deepseek-flash'),
            'qwen':('https://dashscope.aliyuncs.com/compatible-mode/v1','qwen-plus')}
@@ -38,7 +39,7 @@ def check_status(response):
 
 def complete(config,messages,max_tokens):
     try:
-        with httpx.Client(timeout=httpx.Timeout(120,connect=10),trust_env=False,follow_redirects=False) as client:
+        with ai_client(config,httpx.Timeout(120,connect=10)) as client:
             with client.stream('POST',config.get('base_url',PROVIDERS['deepseek'][0])+'/chat/completions',
                 headers={'Authorization':'Bearer '+config['api_key']},json=payload(config,messages,max_tokens,False)) as response:
                 if any(isinstance(m.get('content'),list) for m in messages) and response.status_code in (400,415,422):raise FactoryError('AI_VISION_UNSUPPORTED','模型拒绝图片输入，请确认支持视觉输入及图片数量/大小限制，或移除截图后重试')
@@ -46,7 +47,9 @@ def complete(config,messages,max_tokens):
                 for chunk in response.iter_bytes():
                     data.extend(chunk)
                     if len(data)>1024**2 or time.monotonic()-start>180:raise FactoryError('AI_OUTPUT_INVALID','Model response exceeds limits')
-                choice=json.loads(data)['choices'][0];content=choice['message']['content']
+                parsed=json.loads(data)
+                if config.get('_usage'):config['_usage'](parsed.get('usage'))
+                choice=parsed['choices'][0];content=choice['message']['content']
                 if choice['finish_reason']!='stop' or not isinstance(content,str) or not content.strip():raise ValueError()
                 return content.strip()
     except httpx.TimeoutException:raise FactoryError('AI_TIMEOUT','Model request timed out') from None
@@ -57,11 +60,11 @@ def complete(config,messages,max_tokens):
 def stream(config,messages,max_tokens,cancel):
     try:
         # A stalled provider releases a cancelled request within the read timeout.
-        with httpx.Client(timeout=httpx.Timeout(20,connect=10),trust_env=False,follow_redirects=False) as client:
+        with ai_client(config,httpx.Timeout(20,connect=10)) as client:
             with client.stream('POST',config.get('base_url',PROVIDERS['deepseek'][0])+'/chat/completions',
                 headers={'Authorization':'Bearer '+config['api_key']},json=payload(config,messages,max_tokens,True)) as response:
                 if any(isinstance(m.get('content'),list) for m in messages) and response.status_code in (400,415,422):raise FactoryError('AI_VISION_UNSUPPORTED','模型拒绝图片输入，请确认支持视觉输入及图片数量/大小限制，或移除截图后重试')
-                check_status(response);buffer='';size=0;finish=None;done=False;has_text=False;start=time.monotonic()
+                check_status(response);buffer='';size=0;finish=None;done=False;has_text=False;start=time.monotonic();usage=None
                 for chunk in response.iter_text():
                     if cancel.is_set():raise FactoryError('AI_CANCELLED','Generation stopped')
                     size+=len(chunk.encode());buffer=(buffer+chunk).replace('\r\n','\n')
@@ -72,6 +75,7 @@ def stream(config,messages,max_tokens,cancel):
                         if not raw:continue
                         if raw=='[DONE]':done=True;break
                         item=json.loads(raw)
+                        if item.get('usage'):usage=item['usage']
                         if item.get('error'):raise ValueError()
                         if not item.get('choices'):continue
                         choice=item['choices'][0];delta=choice.get('delta',{}).get('content')
@@ -81,6 +85,7 @@ def stream(config,messages,max_tokens,cancel):
                             has_text=True;yield delta
                     if done:break
                 if cancel.is_set():raise FactoryError('AI_CANCELLED','Generation stopped')
+                if config.get('_usage'):config['_usage'](usage)
                 if not done or finish!='stop' or not has_text:raise ValueError()
     except httpx.TimeoutException:raise FactoryError('AI_TIMEOUT','Model stream timed out') from None
     except httpx.HTTPError:raise FactoryError('AI_NETWORK','Model stream disconnected') from None
@@ -90,7 +95,7 @@ def stream(config,messages,max_tokens,cancel):
 def list_models(config):
     """Bounded read-only discovery; upstream bodies and credentials never escape."""
     try:
-        with httpx.Client(timeout=httpx.Timeout(20,connect=10),trust_env=False,follow_redirects=False) as client:
+        with ai_client(config,httpx.Timeout(20,connect=10)) as client:
             with client.stream('GET',config['base_url']+'/models',headers={'Authorization':'Bearer '+config['api_key']}) as response:
                 if response.status_code in (404,405,501):
                     raise FactoryError('AI_MODELS_UNAVAILABLE','该服务未提供模型列表，请手动填写模型ID')

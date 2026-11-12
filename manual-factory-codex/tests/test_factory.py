@@ -183,7 +183,9 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual(result["word_report"]["images"], 1)
         from docx import Document
         doc = Document(self.storage / "exports" / result["id"] / "manual.docx")
-        self.assertEqual(len(doc.tables), 1)
+        # A template may also contain a cover metadata table. Verify the actual article table.
+        article_tables=[t for t in doc.tables if [[c.text for c in row.cells] for row in t.rows]==[["Field","Meaning"],["Name","Project name"]]]
+        self.assertEqual(len(article_tables),1)
         self.assertTrue(any("echo standard" in p.text for p in doc.paragraphs))
 
     @unittest.skipUnless(os.environ.get("FACTORY_TEST_NODE"), "Trusted Node runtime not configured")

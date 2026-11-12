@@ -41,7 +41,7 @@ class AIScreenshotTests(unittest.TestCase):
         self.assertEqual(self.upload().status_code,201)
 
     def test_multimodal_request_and_whole_candidate_repair(self):
-        self.request('PUT','/ai/config',dict(api_key=FAKE_KEY))
+        __import__('tests.shared_ai_support',fromlist=['configure']).configure(self)
         shot=self.upload().json()['id']
         bad='我先查看现有文档目录和文章格式，确定新文章应放置的位置及命名方式，然后直接新增正文并做基本检查。# 技术概念\n\n正文。'
         good='# 技术概念\n\n完整正文，保留技术解释。'
@@ -54,7 +54,7 @@ class AIScreenshotTests(unittest.TestCase):
         self.assertEqual(self.request('GET',self.base)['edit_version'],1)
 
     def test_failed_repair_never_emits_invalid_candidate_and_releases_guard(self):
-        self.request('PUT','/ai/config',dict(api_key=FAKE_KEY))
+        __import__('tests.shared_ai_support',fromlist=['configure']).configure(self)
         bad='我先查看现有文档目录，然后新增正文。\n\n文章内容。'
         events=[]
         def chunks(*args):yield bad
