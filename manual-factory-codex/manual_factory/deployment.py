@@ -14,7 +14,7 @@ from .runtime_lock import lease
 from .storage import atomic_json
 
 VERSION='0.6.21'
-SCHEMA=1
+SCHEMA=2
 
 def configure(path,value):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)

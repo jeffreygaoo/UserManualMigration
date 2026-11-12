@@ -3,7 +3,7 @@ from .timing import stage
 import json
 import sqlite3
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, closing
 from datetime import datetime, timezone
 
 SCHEMA = """
@@ -99,13 +99,20 @@ class Database:
         storage.mkdir(parents=True, exist_ok=True)
         self.path = storage / "factory.sqlite3"
         with self.read() as connection:
+            version=None
             if connection.execute("SELECT 1 FROM sqlite_master WHERE name='schema_version'").fetchone():
                 version=connection.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]
-                if version and version>1:
+                if version and version>2:
                     from .errors import FactoryError
                     raise FactoryError('SCHEMA_TOO_NEW','Data schema is newer than this application; restore matching code or backup')
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE name='projects'").fetchone() and version==1:
+                backup_path=storage/('before-material-schema-'+uuid.uuid4().hex+'.sqlite3')
+                with closing(sqlite3.connect(backup_path)) as backup:
+                    connection.backup(backup)
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
+            from .material_schema import migrate
+            migrate(connection)
             connection.execute('BEGIN IMMEDIATE')
             try:
                 if 'project_name_snapshot' not in {r['name'] for r in connection.execute('PRAGMA table_info(ai_call_records)')}:

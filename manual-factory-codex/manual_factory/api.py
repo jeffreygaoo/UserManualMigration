@@ -189,7 +189,7 @@ def create_app(settings=None):
     def project_members(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]:
         service.require_role(actor,'admin')
         with service.db.read() as con:
-            service._project(con,project_id,actor)
+            service._project(con,project_id,actor,allow_material=True)
             return [dict(r) for r in con.execute('SELECT m.actor,m.access,u.username FROM memberships m LEFT JOIN users u ON u.id=m.actor WHERE m.project_id=?',(project_id,))]
 
     @router.delete('/projects/{project_id}/members/{user_id}')
@@ -197,7 +197,7 @@ def create_app(settings=None):
         service.require_role(actor,'admin')
         from .database import audit
         with service.db.transaction() as con:
-            service._project(con,project_id,actor)
+            service._project(con,project_id,actor,allow_material=True)
             con.execute('DELETE FROM memberships WHERE project_id=? AND actor=?',(project_id,user_id))
             audit(con,actor.id,project_id,'project.member.remove',user_id)
         return {'removed':True}
@@ -437,6 +437,25 @@ def create_app(settings=None):
 
     @router.get('/baselines/{baseline_id}')
     def baseline(baseline_id:BaseId,actor:Actor)->dict[str,Any]: return service.baselines(actor,baseline_id)
+
+    @router.post('/material-projects',status_code=201)
+    def create_material_project(body:s.CreateMaterialProject,actor:Actor)->s.ProjectResponse:
+        from .material_projects import MaterialProjects
+        return MaterialProjects(service).create(actor,body.model_dump())
+
+    @router.get('/material-projects')
+    def material_projects(actor:Actor)->list[s.ProjectResponse]:
+        return service.projects(actor,'material')
+
+    @router.get('/material-projects/{project_id}/content')
+    def material_content(project_id:ProjectId,actor:Actor)->dict[str,Any]:
+        from .material_projects import MaterialProjects
+        return MaterialProjects(service).content(actor,project_id)
+
+    @router.put('/material-projects/{project_id}/content')
+    def save_material_content(project_id:ProjectId,body:s.MaterialContentSave,actor:Actor)->s.ProjectResponse:
+        from .material_projects import MaterialProjects
+        return MaterialProjects(service).save(actor,project_id,body.expected_revision,[c.model_dump() for c in body.chapters])
 
     @router.post('/projects',status_code=201)
     def create_project(body:s.CreateProject,actor:Actor)->s.ProjectResponse: return service.create_project(actor,body.model_dump())

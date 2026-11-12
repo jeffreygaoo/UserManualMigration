@@ -37,7 +37,7 @@ case "${1:-}" in
     ;;
   upgrade)
     [ "$#" -eq 2 ] || { echo "Usage: manage.sh upgrade <preloaded-image>"; exit 2; }
-    [ "$(docker image inspect --format '{{index .Config.Labels "manual-manager.schema"}}:{{index .Config.Labels "manual-manager.config"}}' "$2")" = "1:1" ] || { echo "Incompatible release"; exit 1; }
+    [ "$(docker image inspect --format '{{index .Config.Labels "manual-manager.schema"}}:{{index .Config.Labels "manual-manager.config"}}' "$2")" = "2:1" ] || { echo "Incompatible release"; exit 1; }
     sh "$0" prepare-upgrade
     set_value MF_IMAGE "$2";unset MF_IMAGE
     compose run --rm --no-deps maintenance migrate --config /app/deploy/server.json --backup latest --offline
@@ -46,7 +46,9 @@ case "${1:-}" in
   rollback)
     [ "$#" -eq 3 ] || { echo "Usage: manage.sh rollback <backup-name> <preloaded-compatible-image>"; exit 2; }
     case "$2" in *[!A-Za-z0-9_-]*|'') echo "Use a backup directory name";exit 2;;esac
-    [ "$(docker image inspect --format '{{index .Config.Labels "manual-manager.schema"}}:{{index .Config.Labels "manual-manager.config"}}' "$3")" = "1:1" ] || { echo "Incompatible release"; exit 1; }
+    case "$(docker image inspect --format '{{index .Config.Labels "manual-manager.schema"}}:{{index .Config.Labels "manual-manager.config"}}' "$3")" in
+      1:1|2:1) ;; *) echo "Incompatible release"; exit 1;;
+    esac
     compose stop api worker
     restored="restore-$(date +%Y%m%d%H%M%S)-$$"
     compose run --rm --no-deps maintenance restore-data --config /app/deploy/server.json --backup "/backups/$2" --destination "/restores/$restored" --offline

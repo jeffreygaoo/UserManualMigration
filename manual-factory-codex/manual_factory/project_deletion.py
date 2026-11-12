@@ -11,7 +11,7 @@ class ProjectDeletion:
     def __init__(self,service):self.service=service;self.db=service.db
 
     def plan(self,actor,pid,con):
-        project=self.service._project(con,pid,actor,True)
+        project=self.service._project(con,pid,actor,True,allow_material=True)
         if actor.role!='admin' and project['owner']!=actor.id:
             raise FactoryError('FORBIDDEN','Only the project owner or administrator can delete this project')
         jobs=[dict(r) for r in con.execute('SELECT * FROM jobs WHERE project_id=? ORDER BY id',(pid,))]
@@ -49,7 +49,7 @@ class ProjectDeletion:
             con.execute('INSERT INTO project_deletions VALUES(?,?,?)',(pid,canonical(paths).decode(),now()))
             con.execute("UPDATE artifacts SET state='deleted',file=NULL,error=NULL WHERE job_id IN (SELECT id FROM jobs WHERE project_id=?)",(pid,))
             con.execute("UPDATE jobs SET state='deleted',result=NULL,error=NULL WHERE project_id=?",(pid,))
-            for table in ('asset_overrides','assets','overrides','variables','ai_drafts','ai_screenshots','memberships'):
+            for table in ('material_generation_sources','project_materials','material_chapters','asset_overrides','assets','overrides','variables','ai_drafts','ai_screenshots','memberships'):
                 con.execute('DELETE FROM '+table+' WHERE project_id=?',(pid,))
             con.execute("UPDATE revisions SET manifest='{}',config='{}' WHERE project_id=?",(pid,))
             con.execute("UPDATE projects SET status='deleted',config='{}',edit_version=edit_version+1,updated_at=? WHERE id=?",(now(),pid))

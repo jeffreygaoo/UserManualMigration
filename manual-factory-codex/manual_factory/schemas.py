@@ -354,20 +354,23 @@ class ProjectConfig(BaseModel):
     route_aliases: dict[str,str] = Field(default_factory=dict)
     replacement_undo: dict[str,Any] | None = None
     name: str
-    baseline_id: str
+    baseline_id: str | None
     remove_modules: list[str]
     excluded_document_ids: list[str] = []
     project_assets: list[str] = []
     variables: dict[str,str]
     operations: list[Operation]
+    audience: str = ""
+    purpose: str = ""
     delivery: dict[str,str] = Field(default_factory=dict)
 
 
 class ProjectResponse(BaseModel):
+    project_kind: Literal["standard","material"] = "standard"
     id: str
     owner: str
     creator_name: str
-    baseline_id: str
+    baseline_id: str | None
     name: str
     customer: str
     platform_name: str
@@ -446,3 +449,22 @@ class AIModelList(Input):
     api_key: Annotated[str,Field(max_length=512,repr=False)] = ''
     provider: Literal['deepseek','qwen','custom'] = 'deepseek'
     base_url: Annotated[str,Field(max_length=2048)] = ''
+
+
+class CreateMaterialProject(Input):
+    name: Name
+    customer: Annotated[str,Field(max_length=200)] = ''
+    platform_name: Annotated[str,Field(max_length=200)] = ''
+    audience: Annotated[str,Field(max_length=2000)] = ''
+    purpose: Annotated[str,Field(max_length=4000)] = ''
+
+class MaterialChapter(Input):
+    id: Annotated[str,StringConstraints(pattern=r'^mch_[0-9a-f]{32}$')]
+    parent_id: Annotated[str,StringConstraints(pattern=r'^mch_[0-9a-f]{32}$')] | None = None
+    title: Name
+    node_kind: Literal['group','article'] = 'article'
+    position: Annotated[int,Field(ge=0,le=10000)] = 0
+    content: Annotated[str,Field(max_length=1024*1024)] = ''
+
+class MaterialContentSave(Versioned):
+    chapters: Annotated[list[MaterialChapter],Field(max_length=1000)]
