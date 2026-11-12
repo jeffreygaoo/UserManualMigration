@@ -2,7 +2,7 @@ import ExternalLinks, {type LinkHit} from './ExternalLinks';
 import PlatformSettings from './PlatformSettings';
 import ArticleSearch from './ArticleSearch';
 import ImagePreview from './ImagePreview';
-import WordTemplates from './WordTemplates';
+import ProjectTemplatePicker from './ProjectTemplatePicker';
 import AIWriting, { type AIStatus, type AIResult } from './AIWriting';
 import ScopeTree from './ScopeTree';
 import BatchReplace from './BatchReplace';
@@ -19,10 +19,11 @@ import RichEditor from './RichEditor';
 import StandardPreview from './StandardPreview';
 import Images from './Images';
 import Exports from './Exports';
-export default function Editor({ api, projectId, onBack }: {
+export default function Editor({ api, projectId, onBack, onManageTemplates }: {
     api: Api;
     projectId: string;
     onBack: () => void;
+    onManageTemplates: () => void;
 }) {
     const [project, setProject] = useState<Project | null>(null), [tree, setTree] = useState<Tree | null>(null), [manifest, setManifest] = useState<Pick<Manifest,'id'|'base_url'|'package'> | null>(null), [catalog, setCatalog] = useState<ImageAsset[]>([]);
     const [selected, setSelected] = useState<Chapter | null>(null), [data, setData] = useState<DocumentData | null>(null), [raw, setRaw] = useState(''), [loading, setLoading] = useState(true), [docLoading, setDocLoading] = useState(false), [error, setError] = useState('');
@@ -314,11 +315,11 @@ export default function Editor({ api, projectId, onBack }: {
     {bodyImage&&<ImagePreview api={api} project={projectId} asset={bodyImage.asset} standard={bodyImage.standard} catalog={catalog} onClose={()=>setBodyImage(null)}/>}
     {/* Keep the link task mounted while inspecting article context. */}
     <div hidden={dialog!=='external-links'}><Modal title="外部链接管理" onClose={()=>{if(!pending)setDialog('');}}><ExternalLinks api={api} projectId={projectId} version={project.edit_version} disabled={!writable||pending} active={dialog==='external-links'} returnHit={returnLink} onNavigate={hit=>void locateExternalLink(hit)} apply={payload=>mutate(()=>api.send(`/projects/${projectId}/external-links/apply`,'POST',payload),true)}/></Modal></div>
-    {dialog && dialog!=='external-links' && <Modal title={{ 'external-links':'外部链接管理', platform:'平台配置', 'word-templates':'Word 模板管理', 'ai-batch':'AI 批量改写', 'ai-drafts':'AI 候选草稿', 'ai-config':'AI 配置', 'ai-new':'AI 新增文章', 'ai-rewrite':'AI 改写文章', replace: '批量替换', modules: '项目交付范围', images: '截图与图片资源', exports: '检查与生成交付文件', add: '新增项目章节' }[dialog] || ''} onClose={() => { if (!pending)
+    {dialog && dialog!=='external-links' && <Modal title={{ 'external-links':'外部链接管理', platform:'平台配置', 'word-templates':'选择 Word 模板', 'ai-batch':'AI 批量改写', 'ai-drafts':'AI 候选草稿', 'ai-config':'AI 配置', 'ai-new':'AI 新增文章', 'ai-rewrite':'AI 改写文章', replace: '批量替换', modules: '项目交付范围', images: '截图与图片资源', exports: '检查与生成交付文件', add: '新增项目章节' }[dialog] || ''} onClose={() => { if (!pending)
             {cancelPicker();setDialog('');} }}>
 
       {dialog === 'platform' && <PlatformSettings api={api} project={project} onSaved={applyProject}/>}
-      {dialog === 'word-templates' && <WordTemplates api={api} project={project} apply={id=>mutate(version=>api.send(`/projects/${projectId}/word-template`,'PUT',{expected_revision:version,template_id:id}),true)}/>}
+      {dialog === 'word-templates' && <ProjectTemplatePicker api={api} project={project} onManage={onManageTemplates} apply={id=>mutate(version=>api.send(`/projects/${projectId}/word-template`,'PUT',{expected_revision:version,template_id:id}),true)}/>}
       {dialog.startsWith('ai-') && <AIWriting key={dialog} api={api} kind={dialog} projectId={projectId} revision={project.edit_version} docId={selected?.id} title={selected?.title||''} source={raw} modules={tree.modules.map(m=>m.name)} chapters={visible} status={aiStatus} onStatus={setAIStatus} onApply={adoptAI} onApplyMany={adoptAIBatch} onClose={()=>setDialog('')}/>}
       {dialog === 'exports' && <Exports api={api} project={project} onNavigate={file => { const c = all.find(c => c.file === file); if (c) {
             setDialog('');

@@ -29,7 +29,7 @@ class ResourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             marker=Path(temporary)/'should-not-exist'
             child="import time, pathlib, sys; time.sleep(2); pathlib.Path(sys.argv[1]).write_text('escaped')"
-            parent="import subprocess, sys, time; subprocess.Popen([sys.executable,'-c',sys.argv[1],sys.argv[2]]); time.sleep(20)"
+            parent="import subprocess, sys, time, os; subprocess.Popen([sys.executable,'-c',sys.argv[1],sys.argv[2]],start_new_session=os.name!='nt'); time.sleep(20)"
             with self.assertRaises(FactoryError):
                 run_bounded([sys.executable,'-c',parent,child,str(marker)],.7)
             time.sleep(2.1)
