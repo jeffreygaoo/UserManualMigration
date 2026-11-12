@@ -1,4 +1,8 @@
 const messages: Record<string, string> = {
+    MATERIAL_FILE_LIMIT:'文件为空或超过上传大小限制。',MATERIAL_TYPE_UNSUPPORTED:'不支持此素材格式，请选择Word、文本、图片或ZIP。',
+    MATERIAL_BATCH_LIMIT:'批次超过文件数量或总体积限制。',MATERIAL_DUPLICATE_PATH:'批次中已有同名路径，原件未覆盖。',
+    MATERIAL_CHANGED:'素材校验失败，请刷新后重新上传。',MATERIAL_PARSE_TIMEOUT:'解析超时，可缩小文件后重试。',
+
     WORD_TEMPLATE_IN_USE:'仍有项目使用此模板，请先切换关联项目的模板。',WORD_TEMPLATE_DELETED:'模板已删除，历史交付仍保留。',WORD_OUTLINE_DEPTH:'目录或正文标题超过Word九级限制，请减少嵌套后再导出。',
     IMPORT_METHOD_DISABLED:'当前部署不支持该导入方式，请重新加载页面并选择可用方式。',
     ZIP_UPLOAD_LIMIT:'ZIP 文件不能超过 64 MiB，请移除 node_modules、build 等生成目录后重新压缩。',
@@ -90,6 +94,22 @@ export class Api {
                 if(xhr.status>=200&&xhr.status<300)resolve(data as T);
                 else{if(xhr.status===401)window.dispatchEvent(new Event('session-expired'));reject(new ApiError(data?.error?.code||'HTTP_ERROR',xhr.status,data?.error?.message));}
             };xhr.send(file);
+        });
+    }
+    uploadMaterial<T>(params:Record<string,string>,file:File,onProgress:(percent:number)=>void,signal:AbortSignal):Promise<T>{
+        return new Promise((resolve,reject)=>{
+            const xhr=new XMLHttpRequest();xhr.open('POST','/api/v1/materials/upload?'+new URLSearchParams(params));
+            xhr.setRequestHeader('Content-Type','application/octet-stream');xhr.setRequestHeader('X-Requested-With','ManualFactory');xhr.timeout=300000;
+            const abort=()=>xhr.abort();signal.addEventListener('abort',abort,{once:true});
+            const finish=()=>signal.removeEventListener('abort',abort);
+            xhr.upload.onprogress=e=>{if(e.lengthComputable)onProgress(Math.round(e.loaded/e.total*100));};
+            xhr.onerror=()=>{finish();reject(new ApiError('NETWORK_ERROR',0,'上传连接中断；已完成的文件会保留，请刷新列表后再重试。'));};
+            xhr.ontimeout=()=>{finish();reject(new ApiError('UPLOAD_TIMEOUT',0,'上传超时，请先刷新素材列表，确认是否已入库。'));};
+            xhr.onabort=()=>{finish();reject(new DOMException('Upload stopped','AbortError'));};
+            xhr.onload=()=>{finish();let data;try{data=JSON.parse(xhr.responseText);}catch{reject(new ApiError('HTTP_ERROR',xhr.status,'上传响应无法读取，请刷新列表检查结果。'));return;}
+                if(xhr.status>=200&&xhr.status<300)resolve(data as T);
+                else{if(xhr.status===401)window.dispatchEvent(new Event('session-expired'));reject(new ApiError(data?.error?.code||'HTTP_ERROR',xhr.status,data?.error?.message));}
+            };if(signal.aborted){finish();reject(new DOMException('Upload stopped','AbortError'));}else xhr.send(file);
         });
     }
     async stream<T>(path:string,data:unknown,onEvent:(event:{type:string;text?:string;segment?:number;segments?:number;stage?:string})=>void,signal:AbortSignal):Promise<T>{

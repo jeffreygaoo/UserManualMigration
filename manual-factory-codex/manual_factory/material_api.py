@@ -2,7 +2,7 @@
 import hashlib
 from pathlib import Path
 import tempfile
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import Query, Request
@@ -103,6 +103,30 @@ def install(router,service,Actor):
         finally:
             if staged_path is not None:staged_path.unlink(missing_ok=True)
             await run_in_threadpool(reservation.__exit__,None,None,None)
+
+    from .material_management import MaterialManagement
+    management=MaterialManagement(service)
+
+    @router.get('/materials/catalog')
+    def catalog(actor:Actor,project_id:Project|None=None,query:Annotated[str,Query(max_length=200)]='',
+                file_type:Literal['all','docx','md','txt','image']='all',state:Literal['all','queued','running','succeeded','partial','failed']='all',
+                offset:Annotated[int,Query(ge=0)]=0,limit:Annotated[int,Query(ge=1,le=100)]=30):
+        return management.catalog(actor,project_id,query,file_type,state,offset,limit)
+
+    @router.get('/materials/{material_id}')
+    def material_detail(material_id:str,actor:Actor):return management.detail(actor,material_id)
+
+    @router.put('/materials/{material_id}/name')
+    def material_name(material_id:str,body:s.MaterialRename,actor:Actor):return management.rename(actor,material_id,body.name,body.expected_name)
+
+    @router.get('/materials/{material_id}/deletion-preview')
+    def material_deletion_preview(material_id:str,actor:Actor):return management.preview(actor,material_id)
+
+    @router.delete('/materials/{material_id}')
+    def material_delete(material_id:str,body:s.MaterialDelete,actor:Actor):return management.delete(actor,material_id,body.confirmation,body.plan_token)
+
+    @router.post('/materials/{material_id}/copy-to-project',status_code=202)
+    def copy_material(material_id:str,body:s.MaterialCopy,actor:Actor):return management.copy(actor,material_id,body.version_id,body.project_id,body.confirmation)
 
     @router.get('/materials/versions/{version_id}/original')
     def original(version_id:str,actor:Actor):

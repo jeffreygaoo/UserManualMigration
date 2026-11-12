@@ -81,7 +81,10 @@ class MaterialWorker:
                         key='materials/parsed/'+job['id']+'/'+safe_relative(image['file']);thumb='materials/parsed/'+job['id']+'/'+safe_relative(image['thumb'])
                         con.execute('INSERT INTO material_images VALUES(?,?,?,?,?,?,?,?,?)',(image_ids[i],job['id'],block_ids[image['block']],key,hashlib.sha256(self.library.path(key).read_bytes()).hexdigest(),image['mime'],image['width'],image['height'],image['caption']))
                         con.execute('INSERT INTO material_image_previews VALUES(?,?,?)',(image_ids[i],thumb,hashlib.sha256(self.library.path(thumb).read_bytes()).hexdigest()))
-                    con.execute('INSERT INTO material_parse_reports VALUES(?,?,?)',(job['id'],json.dumps(parsed['diagnostics']),len(parsed['blocks'])))
+                    location_index={}
+                    for index,block in enumerate(parsed['blocks']):location_index.setdefault(json.dumps(block['locator'],sort_keys=True),index)
+                    locations=[dict(code=code,position=location_index.get(json.dumps(locator,sort_keys=True)),locator=locator) for code,values in parsed.get('diagnostic_locations',{}).items() for locator in values]
+                    con.execute('INSERT INTO material_parse_reports VALUES(?,?,?)',(job['id'],json.dumps(dict(codes=parsed['diagnostics'],locations=locations)),len(parsed['blocks'])))
                     con.execute("UPDATE material_parse_jobs SET state=?,claim=NULL,lease_until=NULL,error_code=NULL,updated_at=? WHERE id=? AND claim=?",('partial' if any(n!='TEXT_DECODED_GB18030' for n in parsed['diagnostics']) else 'succeeded',now(),job['id'],job['claim']))
                     audit(con,'material-worker',material['project_id'],'material.parse.finish',job['id'])
             except Exception:
@@ -127,6 +130,10 @@ class MaterialWorker:
                 con.execute("UPDATE material_batches SET state=?,claim=NULL,lease_until=NULL,report=?,updated_at=? WHERE id=? AND claim=?",('partial' if any(r['state']=='skipped' for r in report) else 'succeeded',json.dumps(report,ensure_ascii=False),now(),job['id'],job['claim']))
 
     def run_once(self):
+        if time.monotonic()-getattr(self.service,'_material_cleanup_at',0)>30:
+            from .material_management import MaterialManagement
+            MaterialManagement(self.service).cleanup()
+            self.service._material_cleanup_at=time.monotonic()
         job=self.claim()
         if not job:return None
         try:
