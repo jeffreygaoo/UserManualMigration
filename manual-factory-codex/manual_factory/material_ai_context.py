@@ -38,7 +38,7 @@ def generate(service,actor,pid,values,on_event=None,cancel=None):
     # Store exact source metadata, but send readable block structures to the model.
     evidence=dict(context,sources=[dict(source,content=json.loads(source['content']),locator=json.loads(source['locator'])) for source in context['sources']])
     references=json.dumps(evidence,ensure_ascii=False)
-    prompt=values['prompt']+'\n素材编写规则：表格按原有行列理解，不推测未提供的值；不得编造图片路径或截图。现有图片引用须保留。' 
+    prompt=values['prompt']+'\n素材编写规则：表格按原有行列理解，不推测未提供的值；不得编造图片路径或截图。现有图片引用须保留。'
     def work(config):
         result=service.ai.generate(actor,prompt,values['title'],original,references=references,on_event=on_event,cancel=cancel,config=config)
         import time
