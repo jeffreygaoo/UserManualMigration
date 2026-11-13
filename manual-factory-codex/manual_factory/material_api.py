@@ -148,6 +148,22 @@ def install(router,service,Actor):
     from .material_workspace import MaterialWorkspace
     workspace=MaterialWorkspace(service)
 
+    @router.get('/material-projects/{project_id}/ai/candidates')
+    def candidate_list(project_id:str,actor:Actor):
+        from .material_ai_context import candidates
+        return candidates(service,actor,project_id)
+
+    @router.get('/material-projects/{project_id}/ai/candidates/{candidate_id}')
+    def candidate_detail(project_id:str,candidate_id:str,actor:Actor):
+        from .material_ai_context import candidates
+        return candidates(service,actor,project_id,candidate_id)
+
+    @router.delete('/material-projects/{project_id}/ai/candidates/{candidate_id}')
+    def candidate_delete(project_id:str,candidate_id:str,actor:Actor):
+        from .material_ai_context import candidates
+        return candidates(service,actor,project_id,candidate_id,True)
+
+
     @router.post('/material-projects/{project_id}/ai/candidates/{candidate_id}/adopt')
     def adopt_material_ai(project_id:str,candidate_id:str,body:s.Versioned,actor:Actor):
         from .material_ai_context import adopt

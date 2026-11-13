@@ -100,3 +100,21 @@ class ContextTests(unittest.TestCase):
         values=dict(expected_revision=3,block_ids=[bid],title='Guide',prompt='改写',connection_id='test',model='test',chapter_id=chapter['id'])
         with patch.object(self.service.ai_shared,'execute',side_effect=execute),patch('manual_factory.ai_provider.stream',side_effect=upstream):result=generate(self.service,self.alice,p['id'],values,on_event=lambda e:None)
         self.assertIn(image,result['content']);self.assertNotIn('MFKEEP',result['content'])
+
+    def test_candidate_management_is_private_and_expiration_independent(self):
+        import time
+        from manual_factory.material_ai_context import cleanup_candidates
+        p=self.create();chapter=dict(id='mch_'+'e'*32,parent_id=None,title='Guide',node_kind='article',position=0,content='original')
+        self.request('PUT',self.prefix(p)+'/content',dict(expected_revision=1,chapters=[chapter]))
+        root=self.prefix(p)+'/ai/candidates';cid='mcand_'+'f'*32
+        with self.service.db.transaction() as con:
+            con.execute('INSERT INTO material_ai_candidates VALUES(?,?,?,?,?,?,?,?,0)',(cid,p['id'],self.alice.id,chapter['id'],2,'candidate','[]',time.time()))
+        result=self.request('GET',root);self.assertEqual(len(result['items']),1);self.assertNotIn('content',result['items'][0])
+        self.assertTrue(self.request('GET',root+'/'+cid)['can_adopt'])
+        self.request('GET',root+'/'+cid,account='a',status=404)
+        with self.service.db.transaction() as con:con.execute('UPDATE material_ai_candidates SET created=? WHERE id=?',(time.time()-86401,cid))
+        self.assertTrue(self.request('GET',root+'/'+cid)['expired']);self.assertFalse(self.request('GET',root+'/'+cid)['can_adopt'])
+        self.assertEqual(cleanup_candidates(self.service),1);self.request('GET',root+'/'+cid,status=404)
+        with self.service.db.transaction() as con:con.execute('INSERT INTO material_ai_candidates VALUES(?,?,?,?,?,?,?,?,0)',(cid,p['id'],self.alice.id,chapter['id'],2,'candidate','[]',time.time()))
+        self.request('DELETE',root+'/'+cid,{});self.assertEqual(self.request('GET',root)['items'],[])
+        self.assertEqual(self.request('GET',self.prefix(p)+'/workspace')['chapters'][0]['content'],'original')

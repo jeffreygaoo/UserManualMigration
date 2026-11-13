@@ -163,7 +163,13 @@ def main():
     with lease(settings.storage):
         worker=MaterialWorker(Service(settings))
         try:
+            last_candidate_cleanup=0
             while not stop.is_set():
+                if time.monotonic()-last_candidate_cleanup>=60:
+                    from .material_ai_context import cleanup_candidates
+                    cleanup_candidates(worker.service)
+                    last_candidate_cleanup=time.monotonic()
+
                 if worker.run_once() is None:stop.wait(1)
         except KeyboardInterrupt:pass
 

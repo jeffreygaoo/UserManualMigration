@@ -47,7 +47,7 @@ def generate(service,actor,pid,values,on_event=None,cancel=None):
         with service.db.transaction() as con:
             MaterialWorkspace(service).writable(con,actor,pid,values['expected_revision'])
             con.execute('DELETE FROM material_ai_candidates WHERE created<?',(time.time()-86400,))
-            if con.execute('SELECT COUNT(*) FROM material_ai_candidates WHERE actor=?',(actor.id,)).fetchone()[0]>=20:
+            if con.execute('SELECT COUNT(*) FROM material_ai_candidates WHERE actor=? AND adopted=0',(actor.id,)).fetchone()[0]>=20:
                 raise FactoryError('AI_DRAFT_LIMIT','Too many candidates; retry after expiration')
             con.execute('INSERT INTO material_ai_candidates VALUES(?,?,?,?,?,?,?,?,0)',(candidate_id,pid,actor.id,values.get('chapter_id'),values['expected_revision'],result['content'],json.dumps(context['sources'],ensure_ascii=False),time.time()))
         return dict(result,candidate_id=candidate_id,expected_revision=values['expected_revision'],chapter_id=values.get('chapter_id'),sources=context['sources'])
@@ -84,3 +84,31 @@ def sources(service,actor,pid,chapter_id):
     with service.db.read(snapshot=True) as con:
         MaterialWorkspace(service).projects.project(con,actor,pid)
         return dict(items=[dict(r) for r in con.execute('SELECT s.id,s.version_id,s.block_id,s.source_name,s.locator,s.created_at,v.version,v.material_id,b.job_id,b.position,b.content AS excerpt,m.deleted_at,sb.batch_id FROM material_generation_sources s JOIN material_versions v ON v.id=s.version_id JOIN materials m ON m.id=v.material_id LEFT JOIN material_blocks b ON b.id=s.block_id LEFT JOIN material_source_batches sb ON sb.source_id=s.id WHERE s.project_id=? AND s.chapter_id=? ORDER BY s.created_at DESC LIMIT 200',(pid,chapter_id))])
+
+
+def candidates(service,actor,pid,cid=None,delete=False):
+    import time
+    workspace=MaterialWorkspace(service)
+    with service.db.transaction() if delete else service.db.read(snapshot=True) as con:
+        project=workspace.projects.project(con,actor,pid,delete)
+        if delete:
+            row=con.execute('SELECT id FROM material_ai_candidates WHERE id=? AND project_id=? AND actor=? AND adopted=0',(cid,pid,actor.id)).fetchone()
+            if not row:raise FactoryError('NOT_FOUND','Candidate unavailable')
+            con.execute('DELETE FROM material_ai_candidates WHERE id=?',(cid,));return dict(deleted=True)
+        columns='id,chapter_id,expected_revision,created,adopted'+(',content' if cid else '')
+        rows=con.execute('SELECT '+columns+' FROM material_ai_candidates WHERE project_id=? AND actor=? AND adopted=0'+(' AND id=?' if cid else '')+' ORDER BY created DESC LIMIT 20',(pid,actor.id,cid) if cid else (pid,actor.id)).fetchall()
+        result=[]
+        for row in rows:
+            item=dict(row);chapter=con.execute("SELECT title FROM material_chapters WHERE project_id=? AND id=? AND node_kind='article' AND deleted_at IS NULL",(pid,item['chapter_id'])).fetchone()
+            item.update(expires_at=item['created']+86400,expired=item['created']+86400<=time.time(),chapter_title=chapter['title'] if chapter else '章节已移除',can_adopt=bool(chapter and project['can_write'] and project['status']!='archived' and item['expected_revision']==project['edit_version'] and item['created']+86400>time.time()))
+            result.append(item)
+        if cid:
+            if not result:raise FactoryError('NOT_FOUND','Candidate unavailable')
+            return result[0]
+        return dict(items=result,limit=20)
+
+
+def cleanup_candidates(service):
+    import time
+    with service.db.transaction() as con:
+        return con.execute('DELETE FROM material_ai_candidates WHERE created<?',(time.time()-86400,)).rowcount
