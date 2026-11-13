@@ -79,3 +79,24 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(len(calls),2);self.assertEqual(result['content'],'# Guide\n\nPlatform fact.')
         self.assertIn('平台是否支持',calls[0][0]['content']);self.assertIn('不得编造图片路径',calls[0][1]['content'])
         with self.service.db.read() as con:self.assertIsNotNone(con.execute('SELECT id FROM material_ai_candidates WHERE id=?',(result['candidate_id'],)).fetchone())
+
+    def test_table_evidence_and_existing_image_survive_real_writer(self):
+        import json,re
+        from unittest.mock import patch
+        from manual_factory.material_ai_context import generate
+        p=self.create();u=self.upload(b'# Source','guide.md',project_id=p['id']);self.drain();self.bind(p,u)
+        image='![原有插图](/img/projects/example/screen.png)'
+        chapter=dict(id='mch_'+'c'*32,parent_id=None,title='Guide',node_kind='article',position=0,content='原文\n\n'+image)
+        self.request('PUT',self.prefix(p)+'/content',dict(expected_revision=2,chapters=[chapter]))
+        rows=[['名称','说明'],['A','第一行\n第二行'],['B','含 | 分隔符']]
+        with self.service.db.transaction() as con:
+            bid=con.execute('SELECT id FROM material_blocks WHERE job_id=?',(u['job_id'],)).fetchone()[0]
+            con.execute("UPDATE material_blocks SET kind='table',content=? WHERE id=?",(json.dumps(dict(rows=rows)),bid))
+        def upstream(config,messages,*args):
+            text=messages[1]['content'];self.assertIn('第二行',text);self.assertIn('不推测未提供的值',text)
+            token=re.search(r'MFKEEP[0-9a-f]+X[0-9]+END',text)[0]
+            yield '# Guide\n\n调整后的正文。\n\n'+token
+        def execute(actor,pid,values,work,**kwargs):return work(dict(api_key='synthetic-material-key',model='test',provider='custom',_shared=True))
+        values=dict(expected_revision=3,block_ids=[bid],title='Guide',prompt='改写',connection_id='test',model='test',chapter_id=chapter['id'])
+        with patch.object(self.service.ai_shared,'execute',side_effect=execute),patch('manual_factory.ai_provider.stream',side_effect=upstream):result=generate(self.service,self.alice,p['id'],values,on_event=lambda e:None)
+        self.assertIn(image,result['content']);self.assertNotIn('MFKEEP',result['content'])
