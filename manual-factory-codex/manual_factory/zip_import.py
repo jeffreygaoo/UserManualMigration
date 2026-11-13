@@ -8,7 +8,7 @@ from .errors import FactoryError
 from .storage import EXCLUDED, read_archive
 from .importers import import_local
 
-MAX_UPLOAD=64*1024**2
+MAX_UPLOAD=128*1024**2
 MAX_EXPANDED=256*1024**2
 
 def import_zip(stream,storage):

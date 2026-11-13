@@ -32,6 +32,13 @@ class ZipImportTests(unittest.TestCase):
                 if path.is_file():archive.writestr(prefix+path.relative_to(self.source).as_posix(),path.read_bytes())
             for name,value in (extra or {}).items():archive.writestr(name,value)
         return stream.getvalue()
+    def test_zip_between_old_and_new_upload_limits_is_accepted(self):
+        # Self-extracting ZIP prefix makes the transport exceed the former limit
+        # while keeping expanded project data tiny and safe.
+        payload=b'0'*(65*1024**2)+self.archive()
+        response=self.upload(payload)
+        self.assertEqual(response.status_code,201,response.text)
+
     def upload(self,data,**kwargs):return self.client.post('/api/v1/sources/import/zip?display_name=Uploaded',content=data,headers={'Content-Type':'application/zip',**kwargs})
     def test_root_and_wrapped_import_keep_images_and_deduplicate(self):
         for prefix in ('','手册工程/'):
