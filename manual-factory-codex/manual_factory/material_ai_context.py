@@ -90,4 +90,4 @@ def adopt(service,actor,pid,candidate_id,expected):
 def sources(service,actor,pid,chapter_id):
     with service.db.read(snapshot=True) as con:
         MaterialWorkspace(service).projects.project(con,actor,pid)
-        return dict(items=[dict(r) for r in con.execute('SELECT id,version_id,block_id,source_name,locator,created_at FROM material_generation_sources WHERE project_id=? AND chapter_id=? ORDER BY created_at DESC LIMIT 200',(pid,chapter_id))])
+        return dict(items=[dict(r) for r in con.execute('SELECT s.id,s.version_id,s.block_id,s.source_name,s.locator,s.created_at,v.version,b.job_id,b.content AS excerpt,m.deleted_at FROM material_generation_sources s JOIN material_versions v ON v.id=s.version_id JOIN materials m ON m.id=v.material_id LEFT JOIN material_blocks b ON b.id=s.block_id WHERE s.project_id=? AND s.chapter_id=? ORDER BY s.created_at DESC LIMIT 200',(pid,chapter_id))])
