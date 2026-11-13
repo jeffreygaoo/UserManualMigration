@@ -21,6 +21,10 @@ try{
  await ai.getByRole('button',{name:'关闭对话框',exact:true}).click();await page.getByRole('button',{name:'查看素材来源',exact:true}).click();await page.getByText('当前章节暂无已采用的 AI 素材来源记录。',{exact:true}).waitFor();await page.getByRole('dialog',{name:'章节素材来源'}).getByRole('button',{name:'关闭对话框',exact:true}).click();
 
 
+
+ // Abort a pending generation, retain the chapter, then retry with a valid candidate.
+ await page.unroute('**/api/v1/material-projects/*/ai/stream');await page.route('**/api/v1/material-projects/*/ai/stream',async route=>{await new Promise(resolve=>setTimeout(resolve,2000));try{await route.fulfill({contentType:'text/event-stream',body:': keepalive\n\n'});}catch{}});
+ await page.getByRole('button',{name:'AI 编写/改写',exact:true}).click();ai=page.getByRole('dialog',{name:'AI 改写章节',exact:true});await ai.getByLabel('AI 服务',{exact:true}).selectOption('aisvc_test');await ai.getByLabel('模型',{exact:true}).selectOption('test-model');await ai.getByLabel('参考素材',{exact:true}).selectOption(binding.version_id);await ai.getByRole('checkbox').first().check();await ai.getByLabel('写作要求',{exact:true}).fill('停止测试');await ai.getByRole('button',{name:'生成候选',exact:true}).click();await ai.getByRole('button',{name:'停止生成',exact:true}).click();await ai.getByText('已停止，临时正文不可采用。',{exact:true}).waitFor();assert.equal(await ai.getByRole('button',{name:'确认采用并保存到当前章节'}).isEnabled(),false);assert.equal(await ai.getByRole('button',{name:'生成候选',exact:true}).isEnabled(),true);assert.equal((await api(root+'/workspace')).chapters.find(n=>n.id===article.id).content,body);await ai.getByRole('button',{name:'关闭对话框',exact:true}).click();
  // Seed a checked synthetic candidate in this fixture DB; real adoption remains unmocked.
  const report=await api('/materials/versions/'+binding.version_id+'/parse?job_id='+binding.parse_job_id),block=report.blocks.find(b=>b.kind!=='image');snapshot=await api(root+'/workspace');
  const context=await api(root+'/ai/context','POST',{expected_revision:snapshot.project.edit_version,block_ids:[block.id]});const candidate='mcand_'+require('crypto').randomBytes(16).toString('hex');
