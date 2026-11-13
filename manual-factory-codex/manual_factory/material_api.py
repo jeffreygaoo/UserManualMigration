@@ -148,6 +148,25 @@ def install(router,service,Actor):
     from .material_workspace import MaterialWorkspace
     workspace=MaterialWorkspace(service)
 
+    @router.post('/material-projects/{project_id}/ai/stream')
+    async def material_ai_stream(project_id:str,body:s.MaterialAIGenerate,request:Request,actor:Actor):
+        from fastapi.responses import StreamingResponse
+        from .ai_stream import events
+        from .material_ai_context import generate,prepare_context
+        prepare_context(service,actor,project_id,body.expected_revision,body.block_ids)
+        class Adapter:
+            def ai_generate(self,actor,pid,values,on_event=None,cancel=None):
+                return generate(service,actor,pid,values,on_event,cancel)
+        return StreamingResponse(events(Adapter(),actor,project_id,body.model_dump(),request),media_type='text/event-stream',headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+
+
+    @router.post('/material-projects/{project_id}/ai/context')
+    def material_ai_context(project_id:str,body:s.MaterialAIContext,actor:Actor):
+        from .material_ai_context import prepare_context
+        context=prepare_context(service,actor,project_id,body.expected_revision,body.block_ids)
+        return context
+
+
     @router.get('/material-projects/{project_id}/workspace')
     def workspace_read(project_id:str,actor:Actor,include_content:bool=True):return workspace.read(actor,project_id,include_content)
 

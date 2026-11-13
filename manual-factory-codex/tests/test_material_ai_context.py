@@ -1,0 +1,40 @@
+import unittest
+from tests import test_material_workspace as fixture
+from manual_factory.material_ai_context import prepare_context
+from manual_factory.errors import FactoryError
+class ContextTests(unittest.TestCase):
+    setUp=fixture.WorkspaceTests.setUp
+    tearDown=fixture.WorkspaceTests.tearDown
+    request=fixture.WorkspaceTests.request
+    create=fixture.WorkspaceTests.create
+    prefix=fixture.WorkspaceTests.prefix
+    upload=fixture.WorkspaceTests.upload
+    drain=fixture.WorkspaceTests.drain
+    bind=fixture.WorkspaceTests.bind
+    def test_context_boundaries(self):
+        p=self.create();u=self.upload(b'# Guide\n\nEvidence text','guide.md',project_id=p['id']);self.drain();self.bind(p,u)
+        with self.service.db.read() as con:
+            bid=con.execute('SELECT id FROM material_blocks WHERE job_id=?',(u['job_id'],)).fetchone()[0]
+        response=self.request('POST',self.prefix(p)+'/ai/context',dict(expected_revision=2,block_ids=[bid]));self.assertEqual(response['sources'][0]['id'],bid)
+        result=prepare_context(self.service,self.alice,p['id'],2,[bid]);self.assertEqual(result['sources'][0]['job_id'],u['job_id'])
+        for revision,ids,limit in [(1,[bid],24000),(2,[bid,bid],24000),(2,[bid],1),(2,['missing'],24000)]:
+            with self.assertRaises(FactoryError):prepare_context(self.service,self.alice,p['id'],revision,ids,limit)
+
+    def test_generation_reuses_writer_and_rechecks_revision(self):
+        from unittest.mock import patch
+        from manual_factory.material_ai_context import generate
+        p=self.create();u=self.upload(b'# Evidence','guide.md',project_id=p['id']);self.drain();self.bind(p,u)
+        with self.service.db.read() as con:
+            bid=con.execute('SELECT id FROM material_blocks WHERE job_id=?',(u['job_id'],)).fetchone()[0]
+        values=dict(expected_revision=2,block_ids=[bid],title='Guide',prompt='Write guide',connection_id='test',model='test',chapter_id=None)
+        def execute(actor,pid,values,work,**kwargs):
+            self.assertTrue(kwargs['allow_material']);return work({'model':'test'})
+        with patch.object(self.service.ai_shared,'execute',side_effect=execute),patch.object(self.service.ai,'generate',return_value={'content':'# Guide'}) as writer:
+            result=generate(self.service,self.alice,p['id'],values)
+            self.assertEqual(result['content'],'# Guide');self.assertEqual(result['sources'][0]['id'],bid)
+            self.assertIn('Evidence',writer.call_args.kwargs['references'])
+            def changed(*args,**kwargs):
+                with self.service.db.transaction() as con:con.execute('UPDATE projects SET edit_version=edit_version+1 WHERE id=?',(p['id'],))
+                return {'content':'stale'}
+            writer.side_effect=changed
+            with self.assertRaises(FactoryError):generate(self.service,self.alice,p['id'],values)

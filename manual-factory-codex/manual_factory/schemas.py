@@ -505,3 +505,15 @@ class MaterialBinding(Versioned):
 class MaterialAdoptImage(Versioned):
     version_id: Annotated[str,StringConstraints(pattern=r'^mver_[0-9a-f]{32}$')]
     image_id: Annotated[str,StringConstraints(pattern=r'^mimg_[0-9a-f]{32}$')]
+
+
+class MaterialAIContext(Versioned):
+    block_ids: list[str] = Field(min_length=1,max_length=40)
+
+
+class MaterialAIGenerate(MaterialAIContext):
+    title: str = Field(min_length=1,max_length=200)
+    prompt: str = Field(min_length=1,max_length=8000)
+    connection_id: str = Field(max_length=80)
+    model: str = Field(min_length=1,max_length=200)
+    chapter_id: str | None = Field(default=None,max_length=80)
