@@ -148,6 +148,17 @@ def install(router,service,Actor):
     from .material_workspace import MaterialWorkspace
     workspace=MaterialWorkspace(service)
 
+    @router.post('/material-projects/{project_id}/ai/candidates/{candidate_id}/adopt')
+    def adopt_material_ai(project_id:str,candidate_id:str,body:s.Versioned,actor:Actor):
+        from .material_ai_context import adopt
+        return adopt(service,actor,project_id,candidate_id,body.expected_revision)
+
+    @router.get('/material-projects/{project_id}/chapters/{chapter_id}/sources')
+    def material_ai_sources(project_id:str,chapter_id:str,actor:Actor):
+        from .material_ai_context import sources
+        return sources(service,actor,project_id,chapter_id)
+
+
     @router.post('/material-projects/{project_id}/ai/stream')
     async def material_ai_stream(project_id:str,body:s.MaterialAIGenerate,request:Request,actor:Actor):
         from fastapi.responses import StreamingResponse

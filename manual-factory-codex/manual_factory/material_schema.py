@@ -10,6 +10,11 @@ PROJECTS = """CREATE TABLE projects_next(
        (project_kind='material' AND baseline_id IS NULL)))"""
 
 TABLES = [
+ """CREATE TABLE IF NOT EXISTS material_ai_candidates(
+ id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),actor TEXT NOT NULL,
+ chapter_id TEXT,expected_revision INTEGER NOT NULL,content TEXT NOT NULL,sources TEXT NOT NULL,
+ created REAL NOT NULL,adopted INTEGER NOT NULL DEFAULT 0)""",
+
  """CREATE TABLE IF NOT EXISTS materials(
  id TEXT PRIMARY KEY, owner TEXT NOT NULL, project_id TEXT REFERENCES projects(id),
  name TEXT NOT NULL, deleted_at TEXT, created_at TEXT NOT NULL)""",

@@ -47,3 +47,17 @@ class ContextTests(unittest.TestCase):
         ids=[first['blocks'][0]['id'],last['blocks'][-1]['id']]
         context=self.request('POST',self.prefix(p)+'/ai/context',dict(expected_revision=2,block_ids=ids))
         self.assertEqual([b['id'] for b in context['sources']],ids)
+
+    def test_adoption_is_atomic_and_records_sources(self):
+        import time,json
+        p=self.create();u=self.upload(b'# Source','guide.md',project_id=p['id']);self.drain();self.bind(p,u)
+        chapter=dict(id='mch_'+'a'*32,parent_id=None,title='Guide',node_kind='article',position=0,content='old')
+        self.request('PUT',self.prefix(p)+'/content',dict(expected_revision=2,chapters=[chapter]))
+        with self.service.db.read() as con:bid=con.execute('SELECT id FROM material_blocks WHERE job_id=?',(u['job_id'],)).fetchone()[0]
+        context=prepare_context(self.service,self.alice,p['id'],3,[bid]);cid='mcand_'+'b'*32
+        with self.service.db.transaction() as con:con.execute('INSERT INTO material_ai_candidates VALUES(?,?,?,?,?,?,?,?,0)',(cid,p['id'],self.alice.id,chapter['id'],3,'new',json.dumps(context['sources']),time.time()))
+        route=self.prefix(p)+'/ai/candidates/'+cid+'/adopt'
+        self.request('POST',route,dict(expected_revision=2),status=409)
+        result=self.request('POST',route,dict(expected_revision=3));self.assertEqual(result['chapters'][0]['content'],'new')
+        trace=self.request('GET',self.prefix(p)+'/chapters/'+chapter['id']+'/sources');self.assertEqual(trace['items'][0]['block_id'],bid)
+        self.request('POST',route,dict(expected_revision=4),status=400)
