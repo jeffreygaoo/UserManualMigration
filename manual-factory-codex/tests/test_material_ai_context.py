@@ -59,7 +59,7 @@ class ContextTests(unittest.TestCase):
         route=self.prefix(p)+'/ai/candidates/'+cid+'/adopt'
         self.request('POST',route,dict(expected_revision=2),status=409)
         result=self.request('POST',route,dict(expected_revision=3));self.assertEqual(result['chapters'][0]['content'],'new')
-        trace=self.request('GET',self.prefix(p)+'/chapters/'+chapter['id']+'/sources');self.assertEqual(trace['items'][0]['block_id'],bid)
+        trace=self.request('GET',self.prefix(p)+'/chapters/'+chapter['id']+'/sources');self.assertEqual(trace['items'][0]['block_id'],bid);self.assertTrue(trace['items'][0]['batch_id']);self.assertEqual(trace['items'][0]['job_id'],u['job_id']);self.assertIsNotNone(trace['items'][0]['position'])
         self.request('POST',route,dict(expected_revision=4),status=400)
 
     def test_real_writer_material_messages_and_boundary_repair(self):

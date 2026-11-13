@@ -69,8 +69,12 @@ def adopt(service,actor,pid,candidate_id,expected):
         total=con.execute('SELECT COALESCE(SUM(length(content)),0) FROM material_chapters WHERE project_id=? AND deleted_at IS NULL AND id!=?',(pid,row['chapter_id'])).fetchone()[0]
         if total+len(row['content'])>10*1024**2:raise FactoryError('MATERIAL_CONTENT_LIMIT','Project content exceeds limit')
         con.execute('UPDATE material_chapters SET content=?,revision=revision+1,updated_at=? WHERE project_id=? AND id=?',(row['content'],now(),pid,row['chapter_id']))
+        batch_id=identifier('mab')
+        con.execute('INSERT INTO material_adoption_batches VALUES(?,?,?,?,?)',(batch_id,pid,row['chapter_id'],candidate_id,now()))
         for source in json.loads(row['sources']):
-            con.execute('INSERT INTO material_generation_sources VALUES(?,?,?,?,?,?,?,?,?)',(identifier('msrc'),pid,row['chapter_id'],None,source['version_id'],source['id'],source['name'],source['locator'],now()))
+            source_id=identifier('msrc')
+            con.execute('INSERT INTO material_generation_sources VALUES(?,?,?,?,?,?,?,?,?)',(source_id,pid,row['chapter_id'],None,source['version_id'],source['id'],source['name'],source['locator'],now()))
+            con.execute('INSERT INTO material_source_batches VALUES(?,?)',(source_id,batch_id))
         con.execute('UPDATE material_ai_candidates SET adopted=1 WHERE id=?',(candidate_id,))
         workspace.bump(con,actor,pid,expected,'material_ai.adopt',candidate_id)
     return workspace.read(actor,pid)
@@ -79,4 +83,4 @@ def adopt(service,actor,pid,candidate_id,expected):
 def sources(service,actor,pid,chapter_id):
     with service.db.read(snapshot=True) as con:
         MaterialWorkspace(service).projects.project(con,actor,pid)
-        return dict(items=[dict(r) for r in con.execute('SELECT s.id,s.version_id,s.block_id,s.source_name,s.locator,s.created_at,v.version,b.job_id,b.content AS excerpt,m.deleted_at FROM material_generation_sources s JOIN material_versions v ON v.id=s.version_id JOIN materials m ON m.id=v.material_id LEFT JOIN material_blocks b ON b.id=s.block_id WHERE s.project_id=? AND s.chapter_id=? ORDER BY s.created_at DESC LIMIT 200',(pid,chapter_id))])
+        return dict(items=[dict(r) for r in con.execute('SELECT s.id,s.version_id,s.block_id,s.source_name,s.locator,s.created_at,v.version,v.material_id,b.job_id,b.position,b.content AS excerpt,m.deleted_at,sb.batch_id FROM material_generation_sources s JOIN material_versions v ON v.id=s.version_id JOIN materials m ON m.id=v.material_id LEFT JOIN material_blocks b ON b.id=s.block_id LEFT JOIN material_source_batches sb ON sb.source_id=s.id WHERE s.project_id=? AND s.chapter_id=? ORDER BY s.created_at DESC LIMIT 200',(pid,chapter_id))])
