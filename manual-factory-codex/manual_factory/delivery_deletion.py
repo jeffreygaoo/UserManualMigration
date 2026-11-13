@@ -29,7 +29,7 @@ class DeliveryDeletion:
         return dict(relative=relative,job_id=owner,kind=kind,bytes=size,files=files)
 
     def plan(self,actor,project_id,ids,con):
-        self.service._project(con,project_id,actor,True)
+        self.service._project(con,project_id,actor,True,allow_material=True)
         if not ids or len(ids)>100 or len(ids)!=len(set(ids)) or any(not re.fullmatch(r'job_[0-9a-f]{32}',j) for j in ids):
             raise FactoryError('INPUT_INVALID','Select up to 100 distinct delivery batches')
         jobs=[]

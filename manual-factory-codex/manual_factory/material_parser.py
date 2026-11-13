@@ -16,7 +16,7 @@ from .storage import read_archive, safe_relative
 
 PARSER_VERSION = 'material-v1'
 FILE_LIMIT = 20 * 1024**2
-ZIP_LIMIT = 64 * 1024**2
+ZIP_LIMIT = 128 * 1024**2
 EXPANDED_LIMIT = 200 * 1024**2
 MIMES = {'.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
          '.md':'text/markdown','.txt':'text/plain','.png':'image/png','.jpg':'image/jpeg',

@@ -112,7 +112,7 @@ class AIConnections:
         if not row['enabled']:raise FactoryError('AI_SERVICE_UNAVAILABLE','AI服务已停用，请重新选择')
         if model not in json.loads(row['models']):raise FactoryError('AI_MODEL_UNAVAILABLE','所选模型未开放或已移除')
         if not self.keys.read(row['key_ref']):raise FactoryError('AI_NOT_CONFIGURED','服务密钥未配置或不可用，请联系管理员')
-    def execute(self,actor,pid,values,work,admin=False):
+    def execute(self,actor,pid,values,work,admin=False,allow_material=False):
         if admin:self.service.require_role(actor,'admin')
         cid=values.get('connection_id');model=values.get('model')
         if bool(cid)!=bool(model):raise FactoryError('AI_SELECTION_REQUIRED','请同时选择服务和模型')
@@ -122,7 +122,7 @@ class AIConnections:
         if not cid or not model:raise FactoryError('AI_SELECTION_REQUIRED','请先选择AI服务和模型')
         start=time.monotonic();stamp=time.time();token=identifier('aicall')
         with self.db.transaction() as con:
-            project=self.service._project(con,pid,actor,True) if pid else None
+            project=self.service._project(con,pid,actor,True,allow_material=allow_material) if pid else None
             row=self._row(con,cid)
             if not admin:self._valid(row,model)
             elif model not in json.loads(row['models']):raise FactoryError('AI_MODEL_UNAVAILABLE','请选择已保存模型')

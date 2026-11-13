@@ -8,7 +8,7 @@ export default function MaterialUpload({api,projectId,version,onClose,onChange}:
  const [mode,setMode]=useState<'files'|'folder'|'zip'>('files'),[entries,setEntries]=useState<Entry[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[done,setDone]=useState(false);
  const controller=useRef<AbortController|null>(null),pending=useRef(false);
  useEffect(()=>()=>controller.current?.abort(),[]);
- function choose(files:File[]){setDone(false);setError('');setEntries(files.map(file=>({file,path:file.webkitRelativePath||file.name,percent:0,state:(!file.size||file.size>(mode==='zip'?64:20)*1024**2||!(mode==='zip'?/\.zip$/i.test(file.name):supported(file.name)))?'跳过':'等待上传'})));}
+ function choose(files:File[]){setDone(false);setError('');setEntries(files.map(file=>({file,path:file.webkitRelativePath||file.name,percent:0,state:(!file.size||file.size>(mode==='zip'?128:20)*1024**2||!(mode==='zip'?/\.zip$/i.test(file.name):supported(file.name)))?'跳过':'等待上传'})));}
  const total=entries.reduce((n,e)=>n+e.file.size,0),valid=entries.filter(e=>e.state!=='跳过');
  async function upload(){if(pending.current)return;pending.current=true;setBusy(true);setError('');controller.current=new AbortController();let batch:Batch|undefined;
   try{
@@ -37,7 +37,7 @@ export default function MaterialUpload({api,projectId,version,onClose,onChange}:
  return <Modal title={version?'上传新版本':'上传素材'} onClose={close}>
  <p>{projectId?'上传到项目素材，项目成员可按权限查看。':'上传到个人素材，仅自己可见。'}原件保留，后台解析后可预览。</p>
  {!version&&<Field label="上传方式"><select disabled={busy} value={mode} onChange={e=>{setMode(e.target.value as typeof mode);setEntries([]);setDone(false);}}><option value="files">选择文件</option><option value="folder">选择文件夹</option><option value="zip">上传 ZIP 压缩包</option></select></Field>}
- <p className="muted">DOCX、MD、TXT、PNG、JPEG、WebP，每个文件最多20 MB。ZIP最多64 MB，后台解压后单批最多200个文件、200 MB；不支持加密或嵌套解压。</p>
+ <p className="muted">DOCX、MD、TXT、PNG、JPEG、WebP，每个文件最多20 MB。ZIP最多128 MB，后台解压后单批最多200个文件、200 MB；不支持加密或嵌套解压。</p>
  <input key={mode} aria-label="选择素材文件" type="file" disabled={busy} multiple={!version&&mode!=='zip'} accept={mode==='zip'?'.zip':'.docx,.md,.txt,.png,.jpg,.jpeg,.webp'} ref={node=>{if(node&&mode==='folder')node.setAttribute('webkitdirectory','');}} onChange={e=>choose(Array.from(e.target.files||[]))}/>
  <ErrorBox error={error}/>{entries.length>0&&<><p>已选择{entries.length}个文件 · {bytes(total)}；不支持或超限的文件将跳过。</p><div className="material-upload-list">{entries.map((e,i)=><div key={i}><span title={e.path}>{e.path}</span><small>{e.state==='正在上传'?`上传 ${e.percent}%${e.percent===100?'，正在入库…':''}`:e.state}{e.error&&`：${e.error}`}</small></div>)}</div></>}
  {done&&<p role="status">本批上传已结束。已入库文件由后台继续解析；未完成的文件可重新选择上传。</p>}

@@ -24,7 +24,7 @@ def render_word(revision, files, target, convert, template_data=None):
     identity, _ = load_template(revision['word_template'],template_data)
     doc = open_template(identity,template_data)
     hierarchical='Factory Native TOC' in doc.styles
-    if hierarchical:
+    if hierarchical and revision.get('project_kind')!='material':
         from .word_outline import outline
         chapters=outline(revision['documents'],files)
     else:chapters=revision['documents']
@@ -320,6 +320,7 @@ def render_word(revision, files, target, convert, template_data=None):
                     if only_image:
                         captions=[i.get('alt','').strip() for i in element.xpath('.//img') if i.get('alt','').strip()]
                         captions=[caption for caption in captions if not re.fullmatch(r'(?i)(?:image[\w-]*|\d+)\.(png|jpe?g|gif|webp)',caption)]
+                        if revision.get('project_kind')=='material':captions=[re.sub(r'^图\s*\d+\s*','',caption) for caption in captions]
                         container.add_paragraph('图 '+str(images)+('  '+'；'.join(captions) if captions else ''),'Caption')
                 if element.tail and element.tail.strip(): container.add_paragraph(element.tail)
         blocks(tree)

@@ -1,5 +1,6 @@
 """Stage-two material APIs. Raw uploads authenticate before streaming to disk."""
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 from typing import Annotated, Literal
@@ -147,6 +148,64 @@ def install(router,service,Actor):
 
     from .material_workspace import MaterialWorkspace
     workspace=MaterialWorkspace(service)
+
+    @router.post('/material-projects/{project_id}/exports',status_code=202)
+    def material_export(project_id:str,body:s.Versioned,actor:Actor):
+        from .material_delivery import enqueue
+        return enqueue(service,actor,project_id,body.expected_revision)
+
+    @router.get('/material-projects/{project_id}/exports')
+    def material_exports(project_id:str,actor:Actor):
+        with service.db.read(snapshot=True) as con:
+            workspace.projects.project(con,actor,project_id)
+            return [dict(service._job(con,actor,r['id']),snapshot_revision=r['edit_version'],template_id=json.loads(r['manifest']).get('word_template',{}).get('id')) for r in con.execute('SELECT j.id,r.edit_version,r.manifest FROM jobs j JOIN revisions r ON r.id=j.revision_id WHERE j.project_id=? ORDER BY j.created_at DESC',(project_id,))]
+
+
+    @router.get('/material-projects/{project_id}/ai/candidates')
+    def candidate_list(project_id:str,actor:Actor):
+        from .material_ai_context import candidates
+        return candidates(service,actor,project_id)
+
+    @router.get('/material-projects/{project_id}/ai/candidates/{candidate_id}')
+    def candidate_detail(project_id:str,candidate_id:str,actor:Actor):
+        from .material_ai_context import candidates
+        return candidates(service,actor,project_id,candidate_id)
+
+    @router.delete('/material-projects/{project_id}/ai/candidates/{candidate_id}')
+    def candidate_delete(project_id:str,candidate_id:str,actor:Actor):
+        from .material_ai_context import candidates
+        return candidates(service,actor,project_id,candidate_id,True)
+
+
+    @router.post('/material-projects/{project_id}/ai/candidates/{candidate_id}/adopt')
+    def adopt_material_ai(project_id:str,candidate_id:str,body:s.Versioned,actor:Actor):
+        from .material_ai_context import adopt
+        return adopt(service,actor,project_id,candidate_id,body.expected_revision)
+
+    @router.get('/material-projects/{project_id}/chapters/{chapter_id}/sources')
+    def material_ai_sources(project_id:str,chapter_id:str,actor:Actor):
+        from .material_ai_context import sources
+        return sources(service,actor,project_id,chapter_id)
+
+
+    @router.post('/material-projects/{project_id}/ai/stream')
+    async def material_ai_stream(project_id:str,body:s.MaterialAIGenerate,request:Request,actor:Actor):
+        from fastapi.responses import StreamingResponse
+        from .ai_stream import events
+        from .material_ai_context import generate,prepare_context
+        prepare_context(service,actor,project_id,body.expected_revision,body.block_ids)
+        class Adapter:
+            def ai_generate(self,actor,pid,values,on_event=None,cancel=None):
+                return generate(service,actor,pid,values,on_event,cancel)
+        return StreamingResponse(events(Adapter(),actor,project_id,body.model_dump(),request),media_type='text/event-stream',headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+
+
+    @router.post('/material-projects/{project_id}/ai/context')
+    def material_ai_context(project_id:str,body:s.MaterialAIContext,actor:Actor):
+        from .material_ai_context import prepare_context
+        context=prepare_context(service,actor,project_id,body.expected_revision,body.block_ids)
+        return context
+
 
     @router.get('/material-projects/{project_id}/workspace')
     def workspace_read(project_id:str,actor:Actor,include_content:bool=True):return workspace.read(actor,project_id,include_content)

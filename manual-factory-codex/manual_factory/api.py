@@ -376,7 +376,7 @@ def create_app(settings=None):
             size=0
             async for chunk in request.stream():
                 size+=len(chunk)
-                if size>MAX_UPLOAD:raise FactoryError('ZIP_UPLOAD_LIMIT','ZIP upload exceeds 64 MiB')
+                if size>MAX_UPLOAD:raise FactoryError('ZIP_UPLOAD_LIMIT','ZIP upload exceeds 128 MiB')
                 await run_in_threadpool(stream.write,chunk)
             return await run_in_threadpool(service.import_zip,actor,display_name,stream)
 
