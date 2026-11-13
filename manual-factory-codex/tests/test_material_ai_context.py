@@ -61,3 +61,21 @@ class ContextTests(unittest.TestCase):
         result=self.request('POST',route,dict(expected_revision=3));self.assertEqual(result['chapters'][0]['content'],'new')
         trace=self.request('GET',self.prefix(p)+'/chapters/'+chapter['id']+'/sources');self.assertEqual(trace['items'][0]['block_id'],bid)
         self.request('POST',route,dict(expected_revision=4),status=400)
+
+    def test_real_writer_material_messages_and_boundary_repair(self):
+        from unittest.mock import patch
+        import json
+        from manual_factory.material_ai_context import generate
+        p=self.create();u=self.upload(b'# Source\n\nPlatform fact','guide.md',project_id=p['id']);self.drain();self.bind(p,u)
+        with self.service.db.read() as con:bid=con.execute('SELECT id FROM material_blocks WHERE job_id=?',(u['job_id'],)).fetchone()[0]
+        values=dict(expected_revision=2,block_ids=[bid],title='Guide',prompt='Write',connection_id='test',model='test',chapter_id=None)
+        calls=[]
+        def upstream(config,messages,*args):
+            calls.append(messages)
+            yield 'I will first review the documents.' if len(calls)==1 else '# Guide\n\nPlatform fact.'
+        def execute(actor,pid,values,work,**kwargs):return work(dict(api_key='synthetic-material-key',model='test',provider='custom',_shared=True))
+        with patch.object(self.service.ai_shared,'execute',side_effect=execute),patch('manual_factory.ai_provider.stream',side_effect=upstream):
+            result=generate(self.service,self.alice,p['id'],values,on_event=lambda e:None)
+        self.assertEqual(len(calls),2);self.assertEqual(result['content'],'# Guide\n\nPlatform fact.')
+        self.assertIn('平台是否支持',calls[0][0]['content']);self.assertIn('不得编造图片路径',calls[0][1]['content'])
+        with self.service.db.read() as con:self.assertIsNotNone(con.execute('SELECT id FROM material_ai_candidates WHERE id=?',(result['candidate_id'],)).fetchone())
