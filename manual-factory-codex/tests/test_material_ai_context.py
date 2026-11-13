@@ -38,3 +38,12 @@ class ContextTests(unittest.TestCase):
                 return {'content':'stale'}
             writer.side_effect=changed
             with self.assertRaises(FactoryError):generate(self.service,self.alice,p['id'],values)
+
+    def test_evidence_can_be_selected_across_parse_pages(self):
+        p=self.create();u=self.upload(('\n\n'.join('Paragraph '+str(i) for i in range(45))).encode(),'pages.md',project_id=p['id']);self.drain();self.bind(p,u)
+        first=self.request('GET','/materials/versions/'+u['version_id']+'/parse?job_id='+u['job_id']+'&offset=0&limit=20')
+        last=self.request('GET','/materials/versions/'+u['version_id']+'/parse?job_id='+u['job_id']+'&offset=40&limit=20')
+        self.assertEqual(len(first['blocks']),20);self.assertEqual(len(last['blocks']),5)
+        ids=[first['blocks'][0]['id'],last['blocks'][-1]['id']]
+        context=self.request('POST',self.prefix(p)+'/ai/context',dict(expected_revision=2,block_ids=ids))
+        self.assertEqual([b['id'] for b in context['sources']],ids)
