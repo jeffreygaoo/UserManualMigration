@@ -723,7 +723,7 @@ class Service:
     def _job(self,con,actor,job_id,write=False):
         row=con.execute('SELECT * FROM jobs WHERE id=?',(job_id,)).fetchone()
         if not row: raise FactoryError('NOT_FOUND','Export job not found')
-        self._project(con,row['project_id'],actor,write)
+        self._project(con,row['project_id'],actor,write,allow_material=True)
         result=decode(row,'outputs','result','error')
         result.pop('claim',None); result.pop('lease_until',None)
         result['artifacts']=[{k:v for k,v in decode(a,'error').items() if k!='file'} for a in con.execute('SELECT * FROM artifacts WHERE job_id=?',(job_id,))]

@@ -1,5 +1,6 @@
 """Stage-two material APIs. Raw uploads authenticate before streaming to disk."""
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 from typing import Annotated, Literal
@@ -147,6 +148,18 @@ def install(router,service,Actor):
 
     from .material_workspace import MaterialWorkspace
     workspace=MaterialWorkspace(service)
+
+    @router.post('/material-projects/{project_id}/exports',status_code=202)
+    def material_export(project_id:str,body:s.Versioned,actor:Actor):
+        from .material_delivery import enqueue
+        return enqueue(service,actor,project_id,body.expected_revision)
+
+    @router.get('/material-projects/{project_id}/exports')
+    def material_exports(project_id:str,actor:Actor):
+        with service.db.read(snapshot=True) as con:
+            workspace.projects.project(con,actor,project_id)
+            return [dict(service._job(con,actor,r['id']),snapshot_revision=r['edit_version'],template_id=json.loads(r['manifest']).get('word_template',{}).get('id')) for r in con.execute('SELECT j.id,r.edit_version,r.manifest FROM jobs j JOIN revisions r ON r.id=j.revision_id WHERE j.project_id=? ORDER BY j.created_at DESC',(project_id,))]
+
 
     @router.get('/material-projects/{project_id}/ai/candidates')
     def candidate_list(project_id:str,actor:Actor):

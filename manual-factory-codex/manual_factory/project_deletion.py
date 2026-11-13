@@ -55,7 +55,8 @@ class ProjectDeletion:
             management=MaterialManagement(self.service)
             for row in con.execute('SELECT id FROM materials WHERE project_id=? AND deleted_at IS NULL',(pid,)).fetchall():management.retire(con,row['id'])
             con.execute("UPDATE material_batches SET state='failed',claim=NULL,lease_until=NULL WHERE project_id=? AND state IN ('queued','running','open')",(pid,))
-            for table in ('material_generation_sources','project_materials','material_chapters','asset_overrides','assets','overrides','variables','ai_drafts','ai_screenshots','memberships'):
+            con.execute('DELETE FROM material_source_batches WHERE source_id IN (SELECT id FROM material_generation_sources WHERE project_id=?)',(pid,))
+            for table in ('material_ai_candidates','material_adoption_batches','material_generation_sources','project_materials','material_chapters','asset_overrides','assets','overrides','variables','ai_drafts','ai_screenshots','memberships'):
                 con.execute('DELETE FROM '+table+' WHERE project_id=?',(pid,))
             con.execute("UPDATE revisions SET manifest='{}',config='{}' WHERE project_id=?",(pid,))
             con.execute("UPDATE projects SET status='deleted',config='{}',edit_version=edit_version+1,updated_at=? WHERE id=?",(now(),pid))

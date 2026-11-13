@@ -84,7 +84,7 @@ try:
         response=client.post(url+'/api/v1/auth/login',json={'username':'browser-admin','password':password});response.raise_for_status();token=response.cookies.get('manual_factory_session')
         client.cookies.clear()
         response=client.post(url+'/api/v1/auth/login',json={'username':'browser-viewer','password':viewer_password});response.raise_for_status();viewer_token=response.cookies.get('manual_factory_session')
-    payload=json.dumps({'url':url,'token':token,'viewerToken':viewer_token,'password':password,'viewerPassword':viewer_password,'systemPassword':system_password,'source':str(source),'work':str(a.work),'replacement':str(replacement),'deploymentMode':a.deployment_mode,'python':sys.executable})
+    payload=json.dumps({'url':url,'token':token,'viewerToken':viewer_token,'password':password,'viewerPassword':viewer_password,'systemPassword':system_password,'source':str(source),'work':str(a.work),'replacement':str(replacement),'deploymentMode':a.deployment_mode,'python':sys.executable,'nodePackages':a.node_packages})
     if a.scenario in ('material-library','material-workspace'):
         from docx import Document
         import io,zipfile

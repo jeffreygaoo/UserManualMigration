@@ -61,6 +61,8 @@ class ContextTests(unittest.TestCase):
         result=self.request('POST',route,dict(expected_revision=3));self.assertEqual(result['chapters'][0]['content'],'new')
         trace=self.request('GET',self.prefix(p)+'/chapters/'+chapter['id']+'/sources');self.assertEqual(trace['items'][0]['block_id'],bid);self.assertTrue(trace['items'][0]['batch_id']);self.assertEqual(trace['items'][0]['job_id'],u['job_id']);self.assertIsNotNone(trace['items'][0]['position'])
         self.request('POST',route,dict(expected_revision=4),status=400)
+        plan=self.request('GET','/projects/'+p['id']+'/deletion-preview')
+        self.request('POST','/projects/'+p['id']+'/delete',dict(confirmation=plan['confirmation'],plan_token=plan['plan_token']))
 
     def test_real_writer_material_messages_and_boundary_repair(self):
         from unittest.mock import patch
@@ -118,3 +120,15 @@ class ContextTests(unittest.TestCase):
         with self.service.db.transaction() as con:con.execute('INSERT INTO material_ai_candidates VALUES(?,?,?,?,?,?,?,?,0)',(cid,p['id'],self.alice.id,chapter['id'],2,'candidate','[]',time.time()))
         self.request('DELETE',root+'/'+cid,{});self.assertEqual(self.request('GET',root)['items'],[])
         self.assertEqual(self.request('GET',self.prefix(p)+'/workspace')['chapters'][0]['content'],'original')
+
+    def test_adoption_rolls_back_when_source_record_fails(self):
+        import json,time,sqlite3
+        from manual_factory.material_ai_context import adopt
+        p=self.create();chapter=dict(id='mch_'+'7'*32,parent_id=None,title='Guide',node_kind='article',position=0,content='original')
+        self.request('PUT',self.prefix(p)+'/content',dict(expected_revision=1,chapters=[chapter]))
+        cid='mcand_'+'8'*32
+        source=dict(version_id='missing-version',id='missing-block',name='missing',locator='{}')
+        with self.service.db.transaction() as con:con.execute('INSERT INTO material_ai_candidates VALUES(?,?,?,?,?,?,?,?,0)',(cid,p['id'],self.alice.id,chapter['id'],2,'changed',json.dumps([source]),time.time()))
+        with self.assertRaises(sqlite3.IntegrityError):adopt(self.service,self.alice,p['id'],cid,2)
+        result=self.request('GET',self.prefix(p)+'/workspace');self.assertEqual(result['project']['edit_version'],2);self.assertEqual(result['chapters'][0]['content'],'original')
+        with self.service.db.read() as con:self.assertEqual(con.execute('SELECT adopted FROM material_ai_candidates WHERE id=?',(cid,)).fetchone()[0],0)
