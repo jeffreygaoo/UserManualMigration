@@ -508,6 +508,21 @@ def create_app(settings=None):
     @router.get('/projects/{project_id}/tree')
     def tree(project_id:ProjectId,actor:Actor)->dict[str,Any]: return service.tree(actor,project_id)
 
+    @router.get('/projects/{project_id}/navigation')
+    def navigation(project_id:ProjectId,actor:Actor)->dict[str,Any]:
+        from .navigation import Navigation
+        return Navigation(service).read(actor,project_id)
+
+    @router.post('/projects/{project_id}/navigation/move-preview')
+    def navigation_preview(project_id:ProjectId,body:s.NavigationMove,actor:Actor)->dict[str,Any]:
+        from .navigation import Navigation
+        return Navigation(service).move(actor,project_id,body.model_dump(),preview=True)
+
+    @router.post('/projects/{project_id}/navigation/move')
+    def navigation_move(project_id:ProjectId,body:s.NavigationMove,actor:Actor)->dict[str,Any]:
+        from .navigation import Navigation
+        return Navigation(service).move(actor,project_id,body.model_dump())
+
     @router.get('/projects/{project_id}/change-summary')
     def change_summary(project_id:ProjectId,actor:Actor)->dict[str,Any]: return service.change_summary(actor,project_id)
 

@@ -18,13 +18,18 @@ from .word_templates import open_template, load_template
 
 
 def render_word(revision, files, target, convert, template_data=None):
+    if revision.get('navigation') and revision['word_template']['renderer_version']==2:
+        raise FactoryError('NAVIGATION_TEMPLATE_UNSUPPORTED','当前历史Word模板不支持目录树，请选择现行模板后重新生成')
     if revision['word_template']['renderer_version']==2:
         from .word_renderer_v2 import render_word as render_old
         return render_old(revision,files,target,convert)
     identity, _ = load_template(revision['word_template'],template_data)
     doc = open_template(identity,template_data)
-    hierarchical='Factory Native TOC' in doc.styles
-    if hierarchical and revision.get('project_kind')!='material':
+    hierarchical='Factory Native TOC' in doc.styles or bool(revision.get('navigation'))
+    if revision.get('navigation'):
+        from .navigation import active_outline
+        chapters=active_outline(revision['navigation'],revision['documents'])
+    elif hierarchical and revision.get('project_kind')!='material':
         from .word_outline import outline
         chapters=outline(revision['documents'],files)
     else:chapters=revision['documents']

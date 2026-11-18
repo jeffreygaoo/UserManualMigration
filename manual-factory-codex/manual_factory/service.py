@@ -307,6 +307,14 @@ class Service:
                 config['word_template']=identity
             if len(config['operations'])>5000: raise FactoryError('OPERATION_LIMIT','Project has reached the operation limit')
             project['config'] = config
+            from .navigation import synchronize
+            from .chapter_status import baseline_manifest
+            if kind=='scope':
+                from .navigation import load as load_navigation
+                _,_,scope_navigation=load_navigation(self,project,baseline_manifest(con,project))
+                config['navigation']=scope_navigation
+                config['navigation_removals']=[]
+            synchronize(self,project,baseline_manifest(con,project),value if kind=='operations' else ())
             self._merge(con,project)  # Reject unknown identities, collisions and invalid variables before commit.
             version = expected+1
             con.execute('UPDATE projects SET config=?,edit_version=?,updated_at=? WHERE id=?', (encode(config),version,now(),project_id))
@@ -343,22 +351,21 @@ class Service:
         return {'actor_id':target,'access':access}
 
     def tree(self, actor, project_id):
+        from .chapter_status import baseline_manifest
+        from .navigation import load,response
         with self.db.read(snapshot=True) as con:
-            project = self._project(con,project_id,actor)
-            from .chapter_status import baseline_manifest,resolve
-            raw=baseline_manifest(con,project)
-        baseline,revision=resolve(self,project,raw)
-        groups = {}
-        visible = {d['id'] for d in revision['documents']}
-        for d in revision['documents'] + [dict(d,state='removed') for d in baseline['documents'] if d['id'] not in visible]:
-            groups.setdefault(d['module'],[]).append({k:d[k] for k in ('id','title','slug','file','state')})
-        known=visible|{d['id'] for d in baseline['documents']}
-        for op in project['config']['operations']:
-            if op['op']=='ADD' and op['doc_id'] not in known:
-                meta,_=frontmatter(op['content']); module=op['file'].split('/')[1] if op['file'].count('/')>1 else '__root__'
-                groups.setdefault(module,[]).append(dict(id=op['doc_id'],title=meta.get('title','新增章节'),slug=meta.get('slug',''),file=op['file'],state='removed'))
-                known.add(op['doc_id'])
-        return {'edit_version':project['edit_version'],'modules':[{'name':k,'documents':v} for k,v in groups.items()]}
+            project=self._project(con,project_id,actor);raw=baseline_manifest(con,project)
+        baseline,documents,nav=load(self,project,raw)
+        enriched=response(project,documents,nav);lookup={d['id']:d for d in documents};groups={}
+        roots={n['id']:n for n in nav['nodes']};presented={n['id']:n for n in enriched['nodes']}
+        for n in enriched['nodes']:
+            if n['kind']!='article':continue
+            d=lookup[n['doc_id']];top=n
+            while top['parent_id']:top=presented[top['parent_id']]
+            root=roots[top['id']]
+            module=(root.get('source_path','').split('/')[1] if root.get('source_path','').count('/') else lookup[root['doc_id']]['module'] if root['kind']=='article' else top['title'])
+            groups.setdefault(module,[]).append({k:d[k] for k in ('id','title','slug','file','state')})
+        return {'edit_version':project['edit_version'],'modules':[{'name':k,'documents':v} for k,v in groups.items()],'navigation':enriched['nodes']}
 
     def document(self, actor, project_id, doc_id):
         with self.db.read(snapshot=True) as con:
@@ -388,10 +395,22 @@ class Service:
         documents=[dict(document,module=module['name']) for module in tree['modules'] for document in module['documents']]
         config=project['config']
         reordered=sorted({op['doc_id'] for op in config['operations'] if op['op']=='REORDER'})
+        navigation_changes=[]
+        if config.get('navigation'):
+            from .navigation import load,present,derive
+            from .chapter_status import baseline_manifest
+            with self.db.read() as con:raw=baseline_manifest(con,project)
+            baseline,all_docs,nav=load(self,project,raw)
+            old={n['id']:n for n in present(derive(all_docs,baseline),all_docs)}
+            for n in present(nav,all_docs):
+                previous=old.get(n['id'])
+                if n.get('doc_id') and (not previous or (previous['parent_id'],previous['position'])!=(n['parent_id'],n['position'])):
+                    navigation_changes.append(dict(doc_id=n['doc_id'],title=n['title'],before_path=previous['path'] if previous else [],after_path=n['path']))
+            reordered=sorted(set(reordered)|{n['doc_id'] for n in navigation_changes})
         return {'project_id':project_id,'edit_version':tree['edit_version'],'baseline_id':project['baseline_id'],
                 'counts':{state:sum(d['state']==state for d in documents) for state in ('inherited','overridden','added','removed')},
                 'chapters':[d for d in documents if d['state']!='inherited' or d['id'] in reordered],
-                'reordered_doc_ids':reordered,'excluded_modules':config['remove_modules'],
+                'navigation_changes':navigation_changes,'reordered_doc_ids':reordered,'excluded_modules':config['remove_modules'],
                 'variable_keys':sorted(config['variables']),'image_replacements':images,'delivery':config.get('delivery',{})}
 
     def comparison(self,actor,project_id,doc_id,mode='draft'):

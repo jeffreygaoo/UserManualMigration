@@ -52,7 +52,9 @@ def save(service,actor,pid,expected,operations):
             if project['edit_version']!=expected:raise FactoryError('REVISION_CONFLICT','Project changed; reload before saving')
             raw=baseline_manifest(con,project)
     before=copy.deepcopy(project['config']);config=project['config']
-    config['operations'].extend(operations)
+    from .navigation import status_operations
+    handled=status_operations(service,project,raw,operations)
+    if not handled:config['operations'].extend(operations)
     revived={op['doc_id'] for op in operations if op['op']=='RESTORE'}
     config['excluded_document_ids']=[x for x in config.get('excluded_document_ids',[]) if x not in revived]
     if len(config['operations'])>5000:raise FactoryError('OPERATION_LIMIT','Project has reached operation limit')

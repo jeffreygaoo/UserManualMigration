@@ -63,6 +63,16 @@ class Versioned(Input):
     expected_revision: Annotated[int, Field(ge=1)]
 
 
+NavigationId=Annotated[str,StringConstraints(pattern=r'^nav_[a-z0-9_]{1,90}$')]
+
+
+class NavigationMove(Versioned):
+    node_id: NavigationId
+    target_parent_id: NavigationId | None = None
+    placement: Literal['first','last','before','after'] = 'last'
+    anchor_id: NavigationId | None = None
+
+
 class EditDocument(Versioned):
     content: Annotated[str, Field(max_length=1024*1024)]
 
@@ -224,6 +234,7 @@ class Add(Input):
     doc_id: Annotated[str, StringConstraints(pattern=r"^new_[0-9a-f]{32}$")]
     file: Annotated[str, Field(min_length=1, max_length=500)]
     content: Annotated[str, Field(max_length=1024*1024)]
+    parent_node_id: NavigationId | None = None
 
 
 class Reorder(Input):

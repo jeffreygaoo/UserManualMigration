@@ -76,7 +76,8 @@ def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=
             if not meta.get("title") or not meta.get("slug"):
                 raise FactoryError("ADD_METADATA", "New chapter requires title and slug")
             meta["id"] = identifier
-            docs[identifier] = dict(id=identifier, native_id=identifier, file=key, title=meta["title"],
+            native=posixpath.join(posixpath.dirname(key)[5:] if posixpath.dirname(key).startswith('docs/') else '',identifier)
+            docs[identifier] = dict(id=identifier, native_id=native, file=key, title=meta["title"],
                 slug=meta["slug"], meta=meta, body=body, module=key.split("/")[1] if key.count("/") > 1 else "__root__",
                 order=navigation_order(key,meta,baseline.get('categories',{})), state="added")
             continue
@@ -97,7 +98,7 @@ def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=
             if meta and (meta.get('id',d['meta'].get('id'))!=d['meta'].get('id') or meta.get('slug',d['meta'].get('slug')) not in (d['meta'].get('slug'),project.get('routes',{}).get(identifier,d['meta'].get('slug')))):
                 raise FactoryError("IDENTITY_CHANGE", "Override cannot change id or slug")
             d["meta"].update({k:v for k,v in meta.items() if k != "_raw"})
-            d.update(body=body, title=d["meta"].get("title", d["title"]), state="overridden")
+            d.update(body=body, title=d["meta"].get("title", d["title"]), state="added" if identifier.startswith('new_') else "overridden")
         elif kind == "REORDER":
             position = operation.get("position")
             if isinstance(position, bool) or not isinstance(position, int) or not 0 <= position <= 9999:
@@ -125,6 +126,10 @@ def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=
     excluded=set(project.get('excluded_document_ids',[]))
     if excluded-set(docs): raise FactoryError('DOCUMENT_UNKNOWN','Unknown document in delivery scope')
     for identifier in excluded: docs[identifier]['state']='removed'
+    navigation=None
+    if project.get('navigation'):
+        from .navigation import resolve as resolve_navigation
+        navigation=resolve_navigation(list(docs.values()),baseline,project)
     final, slugs = [], set()
     for d in docs.values():
         if d["state"] == "removed":
@@ -151,6 +156,12 @@ def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=
         d["sha256"] = digest(files[d["file"]])
         final.append(d)
     final.sort(key=lambda d: d["order"])
+    if navigation:
+        from .navigation import present,freeze,sidebar
+        ranks={n.get('doc_id'):i for i,n in enumerate(present(navigation,list(docs.values())))}
+        final.sort(key=lambda d:ranks[d['id']])
+        if not structure_only and view_doc_id is None:
+            files[baseline['sidebar_file']]=sidebar(freeze(navigation,final),final,baseline,files)
     replacements = assets or {}
     if structure_only:
         files.update({key:b'' for key in project.get('project_assets',[])})
@@ -201,6 +212,9 @@ def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=
     revision = dict(schema_version=1, baseline_id=baseline["id"], project_name=project.get("name", "Project manual"),
                     documents=final, files=checksums(files), variables=project.get("variables", {}), diagnostics=diagnostics,
                     base_url=baseline.get("base_url", "/"))
+    if navigation:
+        from .navigation import freeze
+        revision['navigation']=freeze(navigation,final)
     from .word_templates import current_template
     revision['word_template'] = project.get('word_template') or current_template()
     revision['word_metadata'] = {key:project.get(key,'') for key in ('customer','platform_name')}
