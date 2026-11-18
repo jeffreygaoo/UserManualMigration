@@ -28,7 +28,7 @@ class ImportCapabilitiesTests(unittest.TestCase):
         for mode,methods in (('windows',['local','git']),('server',['zip','git']),('development',['local','zip','git'])):
             with self.client(mode) as client:
                 response=client.get('/api/v1/runtime/capabilities?deployment_mode=other')
-                self.assertEqual(response.json(),{'deployment_mode':mode,'source_import_methods':methods,'material_enabled':False})
+                self.assertEqual(response.json(),{'deployment_mode':mode,'source_import_methods':methods,'material_enabled':False,'compat_readonly':False})
                 self.assertEqual(client.get('/api/v1/runtime/capabilities',headers={'Authorization':'Bearer bad'}).status_code,401)
     def test_material_feature_paused_by_default_and_can_be_restored(self):
         with patch.dict(os.environ,{'MF_ENABLE_MATERIALS':'0'}):

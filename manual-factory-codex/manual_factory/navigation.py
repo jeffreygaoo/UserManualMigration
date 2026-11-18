@@ -23,9 +23,25 @@ def derive(documents,baseline):
     files={path+'/_category_.json':json.dumps(value).encode() for path,value in categories.items()}
     rows=outline(documents,files) if documents else []
     nodes=[];stack={0:None};positions={}
-    for row in rows:
+    for row_index,row in enumerate(rows):
         level=row['_word_level'];parent=stack[level-1]
         is_group=row.get('_directory',False)
+        # Legacy scope allowed removing an intro while keeping its children.
+        # Preserve that selection using a pure folder wrapper; never silently
+        # revive the excluded intro or hide its included descendants.
+        if not is_group and row.get('state')=='removed':
+            following=[]
+            for child in rows[row_index+1:]:
+                if child['_word_level']<=level:break
+                following.append(child)
+            if any(not c.get('_directory') and c.get('state')!='removed' for c in following):
+                path=row['file'].rsplit('/',1)[0]
+                ident='nav_group_'+hashlib.sha256((path+'/_category_.json').encode()).hexdigest()[:24]
+                nodes.append(dict(id=ident,kind='group',parent_id=parent,position=positions.get(parent,0),title=row['title'],source_path=path))
+                positions[parent]=positions.get(parent,0)+1;stack[level]=ident
+                nodes.append(dict(id=article_id(row['id']),kind='article',doc_id=row['id'],parent_id=ident,position=0))
+                positions[ident]=1
+                continue
         ident='nav_group_'+hashlib.sha256(row['file'].encode()).hexdigest()[:24] if is_group else article_id(row['id'])
         node=dict(id=ident,kind='group' if is_group else 'article',parent_id=parent,position=positions.get(parent,0))
         if is_group:node.update(title=row['title'],source_path=row['file'].rsplit('/',1)[0])
