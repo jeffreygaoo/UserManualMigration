@@ -20,6 +20,8 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
     onOpenImage: (resource:string) => void;
 }) {
     const [uploading,setUploading] = useState(false), [imageError,setImageError] = useState('');
+    const uploadLock=useRef(false);
+    const pasteImagesRef=useRef<(files:File[])=>void>(()=>{});
     const imagesRef=useRef(images), imageViews=useRef(new Set<() => void>());
     imagesRef.current=images;
     const openImageRef=useRef(onOpenImage);openImageRef.current=onOpenImage;
@@ -42,7 +44,15 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
     });
     const editor = useEditor({ extensions: [StarterKit, Markdown, SafeImage, Table.configure({ resizable: false }), TableRow, TableHeader, TableCell],
         content: value, contentType: 'markdown', editable,
-        editorProps: { attributes: { class: 'rich-document', 'aria-label': '章节可视化编辑器', 'data-testid': 'rich-editor' } },
+        editorProps: { handlePaste: (_view,event) => {
+            const files=Array.from(event.clipboardData?.files||[]).filter(f=>f.type.startsWith('image/'));
+            if(!files.length)return false;
+            if(!_view.editable||uploadLock.current)return true;
+            if(files.some(f=>!['image/png','image/jpeg','image/gif','image/webp'].includes(f.type)||f.size>10*1024*1024)){
+                setImageError('请粘贴 PNG、JPEG、GIF 或 WebP 图片，每张不超过 10 MiB。');return true;
+            }
+            pasteImagesRef.current(files);return true;
+        }, attributes: { class: 'rich-document', 'aria-label': '章节可视化编辑器', 'data-testid': 'rich-editor' } },
         onUpdate: ({ editor }) => { if (editor.isFocused && editor.isEditable)
             onChange(editor.getMarkdown()); },
     }, [identity]);
@@ -54,22 +64,28 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
         editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
         editor.commands.setTextSelection({from:Math.min(from,editor.state.doc.content.size),to:Math.min(to,editor.state.doc.content.size)});
     } }, [editor, value]);
+    pasteImagesRef.current=(files)=>{
+        if(uploadLock.current)return;
+        uploadLock.current=true;
+        void (async()=>{try{for(const file of files){if(!await uploadImage(file))break;}}finally{uploadLock.current=false;}})();
+    };
     if (!editor)
         return null;
     async function uploadImage(file: File) {
-        if (!editor || uploading) return;
+        if (!editor || uploading) return false;
         const position=editor.state.selection.from;
         setUploading(true);setImageError('');
         try {
             const uploaded=await onUploadImage(file);
-            if (!uploaded || editor.isDestroyed) return;
+            if (!uploaded || editor.isDestroyed) {setImageError('图片未能插入，请检查上传提示后重新粘贴。');return false;}
             const alt=file.name.replace(/\.[^.]+$/,'').slice(0,120) || '项目图片';
             const inserted=editor.chain().focus().setTextSelection(Math.min(position,editor.state.doc.content.size)).setImage({src:uploaded.url,alt}).run();
-            if (!inserted) { setImageError('图片已上传，插入未完成，请重新选择插入位置。');return; }
+            if (!inserted) { setImageError('图片已上传，插入未完成，请重新选择插入位置。');return false; }
             // The upload temporarily disables editing; do not depend on a focus-
             // gated onUpdate callback to persist the new Markdown reference.
             onChange(editor.getMarkdown());
-        } catch { setImageError('图片上传失败，请检查文件后重试。'); }
+            return true;
+        } catch { setImageError('图片上传失败，请检查文件后重试。');return false; }
         finally { setUploading(false); }
     }
     async function pickImage() {
@@ -95,5 +111,5 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
         { name: '重做', icon: Redo2, active: false, action: () => editor.chain().focus().redo().run() },
         { name: '从资源库插入图片', icon: ImagePlus, active: false, action: () => void pickImage() },
     ];
-    return <div className="rich-editor"><div className="editor-toolbar" role="toolbar" aria-label="文本格式">{tools.map(t => <button key={t.name} type="button" aria-label={t.name} title={t.name} className={t.active ? 'active' : ''} disabled={!editable || uploading} onClick={t.action}><t.icon size={17}/></button>)}<label className={`image-upload-tool ${!editable || uploading ? 'disabled' : ''}`} title="上传并插入图片"><ImagePlus size={17}/><input aria-label="上传并插入图片" type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={!editable || uploading} onChange={e => { const file=e.target.files?.[0];e.target.value='';if(file)void uploadImage(file); }}/></label></div>{uploading && <p role="status">正在上传图片…</p>}{imageError && <p role="alert">{imageError}</p>}<EditorContent editor={editor}/></div>;
+    return <div className="rich-editor"><div className="editor-toolbar" role="toolbar" aria-label="文本格式">{tools.map(t => <button key={t.name} type="button" aria-label={t.name} title={t.name} className={t.active ? 'active' : ''} disabled={!editable || uploading} onClick={t.action}><t.icon size={17}/></button>)}<label className={`image-upload-tool ${!editable || uploading ? 'disabled' : ''}`} title="上传并插入图片"><ImagePlus size={17}/><input aria-label="上传并插入图片" type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={!editable || uploading} onChange={e => { const file=e.target.files?.[0];e.target.value='';if(file)void uploadImage(file); }}/></label></div>{uploading && <p role="status">正在上传图片…</p>}{imageError && <p role="alert">{imageError}</p>}<p className="muted">支持 Ctrl+V 粘贴截图（每张不超过 10 MiB）。删除正文图片后，资源仍保留在项目中。</p><EditorContent editor={editor}/></div>;
 }
