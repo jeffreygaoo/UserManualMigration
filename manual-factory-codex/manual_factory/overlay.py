@@ -97,7 +97,10 @@ def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=
             meta, body = frontmatter(operation["content"])
             if meta and (meta.get('id',d['meta'].get('id'))!=d['meta'].get('id') or meta.get('slug',d['meta'].get('slug')) not in (d['meta'].get('slug'),project.get('routes',{}).get(identifier,d['meta'].get('slug')))):
                 raise FactoryError("IDENTITY_CHANGE", "Override cannot change id or slug")
-            d["meta"].update({k:v for k,v in meta.items() if k != "_raw"})
+            # A submitted header replaces its opaque YAML too (description,
+            # nested last_update, etc.). Body-only overrides have no metadata
+            # and keep the previous header. Identity checks above still apply.
+            d["meta"].update(meta)
             d.update(body=body, title=d["meta"].get("title", d["title"]), state="added" if identifier.startswith('new_') else "overridden")
         elif kind == "REORDER":
             position = operation.get("position")
