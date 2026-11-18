@@ -61,6 +61,7 @@ def create_app(settings=None):
         with lease(settings.storage):yield
     app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.21',
         description='Local manual workbench. Does not build or deploy imported repositories.')
+    material_enabled=os.environ.get("MF_ENABLE_MATERIALS", "").lower() in ("1", "true", "yes")
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
 
@@ -94,6 +95,8 @@ def create_app(settings=None):
 
     @app.middleware('http')
     async def session_security(request,call_next):
+        if not material_enabled and any(request.url.path==prefix or request.url.path.startswith(prefix+'/') for prefix in ('/api/v1/materials','/api/v1/material-projects')):
+            return JSONResponse({'error':{'code':'FEATURE_DISABLED','message':'素材功能已暂时停用，已有数据保留。'}},status_code=403)
         entry_page=request.method in ('GET','HEAD') and request.url.path in ('/','/index.html')
         if entry_page:
             # Archive timestamps and equal-sized HTML can collide in stat-based ETags.
@@ -137,7 +140,7 @@ def create_app(settings=None):
 
     @router.get('/runtime/capabilities')
     def runtime_capabilities(actor:Actor)->dict[str,Any]:
-        return {'deployment_mode':settings.deployment_mode,'source_import_methods':list(settings.source_import_methods)}
+        return {'deployment_mode':settings.deployment_mode,'source_import_methods':list(settings.source_import_methods),'material_enabled':material_enabled}
 
     @router.post('/auth/login')
     def login(body:s.UserLogin,request:Request,response:CookieResponse)->dict[str,Any]:
