@@ -17,20 +17,27 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
     baseUrl: string;
     onUploadImage: (file: File) => Promise<UploadedImage | null>;
     onPickImage: () => Promise<UploadedImage | null>;
-    onOpenImage: (resource:string) => void;
+    onOpenImage: (resource:string,replace?: (url:string)=>void) => void;
 }) {
     const [uploading,setUploading] = useState(false), [imageError,setImageError] = useState('');
     const uploadLock=useRef(false);
     const pasteImagesRef=useRef<(files:File[])=>void>(()=>{});
     const imagesRef=useRef(images), imageViews=useRef(new Set<() => void>());
     imagesRef.current=images;
+    const changeRef=useRef(onChange);changeRef.current=onChange;
     const openImageRef=useRef(onOpenImage);openImageRef.current=onOpenImage;
     const SafeImage = Image.extend({
         renderHTML({ HTMLAttributes }) { const key = resourceFor(file, String(HTMLAttributes.src || ''), baseUrl); return ['img', { ...HTMLAttributes, src: key ? imagesRef.current[key] : undefined }]; },
-        addNodeView() { return ({node}) => {
+        addNodeView() { return ({node,getPos,editor:nodeEditor}) => {
             let current=node;
             const dom=document.createElement('img');
-            const open=()=>{const key=resourceFor(file,String(current.attrs.src||''),baseUrl);if(key)openImageRef.current(key);};
+            const open=()=>{const key=resourceFor(file,String(current.attrs.src||''),baseUrl);if(key)openImageRef.current(key,nodeEditor.isEditable?(url)=>{
+                const position=getPos();if(position===undefined||nodeEditor.isDestroyed)throw Error('插图位置已变化，请重新打开图片。');
+                const target=nodeEditor.state.doc.nodeAt(position);
+                if(target?.type.name!=='image'||target.attrs.src!==current.attrs.src)throw Error('原图片已变化，请重新打开图片。');
+                nodeEditor.chain().setNodeSelection(position).updateAttributes('image',{src:url}).run();
+                changeRef.current(nodeEditor.getMarkdown());
+            }:undefined);};
             dom.addEventListener('dblclick',open);
             const refresh=() => {
                 const key=resourceFor(file,String(current.attrs.src || ''),baseUrl), url=key ? imagesRef.current[key] : undefined;
