@@ -565,11 +565,11 @@ def create_app(settings=None):
 
     @router.post('/projects/{project_id}/replacements/preview')
     def replacement_preview(project_id:ProjectId,body:s.ReplacementPreview,actor:Actor)->dict[str,Any]:
-        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,include_attributes=body.include_attributes)
+        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,include_attributes=body.include_attributes,ignore_case=body.ignore_case)
 
     @router.post('/projects/{project_id}/replacements/apply')
     def replacement_apply(project_id:ProjectId,body:s.ReplacementApply,actor:Actor)->s.ProjectResponse:
-        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,body.match_ids,body.include_attributes)
+        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,body.match_ids,body.include_attributes,body.ignore_case)
 
     @router.post('/projects/{project_id}/replacements/undo')
     def undo_replacement(project_id:ProjectId,body:s.Versioned,actor:Actor)->s.ProjectResponse:
