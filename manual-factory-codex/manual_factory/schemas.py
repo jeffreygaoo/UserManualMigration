@@ -264,6 +264,7 @@ class ArticleRoute(Versioned):
 
 
 class ReplacementPreview(Versioned):
+    ignore_case: bool = True
     include_attributes: bool = False
     find: Annotated[str, Field(min_length=1,max_length=200)]
     replacement: Annotated[str, Field(max_length=2000)]

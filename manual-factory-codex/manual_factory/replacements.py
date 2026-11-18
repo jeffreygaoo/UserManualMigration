@@ -1,5 +1,6 @@
 """Literal prose replacement; preview offsets are recomputed before atomic commit."""
 import hashlib
+import json
 import re
 from .errors import FactoryError
 from .parser import serialize_doc
@@ -9,7 +10,7 @@ PROTECTED=re.compile(
     r'(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[^\n]*$'
     r'|`+[^`\n]*`+|!\[[^\]]*\](?:\([^\n]*?\)|\[[^\]]*\])'
     r'|\]\([^\n]*\)|(?<=\])\[[^\]]*\]|(?m:^[ \t]*\[[^\]]+\]:[^\n]*$)'
-    r'|https?://[^\s<>]+|\{\{[A-Za-z_]\w*\}\}'
+    r'|(?i:https?://)[^\s<>]+|\{\{[A-Za-z_]\w*\}\}'
     r'|(?m:^(?: {4}|\t)[^\n]*$)')
 
 
@@ -38,7 +39,7 @@ def protected_ranges(body):
     return ranges
 
 
-def plan(documents,find,replacement,document_ids=None,include_attributes=False):
+def plan(documents,find,replacement,document_ids=None,include_attributes=False,ignore_case=True):
     if include_attributes and any(c in replacement for c in '\"\'&'):
         raise FactoryError('REPLACEMENT_INVALID','Attribute replacement cannot contain quotes or ampersands')
     if not find or find==replacement or '\n' in find or '\r' in find:
@@ -48,6 +49,7 @@ def plan(documents,find,replacement,document_ids=None,include_attributes=False):
     selected=None if document_ids is None else set(document_ids)
     if selected is not None and selected-{d['id'] for d in documents}:
         raise FactoryError('DOCUMENT_UNKNOWN','Replacement scope contains an unavailable chapter')
+    policy=json.dumps([find,replacement,bool(ignore_case),bool(include_attributes),sorted(selected) if selected is not None else None],ensure_ascii=True,separators=(',',':'))
     matches=[];skipped=[];changes={}
     for document in documents:
         if selected is not None and document['id'] not in selected: continue
@@ -60,27 +62,27 @@ def plan(documents,find,replacement,document_ids=None,include_attributes=False):
                 attribute_text.extend(attribute_text_ranges(body,a,b))
         checksum=hashlib.sha256(body.encode()).hexdigest()
         positions=[]
-        for match in re.finditer(re.escape(find),body):
-            start,end=match.span()
+        for match in re.finditer(re.escape(find),body,re.IGNORECASE if ignore_case else 0):
+            start,end=match.span();matched_text=match.group(0)
             guard=next((reason for a,b,reason in protected if start<b and end>a),None)
             attribute=any(a<=start and end<=b for a,b in attribute_text)
             if attribute: guard=None
-            mid=hashlib.sha256(f'{document["id"]}:{start}:{end}:{checksum}'.encode()).hexdigest()
+            mid=hashlib.sha256(f'{policy}:{document["id"]}:{start}:{end}:{checksum}'.encode()).hexdigest()
             line_start=body.rfind('\n',0,start)+1
             line_end=body.find('\n',end)
             if line_end<0: line_end=len(body)
             left=body[max(line_start,start-45):start];right=body[end:min(line_end,end+45)]
             if guard:
                 skipped.append(dict(doc_id=document['id'],title=document['title'],file=document['file'],
-                                    line=body[:start].count('\n')+1,context=left+find+right,reason=guard))
+                                    line=body[:start].count('\n')+1,context=left+matched_text+right,reason=guard))
                 if len(skipped)>2000: raise FactoryError('REPLACEMENT_LIMIT','More than 2000 protected hits; narrow the chapter scope')
                 continue
             matches.append(dict(id=mid,doc_id=document['id'],title=document['title'],file=document['file'],
-                                line=body[:start].count('\n')+1,kind='attribute' if attribute else 'prose',prefix=left,suffix=right,before=left+find+right,after=left+replacement+right))
+                                line=body[:start].count('\n')+1,kind='attribute' if attribute else 'prose',prefix=left,suffix=right,matched_text=matched_text,before=left+matched_text+right,after=left+replacement+right))
             positions.append((mid,start,end))
             if len(matches)>2000: raise FactoryError('REPLACEMENT_LIMIT','More than 2000 matches; narrow the chapter scope or search text')
         if positions: changes[document['id']]=(document,positions)
-    return {'matches':matches,'skipped':skipped,'chapter_count':len(changes)},changes
+    return {'matches':matches,'skipped':skipped,'chapter_count':len(changes),'ignore_case':ignore_case},changes
 
 
 def operations(changes,match_ids,replacement):

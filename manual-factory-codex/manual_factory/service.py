@@ -328,7 +328,7 @@ class Service:
             audit(con,actor.id,project_id,'project.'+kind,project_id)
         return self.project(actor,project_id)
 
-    def replace_text(self,actor,project_id,expected,find,replacement,document_ids=None,match_ids=None,include_attributes=False):
+    def replace_text(self,actor,project_id,expected,find,replacement,document_ids=None,match_ids=None,include_attributes=False,ignore_case=True):
         from .replacements import plan,operations
         check_secret({'find':find,'replacement':replacement})
         with self.db.read(snapshot=True) as con:
@@ -337,7 +337,7 @@ class Service:
             if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; preview again')
             baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
             draft,_=merge(baseline,files,project['config'],self._assets(con,project_id),render=False)
-        report,changes=plan(draft['documents'],find,replacement,document_ids,include_attributes)
+        report,changes=plan(draft['documents'],find,replacement,document_ids,include_attributes,ignore_case)
         if match_ids is None: return dict(report,edit_version=expected)
         return self.mutate(actor,project_id,expected,'replacement',operations(changes,match_ids,replacement))
 
