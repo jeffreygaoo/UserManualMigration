@@ -50,5 +50,15 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(next(n for n in updated['nodes'] if n['id']==fresh['parent_id'])['title'],'custom')
         self.assertIsNone(next(n for n in updated['nodes'] if n.get('doc_id')==self.docs[1]['id'])['parent_id'])
 
+    def test_legacy_excluded_intro_keeps_active_children_without_reviving_content(self):
+        self.docs[0]['state']='removed'
+        a=nav.derive(self.docs,self.base);nav.validate(a,self.docs)
+        intro=next(n for n in a['nodes'] if n.get('doc_id')==self.docs[0]['id'])
+        child=next(n for n in a['nodes'] if n.get('doc_id')==self.docs[1]['id'])
+        self.assertEqual(intro['parent_id'],child['parent_id'])
+        self.assertEqual(next(n for n in a['nodes'] if n['id']==child['parent_id'])['kind'],'group')
+        active=nav.active_outline(nav.freeze(a,[d for d in self.docs if d['state']!='removed']),[d for d in self.docs if d['state']!='removed'])
+        self.assertNotIn(self.docs[0]['id'],[d['id'] for d in active]);self.assertIn(self.docs[1]['id'],[d['id'] for d in active])
+
 
 if __name__=='__main__':unittest.main()

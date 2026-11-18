@@ -1,5 +1,6 @@
 """Application services shared by HTTP routes and the independent worker."""
 from .timing import timed, stage
+import os
 import base64
 import io
 import json
@@ -115,7 +116,7 @@ class Service:
             result['config']['word_template']=load_template_id('manual-zh-v3')
         creator=con.execute('SELECT username FROM users WHERE id=?',(row['owner'],)).fetchone()
         result['creator_name']=creator['username'] if creator else row['owner']
-        result['can_write']=actor.role!='viewer' and (actor.role=='admin' or owner or (access is not None and access['access']=='write'))
+        result['can_write']=os.environ.get('MF_COMPAT_READONLY')!='1' and actor.role!='viewer' and (actor.role=='admin' or owner or (access is not None and access['access']=='write'))
         return result
 
     @timed('project_assets')
