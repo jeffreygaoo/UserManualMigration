@@ -1,0 +1,19 @@
+const fs=require('fs'),path=require('path'),assert=require('assert/strict');const{chromium}=require(process.env.FACTORY_PLAYWRIGHT_MODULE);const x=JSON.parse(fs.readFileSync(0,'utf8'));
+(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:1440,height:950}});const errors=[],checks=[];p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>d.accept());try{
+const api=async(u,m='GET',v)=>{const r=await fetch(x.url+'/api/v1'+u,{method:m,headers:{Authorization:'Bearer '+x.token,'Content-Type':'application/json'},body:v===undefined?undefined:JSON.stringify(v)});assert.ok(r.ok,await r.clone().text());return r.json()};
+const base=await api('/sources/import/local','POST',{display_name:'Table editing fixture',directory:x.source}),manifest=await api('/baselines/'+base.baseline_id),start=manifest.documents.find(d=>d.slug==='/start'),project=await api('/projects','POST',{name:'表格编辑测试',baseline_id:base.baseline_id}),root='/projects/'+project.id;
+const source='## 上传方式\n\n| 名称 | 说明 |\n| :--- | ---: |\n| 页面上传 | 使用便捷 |\n| 工具上传 | 稳定高效 |';await api(root+'/docs/'+start.id,'PUT',{expected_revision:1,content:source});
+await p.goto(x.url);await p.getByLabel('用户名',{exact:true}).fill('browser-admin');await p.getByLabel('登录密码',{exact:true}).fill(x.password);await p.getByRole('button',{name:'进入工作空间'}).click();await p.getByRole('button',{name:'打开 表格编辑测试',exact:true}).click();
+await p.getByTestId('rich-editor').getByText('名称',{exact:true}).click();
+const headerTools=p.getByRole('toolbar',{name:'表格操作'});await headerTools.getByRole('button',{name:'上方插入行'}).click();
+assert.equal(await p.locator('.rich-document table tr').count(),4);
+assert.equal(await p.locator('.rich-document table tr').nth(0).locator('th').count(),2);
+assert.equal(await p.locator('.rich-document table tr').nth(1).locator('td').count(),2);
+checks.push('inserting above the header transfers header role without a phantom row');
+await p.getByTestId('rich-editor').getByText('页面上传',{exact:true}).click();const toolbar=p.getByRole('toolbar',{name:'表格操作'});await toolbar.waitFor();await toolbar.getByRole('button',{name:'下方插入行'}).click();await toolbar.getByRole('button',{name:'右侧插入列'}).click();
+const newCell=p.locator('.rich-document table tr').nth(2).locator('td,th').nth(1);await newCell.click();await p.keyboard.type('新增说明');await toolbar.getByRole('button',{name:'居中对齐'}).click();checks.push('context toolbar adds rows and columns and aligns the current column');
+await p.getByRole('button',{name:'Markdown 源码',exact:true}).click();const area=p.getByLabel('章节源码',{exact:true});await area.waitFor();assert.ok((await area.inputValue()).includes('新增说明'));assert.match(await area.inputValue(),/:-+:/);checks.push('table operations remain standard Markdown');
+await p.getByRole('button',{name:'可视化',exact:true}).click();await p.getByTestId('rich-editor').getByText('新增说明',{exact:true}).click();await toolbar.getByRole('button',{name:'删除整个表格'}).click();await p.getByRole('button',{name:'撤销',exact:true}).click();await p.getByTestId('rich-editor').getByText('新增说明',{exact:true}).waitFor();checks.push('destructive deletion confirms and undo restores the table');
+await p.waitForTimeout(2200);assert.ok((await api(root+'/docs/'+start.id)).draft_content.includes('新增说明'));await p.reload();await p.getByRole('button',{name:'打开 表格编辑测试',exact:true}).click();await p.getByTestId('rich-editor').getByText('新增说明',{exact:true}).waitFor();assert.equal(await p.locator('.rich-document table tr').count(),5);checks.push('automatic save and reload preserve the edited table without extra rows');
+assert.deepEqual(errors,[]);const result={status:'passed',checks,pageErrors:errors};fs.writeFileSync(path.join(x.work,'browser-report.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+}catch(e){await p.screenshot({path:path.join(x.work,'failure.png')});throw e;}finally{await b.close();}})().catch(e=>{console.error(e);process.exit(1)});

@@ -124,6 +124,15 @@ class WordTests(unittest.TestCase):
         code=next(p for p in doc.paragraphs if 'echo "hello"' in p.text)
         self.assertEqual(code.style.name,'Factory Code')
 
+    def test_non_one_list_start_reaches_word_numbering(self):
+        doc,_,_=self.render('5. 第五步\n6. 第六步\n\n分隔段落\n\n1. 重新开始')
+        starts={node.get(qn('w:val')) for node in doc.part.numbering_part.element.xpath('.//w:abstractNum/w:lvl/w:start')}
+        fifth=next(p for p in doc.paragraphs if p.text=='第五步')
+        fresh=next(p for p in doc.paragraphs if p.text=='重新开始')
+        self.assertIn('5',starts)
+        self.assertNotIn('6',starts)
+        self.assertNotEqual(fifth._p.pPr.numPr.numId.val,fresh._p.pPr.numPr.numId.val)
+
     def test_external_internal_and_rejected_links(self):
         doc,report,_=self.render('[网站](https://example.invalid/help) [计费](/billing) [拒绝](javascript:alert)')
         links=doc.element.xpath('.//w:hyperlink')

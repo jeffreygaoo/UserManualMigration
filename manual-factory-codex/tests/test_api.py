@@ -63,6 +63,31 @@ class ApiTests(unittest.TestCase):
     def edit(self,content,version=1,status=200):
         return self.request('PUT',self.base+'/docs/'+self.doc['id'],{'expected_revision':version,'content':content},status=status)
 
+    def test_save_mutation_idempotency_and_last_saved_at(self):
+        content='---\ntitle: Getting started\nslug: /start\n---\n\nIdempotent body'
+        saved=self.request('PUT',self.base+'/docs/'+self.doc['id'],{'expected_revision':1,'content':content,'mutation_id':'mut_'+'a'*32})
+        self.assertEqual(saved['edit_version'],2)
+        receipt=saved['save_receipt']
+        self.assertEqual(receipt['doc_id'],self.doc['id'])
+        self.assertEqual(receipt['mutation_id'],'mut_'+'a'*32)
+        self.assertTrue(receipt['saved_at'])
+        doc=self.request('GET',self.base+'/docs/'+self.doc['id'])
+        self.assertEqual(doc['last_saved_at'],receipt['saved_at'])
+        # Replay with the same identifier and identical content returns the original outcome without a new version.
+        replay=self.request('PUT',self.base+'/docs/'+self.doc['id'],{'expected_revision':1,'content':content,'mutation_id':'mut_'+'a'*32})
+        self.assertEqual(replay['edit_version'],2)
+        self.assertEqual(replay['save_receipt']['saved_at'],receipt['saved_at'])
+        # The same identifier with different content must be rejected.
+        self.request('PUT',self.base+'/docs/'+self.doc['id'],{'expected_revision':2,'content':content+'\nChanged','mutation_id':'mut_'+'a'*32},status=400)
+        # A new logical save advances the version and refreshes last_saved_at.
+        second=self.request('PUT',self.base+'/docs/'+self.doc['id'],{'expected_revision':2,'content':content+'\nSecond','mutation_id':'mut_'+'b'*32})
+        self.assertEqual(second['edit_version'],3)
+        self.assertGreater(self.request('GET',self.base+'/docs/'+self.doc['id'])['last_saved_at'],receipt['saved_at'])
+        # Idempotency is scoped per user: another actor without access cannot replay someone else's identifier.
+        self.request('PUT',self.base+'/docs/'+self.doc['id'],{'expected_revision':1,'content':content,'mutation_id':'mut_'+'a'*32},account='c',status=404)
+        # Malformed identifiers fail validation.
+        self.request('PUT',self.base+'/docs/'+self.doc['id'],{'expected_revision':3,'content':content,'mutation_id':'not-an-id'},status=422)
+
     def test_delivery_scope_preserves_overrides_and_is_versioned(self):
         changed=self.edit('Project-specific content')
         hidden=self.request('PUT',self.base+'/scope',{'expected_revision':changed['edit_version'],'excluded_document_ids':[self.doc['id']]})
@@ -229,6 +254,121 @@ class ApiTests(unittest.TestCase):
         self.request('PUT',self.base+'/docs/'+billing['id'],{'expected_revision':updated['edit_version'],'content':route_doc['draft_content']+'\nEdited'})
         self.request('PUT',self.base+'/docs/'+billing['id']+'/route',{'expected_revision':4,'slug':'/start'},status=400)
         self.request('PUT',self.base+'/docs/'+billing['id']+'/route',{'expected_revision':4,'slug':'//evil.example'},status=400)
+
+    def test_article_title_update_sets_and_clears_sidebar_label(self):
+        updated=self.request('PUT',self.base+'/docs/'+self.doc['id']+'/title',{'expected_revision':1,'title':'新上手指南','sidebar_label':'快速上手'})
+        self.assertEqual(updated['edit_version'],2)
+        draft=self.request('GET',self.base+'/docs/'+self.doc['id'])['draft_content']
+        self.assertIn('title: "新上手指南"',draft);self.assertIn('sidebar_label: "快速上手"',draft)
+        tree=self.request('GET',self.base+'/tree')
+        chapter=next(c for m in tree['modules'] for c in m['documents'] if c['id']==self.doc['id'])
+        self.assertEqual(chapter['title'],'新上手指南');self.assertEqual(chapter['sidebar_label'],'快速上手')
+        # 后续正文自动保存不得恢复旧标题或丢失标签
+        self.request('PUT',self.base+'/docs/'+self.doc['id'],{'expected_revision':2,'content':draft+'\n补充段落'})
+        persisted=self.request('GET',self.base+'/docs/'+self.doc['id'])['draft_content']
+        self.assertIn('title: "新上手指南"',persisted);self.assertIn('sidebar_label: "快速上手"',persisted)
+        # sidebar_label: null 表示目录跟随标题，重复保存后不恢复旧标签
+        self.request('PUT',self.base+'/docs/'+self.doc['id']+'/title',{'expected_revision':3,'title':'上手指南','sidebar_label':None})
+        followed=self.request('GET',self.base+'/docs/'+self.doc['id'])['draft_content']
+        self.assertIn('title: "上手指南"',followed);self.assertNotIn('sidebar_label',followed)
+        tree2=self.request('GET',self.base+'/tree')
+        chapter2=next(c for m in tree2['modules'] for c in m['documents'] if c['id']==self.doc['id'])
+        self.assertEqual(chapter2['title'],'上手指南');self.assertIsNone(chapter2['sidebar_label'])
+
+    def test_article_title_validation_conflicts_and_permissions(self):
+        self.request('PUT',self.base+'/docs/'+self.doc['id']+'/title',{'expected_revision':1,'title':'有效标题','sidebar_label':None})
+        # 无实际变化不产生版本更新
+        same=self.request('PUT',self.base+'/docs/'+self.doc['id']+'/title',{'expected_revision':2,'title':'有效标题','sidebar_label':None})
+        self.assertEqual(same['edit_version'],2)
+        # 旧 revision 冲突
+        self.request('PUT',self.base+'/docs/'+self.doc['id']+'/title',{'expected_revision':1,'title':'另一标题','sidebar_label':None},status=409)
+        # sidebar_label 必须显式提交、控制字符拒绝
+        self.request('PUT',self.base+'/docs/'+self.doc['id']+'/title',{'expected_revision':2,'title':'有效标题'},status=422)
+        self.request('PUT',self.base+'/docs/'+self.doc['id']+'/title',{'expected_revision':2,'title':'换行\n标题','sidebar_label':None},status=422)
+        self.request('PUT',self.base+'/docs/'+self.doc['id']+'/title',{'expected_revision':2,'title':'  ','sidebar_label':None},status=422)
+        # 只读成员拒绝
+        self.request('POST',self.base+'/members',{'actor_id':'reader','access':'read'},'a')
+        self.request('PUT',self.base+'/docs/'+self.doc['id']+'/title',{'expected_revision':2,'title':'读者改写','sidebar_label':None},'d',403)
+        # 移出交付范围后不可改名
+        hidden=self.request('PUT',self.base+'/scope',{'expected_revision':2,'excluded_document_ids':[self.doc['id']]})
+        self.request('PUT',self.base+'/docs/'+self.doc['id']+'/title',{'expected_revision':hidden['edit_version'],'title':'范围外改名','sidebar_label':None},status=400)
+
+    def test_article_title_rejects_unsafe_frontmatter(self):
+        # 新增文档自身 front matter 的重复 title 进入有效元数据底板，改名必须明确报错
+        dup='new_'+'9'*32
+        self.request('POST',self.base+'/ops',{'expected_revision':1,'operations':[{'op':'ADD','doc_id':dup,'file':'docs/guide/dup-title.md','content':'---\ntitle: "A"\ntitle: "B"\nslug: /dup-title\n---\n\n正文'}]})
+        self.request('PUT',self.base+'/docs/'+dup+'/title',{'expected_revision':2,'title':'安全标题','sidebar_label':None},status=400)
+
+    @unittest.skipUnless(os.environ.get('FACTORY_TEST_NODE'),'Trusted converter not configured')
+    def test_article_title_delivery_history_added_archive_and_unicode_boundaries(self):
+        from docx import Document
+
+        def artifact(job,kind):
+            response=self.client.get('/api/v1/exports/'+job['id']+'/artifacts/'+kind,headers={'Authorization':'Bearer '+'b'*32})
+            self.assertEqual(response.status_code,200,response.text)
+            return response.content
+
+        def completed_export(version):
+            job=self.enqueue(version=version)
+            self.assertEqual(Worker(self.settings).run_once(),job['id'])
+            finished=self.request('GET','/exports/'+job['id'])
+            self.assertEqual(finished['state'],'succeeded',finished)
+            return finished,artifact(finished,'zip'),artifact(finished,'docx')
+
+        first=self.request('PUT',self.base+'/docs/'+self.doc['id']+'/title',{
+            'expected_revision':1,'title':'交付标题「一」：指南','sidebar_label':'独立目录「一」'})
+        old_job,old_zip,old_docx=completed_export(first['edit_version'])
+        with zipfile.ZipFile(io.BytesIO(old_zip)) as archive:
+            source=archive.read(self.doc['file']).decode('utf-8')
+            self.assertIn('title: "交付标题「一」：指南"',source)
+            self.assertIn('sidebar_label: "独立目录「一」"',source)
+            website='\n'.join(archive.read(name).decode('utf-8','ignore') for name in archive.namelist()
+                              if name.endswith(('.json','.js','.md','.mdx')))
+            self.assertIn('独立目录「一」',website)
+        self.assertTrue(any(p.text=='交付标题「一」：指南' for p in Document(io.BytesIO(old_docx)).paragraphs))
+
+        followed=self.request('PUT',self.base+'/docs/'+self.doc['id']+'/title',{
+            'expected_revision':first['edit_version'],'title':'跟随交付标题二','sidebar_label':None})
+        new_job,new_zip,new_docx=completed_export(followed['edit_version'])
+        with zipfile.ZipFile(io.BytesIO(new_zip)) as archive:
+            source=archive.read(self.doc['file']).decode('utf-8')
+            self.assertIn('title: "跟随交付标题二"',source)
+            self.assertNotIn('sidebar_label',source)
+            website='\n'.join(archive.read(name).decode('utf-8','ignore') for name in archive.namelist()
+                              if name.endswith(('.json','.js','.md','.mdx')))
+            self.assertNotIn('独立目录「一」',website)
+        self.assertTrue(any(p.text=='跟随交付标题二' for p in Document(io.BytesIO(new_docx)).paragraphs))
+        # Frozen artifacts are byte-for-byte stable after later title changes.
+        self.assertEqual(artifact(old_job,'zip'),old_zip)
+        self.assertEqual(artifact(old_job,'docx'),old_docx)
+        self.assertNotEqual(old_zip,new_zip);self.assertNotEqual(old_docx,new_docx)
+
+        added='new_'+'7'*32
+        before_manifest=self.service.baselines(self.admin,self.baseline)
+        created=self.request('POST',self.base+'/ops',{'expected_revision':followed['edit_version'],'operations':[{
+            'op':'ADD','doc_id':added,'file':'docs/guide/new-title.md',
+            'content':'---\ntitle: 新增原名\nslug: /new-title\n---\n\n新增正文'}]})
+        renamed=self.request('PUT',self.base+'/docs/'+added+'/title',{
+            'expected_revision':created['edit_version'],'title':'新增文章新标题','sidebar_label':'新增目录名'})
+        added_doc=self.request('GET',self.base+'/docs/'+added)['draft_content']
+        self.assertIn('title: "新增文章新标题"',added_doc);self.assertIn('sidebar_label: "新增目录名"',added_doc)
+        self.assertEqual(self.service.baselines(self.admin,self.baseline),before_manifest)
+
+        two_hundred='😀'*200
+        bounded=self.request('PUT',self.base+'/docs/'+added+'/title',{
+            'expected_revision':renamed['edit_version'],'title':two_hundred,'sidebar_label':'界限'})
+        self.assertEqual(next(d for m in self.request('GET',self.base+'/tree')['modules'] for d in m['documents'] if d['id']==added)['title'],two_hundred)
+        self.request('PUT',self.base+'/docs/'+added+'/title',{
+            'expected_revision':bounded['edit_version'],'title':'😀'*201,'sidebar_label':None},status=422)
+        for codepoint in list(range(0x20))+list(range(0x7f,0xa0)):
+            with self.subTest(control=hex(codepoint)):
+                self.request('PUT',self.base+'/docs/'+added+'/title',{
+                    'expected_revision':bounded['edit_version'],'title':'前'+chr(codepoint)+'后','sidebar_label':None},status=422)
+
+        archived=self.request('PUT',self.base+'/archive',{'expected_revision':bounded['edit_version'],'archived':True})
+        self.request('PUT',self.base+'/docs/'+added+'/title',{
+            'expected_revision':archived['edit_version'],'title':'归档后禁止','sidebar_label':None},status=400)
+        self.assertEqual(self.request('GET',self.base)['status'],'archived')
 
     def test_attribute_replacement_and_batch_undo(self):
         self.edit('<Widget title="standard" href="standard" label={"standard"}>{"standard"}standard</Widget>')
@@ -407,6 +547,27 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(Document(io.BytesIO(response.content)).inline_shapes),1)
         self.assertEqual(len(self.request('GET',self.base+'/exports')),1)
         self.request('GET','/exports/'+job['id']+'/artifacts/zip',account='c',status=404)
+
+    @unittest.skipUnless(os.environ.get('FACTORY_TEST_NODE'),'Trusted converter not configured')
+    def test_0622_schema_restart_exports_without_opening_article(self):
+        # 0.6.22 already used schema 2 but did not have the save_mutations table.
+        # Remove only that post-0.6.22 addition, then restart current code over the
+        # persisted project. No document-read endpoint is called before export.
+        self.client.close()
+        with self.service.db.transaction() as con:
+            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],2)
+            con.execute('DROP TABLE save_mutations')
+        self.app=create_app(self.settings);self.client=TestClient(self.app,headers={"X-Requested-With":"ManualFactory"});self.service=self.app.state.service
+        with self.service.db.read() as con:
+            self.assertIsNotNone(con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='save_mutations'").fetchone())
+            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],2)
+        job=self.request('POST',self.base+'/exports',{'expected_revision':1,'outputs':['zip','docx']},status=202)
+        self.assertEqual(Worker(self.settings).run_once(),job['id'])
+        finished=self.request('GET','/exports/'+job['id'])
+        self.assertEqual(finished['state'],'succeeded',finished)
+        for kind in ('zip','docx'):
+            response=self.client.get('/api/v1/exports/'+job['id']+'/artifacts/'+kind,headers={'Authorization':'Bearer '+'b'*32})
+            self.assertEqual(response.status_code,200,response.text);self.assertGreater(len(response.content),100)
 
     @unittest.skipUnless(os.environ.get('FACTORY_TEST_NODE'),'Trusted converter not configured')
     def test_retry_failure_uses_same_revision(self):

@@ -18,10 +18,17 @@ p.add_argument('--node-packages',required=True)
 p.add_argument('--playwright-module',required=True)
 p.add_argument('--base-url',choices=['/','/help/'],default='/')
 p.add_argument('--deployment-mode',choices=['development','windows','server'],default='development')
-p.add_argument('--scenario',choices=['navigation','crop-image','paste-images','material-workspace','material-library','chapter-status','live-ai','shared-ai','download-feedback','template-center','ai-screenshots','ai-models','ai-services','source-deletion','import-modes','zip-import','workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','ai-enhancements','private-git','git-servers','delivery-deletion','reference-risks','article-search','source-search','platform-settings','performance','users','project-deletion','cookie-session','project-details','external-links','link-return'],default='workbench')
+p.add_argument('--scenario',choices=['empty-list-caret','access-change-integration','cross-feature-integration','replacement-case','thousand-navigation','navigation-recovery','navigation','crop-image','paste-images','material-workspace','material-library','chapter-status','live-ai','shared-ai','download-feedback','template-center','ai-screenshots','ai-models','ai-services','source-deletion','import-modes','zip-import','workbench','scope-replace','image-upload','asset-gallery','source-toggle','authoring','image-library','ai-writing','word-templates','directory-collapse','directory-order','table-editing','editor-list-escape','editor-lists','chapter-title','ai-enhancements','private-git','git-servers','delivery-deletion','reference-risks','article-search','source-search','platform-settings','performance','users','project-deletion','cookie-session','project-details','external-links','link-return','save-status'],default='workbench')
 a=p.parse_args()
 if a.work.exists(): raise SystemExit('Choose a new browser-test work directory')
 a.work=a.work.resolve(); source=fixture(a.work/'source')
+if a.scenario=='thousand-navigation':
+    for i in range(10):
+        for j in range(10):
+            folder=source/'docs'/f'm{i:02d}'/f's{j:02d}'
+            folder.mkdir(parents=True,exist_ok=True)
+            for k in range(10):
+                (folder/f'a{k:02d}.md').write_text(f'---\ntitle: Article-{i:02d}-{j:02d}-{k:02d}\nslug: /scale/{i}/{j}/{k}\nsidebar_position: {k+1}\n---\n\nSynthetic content for navigation performance.\n',encoding='utf-8')
 config=source/'docusaurus.config.js'
 config.write_text(config.read_text().replace("baseUrl:'/'","baseUrl:"+repr(a.base_url)),encoding='utf-8')
 (source/'docs/guide/complex.mdx').write_text('---\ntitle: "Complex fixture"\nslug: /complex\nsidebar_position: 2\n---\n\n<DemoWidget />\n',encoding='utf-8')
@@ -94,7 +101,7 @@ try:
             z.writestr('运营/说明.md','# 操作说明\n![截图](screen.png)');z.writestr('运营/screen.png',png('green'));z.writestr('unsupported.pdf',b'fixture')
         folder=a.work/'upload-folder';folder.mkdir();(folder/'guide.txt').write_text('文件夹正文',encoding='utf-8')
     print('Preview URL: '+url,flush=True)
-    result=subprocess.run([a.node,'frontend/e2e/'+a.scenario+'.cjs'],input=payload,text=True,encoding='utf-8',env=env,capture_output=True,timeout=180,creationflags=flags)
+    result=subprocess.run([a.node,'frontend/e2e/'+a.scenario+'.cjs'],input=payload,text=True,encoding='utf-8',env=env,capture_output=True,timeout=900 if a.scenario=='thousand-navigation' else 180,creationflags=flags)
     print(result.stdout)
     if result.returncode: print(result.stderr); raise SystemExit(result.returncode)
 finally:
