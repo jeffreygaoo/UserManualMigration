@@ -4,7 +4,7 @@ import json
 import sqlite3
 import uuid
 from contextlib import contextmanager, closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version(version INTEGER PRIMARY KEY);
@@ -83,7 +83,14 @@ CREATE TABLE IF NOT EXISTS ai_services(
 CREATE TABLE IF NOT EXISTS git_servers(
  authority TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL,
  ca_pem TEXT NOT NULL, version INTEGER NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS save_mutations(
+ mutation_id TEXT NOT NULL, actor TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id),
+ doc_id TEXT NOT NULL, content_hash TEXT NOT NULL, edit_version INTEGER NOT NULL, saved_at TEXT NOT NULL,
+ PRIMARY KEY(actor,project_id,doc_id,mutation_id));
 """
+
+# Idempotency receipts only need to cover in-flight save confirmation windows, not history.
+SAVE_MUTATION_RETENTION_DAYS = 7
 
 
 def now():
@@ -111,6 +118,10 @@ class Database:
                     connection.backup(backup)
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
+            # Prune expired save idempotency receipts so the table stays bounded.
+            cutoff=(datetime.now(timezone.utc)-timedelta(days=SAVE_MUTATION_RETENTION_DAYS)).isoformat()
+            connection.execute('DELETE FROM save_mutations WHERE saved_at < ?',(cutoff,))
+            connection.commit()
             from .material_schema import migrate
             migrate(connection)
             connection.execute('BEGIN IMMEDIATE')

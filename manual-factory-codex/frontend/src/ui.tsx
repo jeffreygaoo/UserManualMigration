@@ -16,12 +16,13 @@ export function Empty({ title, children, action }: {
     children?: ReactNode;
     action?: ReactNode;
 }) { return <div className="empty"><div className="empty-icon"><FolderOpen size={29}/></div><h3>{title}</h3><p>{children}</p>{action}</div>; }
-export function Modal({ title, onClose, children }: {
+export function Modal({ title, onClose, closeDisabled = false, children }: {
     title: string;
     onClose: () => void;
+    closeDisabled?: boolean;
     children: ReactNode;
-}) { return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget)
-    onClose(); }}><section role="dialog" aria-modal="true" aria-label={title} className="modal"><header><h2>{title}</h2><button onClick={onClose} aria-label="关闭对话框"><X size={20}/></button></header>{children}</section></div>; }
+}) { return <div className="modal-backdrop" onMouseDown={e => { if (!closeDisabled && e.target === e.currentTarget)
+    onClose(); }}><section role="dialog" aria-modal="true" aria-label={title} className="modal"><header><h2>{title}</h2><button onClick={onClose} disabled={closeDisabled} aria-label="关闭对话框"><X size={20}/></button></header>{children}</section></div>; }
 export function Field({ label, children, hint }: {
     label: string;
     children: ReactNode;

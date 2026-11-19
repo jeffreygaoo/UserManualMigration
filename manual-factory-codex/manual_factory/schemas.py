@@ -1,5 +1,6 @@
 from typing import Annotated, Any, Literal, Union
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+import unicodedata
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 DocId = Annotated[str, StringConstraints(pattern=r"^(doc|new)_[0-9a-f]{32}$")]
@@ -75,6 +76,7 @@ class NavigationMove(Versioned):
 
 class EditDocument(Versioned):
     content: Annotated[str, Field(max_length=1024*1024)]
+    mutation_id: Annotated[str, StringConstraints(pattern=r'^mut_[0-9a-f]{32}$')] | None = None
 
 
 class AIConfig(Input):
@@ -227,6 +229,8 @@ class Override(Input):
     op: Literal["OVERRIDE"]
     doc_id: DocId
     content: Annotated[str, Field(max_length=1024*1024)]
+    # Field-level deletions applied after merge; only sidebar_label may be cleared.
+    clear_meta: list[str] | None = None
 
 
 class Add(Input):
@@ -262,8 +266,24 @@ class Scope(Versioned):
 class ArticleRoute(Versioned):
     slug: Annotated[str, Field(min_length=1,max_length=300)]
 
+# Titles must be single-line text: control characters would corrupt front matter.
+CleanName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+class ArticleTitle(Versioned):
+    title: CleanName
+    # Explicitly required nullable field: null clears the label so the sidebar follows title.
+    sidebar_label: CleanName | None
+
+    @field_validator('title','sidebar_label')
+    @classmethod
+    def reject_control_characters(cls,value):
+        if value is not None and any(unicodedata.category(character) == 'Cc' for character in value):
+            raise ValueError('title fields must not contain control characters')
+        return value
+
 
 class ReplacementPreview(Versioned):
+    ignore_case: bool = True
     include_attributes: bool = False
     find: Annotated[str, Field(min_length=1,max_length=200)]
     replacement: Annotated[str, Field(max_length=2000)]
@@ -377,6 +397,12 @@ class ProjectConfig(BaseModel):
     delivery: dict[str,str] = Field(default_factory=dict)
 
 
+class SaveReceipt(BaseModel):
+    doc_id: str
+    mutation_id: str|None = None
+    saved_at: str
+
+
 class ProjectResponse(BaseModel):
     project_kind: Literal["standard","material"] = "standard"
     id: str
@@ -392,6 +418,7 @@ class ProjectResponse(BaseModel):
     created_at: str
     updated_at: str
     can_write: bool = False
+    save_receipt: SaveReceipt | None = None
 
 
 class ArtifactResponse(BaseModel):
@@ -426,6 +453,7 @@ class DocumentResponse(BaseModel):
     editing: Literal['markdown_source']
     preview_is_sanitized: bool
     draft_content: str|None = None
+    last_saved_at: str|None = None
 
 class ProjectDeletion(Input):
     confirmation: Annotated[str,Field(max_length=250)]

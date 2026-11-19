@@ -151,11 +151,32 @@ def move(nav,documents,values):
     return nav,affected
 
 
+def subtree_stats(nav,documents,ident):
+    """Derived descendant counts for directory dialogs; never stored as a second copy."""
+    docs={d['id']:d for d in documents};ids=descendants(nav,ident)-{ident}
+    directories=articles=included=0
+    for n in nav['nodes']:
+        if n['id'] not in ids:continue
+        if n['kind']=='group':directories+=1
+        else:
+            articles+=1
+            if docs[n['doc_id']]['state']!='removed':included+=1
+    return dict(directories=directories,articles=articles,included=included,excluded=articles-included)
+
+
 def present(nav,documents):
     lookup={n['id']:n for n in nav['nodes']};docs={d['id']:d for d in documents};result=[]
-    def title(n):return docs[n['doc_id']]['title'] if n['kind']=='article' else n['title']
+    # Directory entries prefer an explicit sidebar label, falling back to the article title.
+    def title(n):
+        if n['kind']=='article':
+            d=docs[n['doc_id']]
+            return d.get('meta',{}).get('sidebar_label') or d['title']
+        return n['title']
+    by_parent={}
+    for node in nav['nodes']:by_parent.setdefault(node['parent_id'],[]).append(node)
+    for siblings in by_parent.values():siblings.sort(key=lambda n:(n['position'],n['id']))
     def walk(parent=None,path=()):
-        for n in children(nav,parent):
+        for n in by_parent.get(parent,()):
             labels=(*path,title(n));d=docs.get(n.get('doc_id'),{})
             result.append(dict(n,title=title(n),state=d.get('state','inherited'),path=list(labels),depth=len(labels),can_parent=d.get('state')!='removed'))
             walk(n['id'],labels)
@@ -203,7 +224,7 @@ def sidebar(nav,documents,baseline,files):
             nested=items(n['id'])
             if n['kind']=='article':
                 d=docs[n['doc_id']];ident=ids[d['id']]
-                if nested:result.append(dict(type='category',label=d['title'],link=dict(type='doc',id=ident),items=nested))
+                if nested:result.append(dict(type='category',label=d['meta'].get('sidebar_label') or d['title'],link=dict(type='doc',id=ident),items=nested))
                 else:result.append(dict(type='doc',id=ident))
             elif nested:
                 category=baseline.get('categories',{}).get(n.get('source_path'),{})
@@ -276,7 +297,7 @@ class Navigation:
         moved,affected=move(nav,docs,values)
         old=next(n for n in present(nav,docs) if n['id']==values['node_id'])
         new=next(n for n in present(moved,docs) if n['id']==values['node_id'])
-        details=dict(before_path=old['path'],after_path=new['path'],affected_count=len(affected),changed=moved!=nav,edit_version=expected)
+        details=dict(before_path=old['path'],after_path=new['path'],affected_count=len(affected),changed=moved!=nav,edit_version=expected,subtree=subtree_stats(nav,docs,values['node_id']))
         if preview:return details
         with service.db.transaction() as con:
             user=con.execute('SELECT role,active,deleted_at FROM users WHERE id=?',(actor.id,)).fetchone()

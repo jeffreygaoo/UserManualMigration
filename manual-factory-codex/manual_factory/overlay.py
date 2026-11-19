@@ -97,7 +97,11 @@ def merge(baseline, source_files, project, assets=None, render=True,view_doc_id=
             meta, body = frontmatter(operation["content"])
             if meta and (meta.get('id',d['meta'].get('id'))!=d['meta'].get('id') or meta.get('slug',d['meta'].get('slug')) not in (d['meta'].get('slug'),project.get('routes',{}).get(identifier,d['meta'].get('slug')))):
                 raise FactoryError("IDENTITY_CHANGE", "Override cannot change id or slug")
-            d["meta"].update({k:v for k,v in meta.items() if k != "_raw"})
+            d["meta"].update(meta)
+            cleared=operation.get("clear_meta") or []
+            if not isinstance(cleared,list) or any(not isinstance(k,str) or k!="sidebar_label" for k in cleared):
+                raise FactoryError("OP_UNKNOWN","Unsupported clear_meta field")
+            for key in cleared: d["meta"].pop(key,None)
             d.update(body=body, title=d["meta"].get("title", d["title"]), state="added" if identifier.startswith('new_') else "overridden")
         elif kind == "REORDER":
             position = operation.get("position")

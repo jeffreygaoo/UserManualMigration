@@ -39,6 +39,8 @@ const messages: Record<string, string> = {
     DELETE_CHANGED:'删除范围已变化，请重新预览并确认。', DELETE_CONFIRMATION:'请完整输入提示的删除确认文字。', ARTIFACT_DELETED:'该批次已删除，无法下载或重试生成。',
     UNAUTHORIZED: '登录已失效，请重新登录。', FORBIDDEN: '当前账户没有执行此操作的权限。', NOT_FOUND: '内容不存在，或你没有访问权限。',
     REVISION_CONFLICT: '其他操作已更新项目。你的修改仍保留，请先重新载入服务器版本，再决定如何合并。',
+    MUTATION_CONFLICT: '保存请求标识已被使用且内容不同，请重新编辑后再保存。',
+    NETWORK_ERROR: '网络连接异常，请检查网络后重试。',
     PATH_DENIED: '该目录不在管理员允许导入的范围内。', SOURCE_MISSING: '运行服务的电脑上找不到这个目录。',
     GIT_HOST_DENIED: '该 Git 主机尚未获得管理员授权。', GIT_URL_DENIED: '请使用不含凭据的 HTTPS Git 地址。',
     GIT_FETCH_FAILED: 'Git 访问失败，请检查仓库地址、分支或提交、网络，以及令牌的有效期和读取权限。',
@@ -84,7 +86,7 @@ export class Api {
         return response;
     }
     async get<T>(path: string) { return (await this.raw(path)).json() as Promise<T>; }
-    async send<T>(path: string, method: string, data: unknown) { return (await this.raw(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })).json() as Promise<T>; }
+    async send<T>(path: string, method: string, data: unknown, signal?: AbortSignal) { return (await this.raw(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal })).json() as Promise<T>; }
     uploadZip<T>(name:string,file:File,onProgress:(percent:number)=>void):Promise<T>{
         return new Promise((resolve,reject)=>{
             const xhr=new XMLHttpRequest();xhr.open('POST','/api/v1/sources/import/zip?display_name='+encodeURIComponent(name));

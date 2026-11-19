@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react';
 import {Api} from './api';
 import {Button,Field,ErrorBox,Busy,Modal,Empty,Badge} from './ui';
 import './users.css';
+import {loadMemberProjects} from './memberProjects';
 
 type User={protected?:boolean;id:string;username:string;role:string;active:boolean;version:number;created_at:string};
 type Project={id:string;name:string;owner:string;project_kind?:string};
@@ -9,7 +10,8 @@ type Member={actor:string;username:string;access:string};
 type Deletion={confirmation:string;plan_token:string;owned_projects:{id:string;name:string}[];membership_count:number};
 type Dialog=''|'create'|'reset'|'delete'|'add'|'remove';
 const roleNames:Record<string,string>={admin:'管理员',editor:'编辑者',viewer:'只读用户'};
-export default function Users({api,actorId,onResetSelf,initialProjectId}:{api:Api;actorId:string;onResetSelf:()=>void;initialProjectId?:string}){
+export default function Users({api,actorId,onResetSelf,initialProjectId,materialEnabled=false}:{api:Api;actorId:string;onResetSelf:()=>void;initialProjectId?:string;materialEnabled?:boolean}){
+ const [projectWarning,setProjectWarning]=useState('');
  const [tab,setTab]=useState<'users'|'projects'>(initialProjectId?'projects':'users');
  const [users,setUsers]=useState<User[]>([]),[projects,setProjects]=useState<Project[]>([]);
  const [project,setProject]=useState<Project|null>(null),[members,setMembers]=useState<Member[]>([]);
@@ -20,7 +22,7 @@ export default function Users({api,actorId,onResetSelf,initialProjectId}:{api:Ap
  const [added,setAdded]=useState<string[]>([]),[removed,setRemoved]=useState<string[]>([]),[access,setAccess]=useState('read'),[candidateQuery,setCandidateQuery]=useState('');
  const loadUsers=()=>api.get<User[]>('/users').then(setUsers);
  useEffect(()=>{let valid=true;setLoading(true);api.get<User[]>('/users').then(rows=>{if(valid)setUsers(rows);}).catch(e=>{if(valid)setError(e.message);}).finally(()=>{if(valid)setLoading(false);});return()=>{valid=false;};},[api]);
- useEffect(()=>{if(tab!=='projects')return;let valid=true;setProjectsLoading(true);Promise.all([api.get<Project[]>('/projects'),api.get<Project[]>('/material-projects')]).then(parts=>parts.flat()).then(rows=>{if(valid){setProjects(rows);if(initialProjectId){const selected=rows.find(p=>p.id===initialProjectId);if(selected)setProject(selected);}}}).catch(e=>{if(valid)setError(e.message);}).finally(()=>{if(valid)setProjectsLoading(false);});return()=>{valid=false;};},[api,tab,initialProjectId]);
+ useEffect(()=>{if(tab!=='projects')return;let valid=true;setProjectsLoading(true);setError('');setProjectWarning('');loadMemberProjects(api,materialEnabled).then(({projects:rows,warning})=>{if(valid){setProjectWarning(warning);setProjects(rows);if(initialProjectId){const selected=rows.find(p=>p.id===initialProjectId);if(selected)setProject(selected);}}}).catch(e=>{if(valid)setError(e.message);}).finally(()=>{if(valid)setProjectsLoading(false);});return()=>{valid=false;};},[api,tab,initialProjectId,materialEnabled]);
  useEffect(()=>{let valid=true;setMembers([]);setRemoved([]);if(!project)return;setMemberLoading(true);api.get<Member[]>(`/projects/${project.id}/members`).then(rows=>{if(valid)setMembers(rows);}).catch(e=>{if(valid)setError(e.message);}).finally(()=>{if(valid)setMemberLoading(false);});return()=>{valid=false;};},[api,project?.id]);
  const refreshMembers=async()=>{if(project){setMembers(await api.get<Member[]>(`/projects/${project.id}/members`));setRemoved([]);}};
  function close(){if(busy)return;setDialog('');setPassword('');setConfirmation('');setAdded([]);setDeletion(null);setTarget(null);setError('');}
@@ -35,7 +37,7 @@ export default function Users({api,actorId,onResetSelf,initialProjectId}:{api:Ap
    <button role="tab" aria-selected={tab==='users'} aria-controls="users-panel" id="users-tab" disabled={busy} onClick={()=>{setTab('users');setProject(null);setError('');setNotice('');}}>用户管理</button>
    <button role="tab" aria-selected={tab==='projects'} aria-controls="members-panel" id="members-tab" disabled={busy} onClick={()=>{setTab('projects');setProject(null);setError('');setNotice('');}}>项目成员</button>
   </div>
-  <ErrorBox error={dialog?'':error}/>{notice&&<p className="users-notice" role="status">{notice}</p>}
+  <ErrorBox error={dialog?'':error}/>{tab==='projects'&&projectWarning&&<p role="status">{projectWarning}</p>}{notice&&<p className="users-notice" role="status">{notice}</p>}
   {tab==='users'?<section role="tabpanel" id="users-panel" aria-labelledby="users-tab">
    <div className="users-toolbar"><Field label="搜索用户"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="输入用户名"/></Field><Button kind="primary" disabled={busy} onClick={()=>{setUsername('');setPassword('');setRole('editor');setError('');setDialog('create');}}>创建用户</Button></div>
    {loading?<Busy/>:!visibleUsers.length?<Empty title="没有匹配的用户">可以调整搜索条件或创建新用户。</Empty>:<div className="users-table-wrap"><table className="users-table"><thead><tr><th>用户名</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>{visibleUsers.map(u=><tr key={u.id}><td><b>{u.username}</b>{u.id===actorId&&<small>当前账户</small>}{u.protected&&<small>系统内置 · 受保护</small>}</td><td><select aria-label={'角色 '+u.username} value={u.role} disabled={busy||u.id===actorId||!!u.protected} onChange={e=>void run(()=>api.send(`/users/${u.id}`,'PUT',{expected_version:u.version,role:e.target.value,active:!!u.active}),'用户角色已更新。')}><option value="admin">{u.protected?'超级管理员':'管理员'}</option><option value="editor">编辑者</option><option value="viewer">只读用户</option></select></td><td><Badge tone={u.active?'green':'neutral'}>{u.active?'已启用':'已禁用'}</Badge></td><td>{new Date(u.created_at).toLocaleString('zh-CN')}</td><td><div className="users-actions"><Button aria-label={(u.active?'禁用':'启用')+' '+u.username} disabled={busy||u.id===actorId||!!u.protected} onClick={()=>void run(()=>api.send(`/users/${u.id}`,'PUT',{expected_version:u.version,role:u.role,active:!u.active}),'账户状态已更新。')}>{u.active?'禁用':'启用'}</Button><Button aria-label={'重置密码 '+u.username} disabled={busy||!!u.protected} onClick={()=>{setTarget(u);setPassword('');setError('');setDialog('reset');}}>重置密码</Button><Button aria-label={'删除用户 '+u.username} kind="danger-quiet" disabled={busy||u.id===actorId||!!u.protected} onClick={()=>void openDelete(u)}>删除</Button></div></td></tr>)}</tbody></table></div>}

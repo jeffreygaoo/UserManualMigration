@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import {ValidOrderedList,ValidBulletList} from './validMarkdownLists';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Markdown } from '@tiptap/markdown';
 import Image from '@tiptap/extension-image';
 import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table';
-import { Bold, Italic, List, ListOrdered, Code, Undo2, Redo2, Table2, Heading2, Heading3, Link2, ImagePlus } from 'lucide-react';
+import { Bold, Italic, List, ListOrdered, Code, Undo2, Redo2, Table2, Heading2, Heading3, Link2, ImagePlus, IndentIncrease, IndentDecrease, ListRestart } from 'lucide-react';
 import type { UploadedImage } from './types';
 import { resourceFor } from './content';
+import { EditorListBehavior, indentAvailability, outdentAvailability, continuePreviousListAvailability, indentSelection, outdentSelection, continuePreviousList } from './editorListBehavior';
+import TableToolbar from './TableToolbar';
 export default function RichEditor({ value, onChange, identity, editable, file, images, baseUrl, onUploadImage, onPickImage, onOpenImage }: {
     value: string;
     onChange: (text: string) => void;
@@ -25,6 +28,8 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
     const imagesRef=useRef(images), imageViews=useRef(new Set<() => void>());
     imagesRef.current=images;
     const changeRef=useRef(onChange);changeRef.current=onChange;
+    // Parent echoes of our Markdown must not reparse an in-progress document.
+    const synchronizedValue=useRef({identity,value});
     const openImageRef=useRef(onOpenImage);openImageRef.current=onOpenImage;
     const SafeImage = Image.extend({
         renderHTML({ HTMLAttributes }) { const key = resourceFor(file, String(HTMLAttributes.src || ''), baseUrl); return ['img', { ...HTMLAttributes, src: key ? imagesRef.current[key] : undefined }]; },
@@ -49,7 +54,7 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
             return {dom,update(next){if(next.type!==current.type)return false;current=next;refresh();return true;},destroy(){imageViews.current.delete(refresh);dom.removeEventListener('dblclick',open);}};
         }; },
     });
-    const editor = useEditor({ extensions: [StarterKit, Markdown, SafeImage, Table.configure({ resizable: false }), TableRow, TableHeader, TableCell],
+    const editor = useEditor({ extensions: [EditorListBehavior, StarterKit.configure({orderedList:false,bulletList:false}), ValidOrderedList, ValidBulletList, Markdown, SafeImage, Table.configure({ resizable: false }), TableRow, TableHeader, TableCell],
         content: value, contentType: 'markdown', editable,
         editorProps: { handlePaste: (_view,event) => {
             const files=Array.from(event.clipboardData?.files||[]).filter(f=>f.type.startsWith('image/'));
@@ -60,17 +65,25 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
             }
             pasteImagesRef.current(files);return true;
         }, attributes: { class: 'rich-document', 'aria-label': '章节可视化编辑器', 'data-testid': 'rich-editor' } },
-        onUpdate: ({ editor }) => { if (editor.isFocused && editor.isEditable)
-            onChange(editor.getMarkdown()); },
+        onUpdate: ({ editor, transaction }) => {
+            if (!editor.isEditable || !transaction.docChanged) return;
+            const markdown=editor.getMarkdown();
+            synchronizedValue.current={identity,value:markdown};
+            changeRef.current(markdown);
+        },
     }, [identity]);
     useEffect(() => { if (editor)
-        editor.setEditable(editable && !uploading); }, [editor, editable, uploading]);
+        editor.setEditable(editable && !uploading, false); }, [editor, editable, uploading]);
     useEffect(() => { for (const refresh of imageViews.current) refresh(); }, [images]);
-    useEffect(() => { if (editor && editor.getMarkdown().trim() !== value.trim()) {
+    useLayoutEffect(() => {
+        if (!editor) return;
+        if (synchronizedValue.current.identity===identity && synchronizedValue.current.value===value) return;
+        synchronizedValue.current={identity,value};
+        if (editor.getMarkdown().trim() !== value.trim()) {
         const {from,to}=editor.state.selection;
         editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
         editor.commands.setTextSelection({from:Math.min(from,editor.state.doc.content.size),to:Math.min(to,editor.state.doc.content.size)});
-    } }, [editor, value]);
+    } }, [editor, identity, value]);
     pasteImagesRef.current=(files)=>{
         if(uploadLock.current)return;
         uploadLock.current=true;
@@ -103,13 +116,18 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
             onChange(editor.getMarkdown());
         }catch{setImageError('未能插入图片，请重新选择。');}finally{setUploading(false);}
     }
-    const tools = [
+    const indentState = indentAvailability(editor), outdentState = outdentAvailability(editor), continueState = continuePreviousListAvailability(editor);
+    type Tool = { name: string; icon: typeof Bold; active: boolean; action: () => void; disabled?: boolean; title?: string };
+    const tools: Tool[] = [
         { name: '加粗', icon: Bold, active: editor.isActive('bold'), action: () => editor.chain().focus().toggleBold().run() },
         { name: '斜体', icon: Italic, active: editor.isActive('italic'), action: () => editor.chain().focus().toggleItalic().run() },
         { name: '二级标题', icon: Heading2, active: editor.isActive('heading', { level: 2 }), action: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
         { name: '三级标题', icon: Heading3, active: editor.isActive('heading', { level: 3 }), action: () => editor.chain().focus().toggleHeading({ level: 3 }).run() },
         { name: '无序列表', icon: List, active: editor.isActive('bulletList'), action: () => editor.chain().focus().toggleBulletList().run() },
         { name: '有序列表', icon: ListOrdered, active: editor.isActive('orderedList'), action: () => editor.chain().focus().toggleOrderedList().run() },
+        { name: '增加缩进', icon: IndentIncrease, active: false, disabled: !editable || uploading || !indentState.can, title: indentState.can ? '增加缩进（Tab）' : `增加缩进：${indentState.reason}`, action: () => indentSelection(editor) },
+        { name: '减少缩进', icon: IndentDecrease, active: false, disabled: !editable || uploading || !outdentState.can, title: outdentState.can ? '减少缩进（Shift+Tab）' : `减少缩进：${outdentState.reason}`, action: () => outdentSelection(editor) },
+        ...(continueState.can ? [{ name: '接续前一列表', icon: ListRestart, active: false, title: '将本列表接续前一个紧邻的同类型列表，编号顺延（可撤销）', action: () => continuePreviousList(editor) }] : []),
         { name: '代码块', icon: Code, active: editor.isActive('codeBlock'), action: () => editor.chain().focus().toggleCodeBlock().run() },
         { name: '插入表格', icon: Table2, active: false, action: () => editor.chain().focus().insertTable({ rows: 3, cols: 2, withHeaderRow: true }).run() },
         { name: '设置链接', icon: Link2, active: editor.isActive('link'), action: () => { const href = prompt('链接地址（站内路径 /...、#锚点或 https://...）'); if (href && /^(?:https?:\/\/|\/(?!\/)|#)/i.test(href) && !href.includes('\\'))
@@ -118,5 +136,5 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
         { name: '重做', icon: Redo2, active: false, action: () => editor.chain().focus().redo().run() },
         { name: '从资源库插入图片', icon: ImagePlus, active: false, action: () => void pickImage() },
     ];
-    return <div className="rich-editor"><div className="editor-toolbar" role="toolbar" aria-label="文本格式">{tools.map(t => <button key={t.name} type="button" aria-label={t.name} title={t.name} className={t.active ? 'active' : ''} disabled={!editable || uploading} onClick={t.action}><t.icon size={17}/></button>)}<label className={`image-upload-tool ${!editable || uploading ? 'disabled' : ''}`} title="上传并插入图片"><ImagePlus size={17}/><input aria-label="上传并插入图片" type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={!editable || uploading} onChange={e => { const file=e.target.files?.[0];e.target.value='';if(file)void uploadImage(file); }}/></label></div>{uploading && <p role="status">正在上传图片…</p>}{imageError && <p role="alert">{imageError}</p>}<p className="muted">支持 Ctrl+V 粘贴截图（每张不超过 10 MiB）。删除正文图片后，资源仍保留在项目中。</p><EditorContent editor={editor}/></div>;
+    return <div className="rich-editor"><div className="editor-toolbar" role="toolbar" aria-label="文本格式">{tools.map(t => <button key={t.name} type="button" aria-label={t.name} title={t.title ?? t.name} className={t.active ? 'active' : ''} disabled={t.disabled ?? (!editable || uploading)} onClick={t.action}><t.icon size={17}/></button>)}<label className={`image-upload-tool ${!editable || uploading ? 'disabled' : ''}`} title="上传并插入图片"><ImagePlus size={17}/><input aria-label="上传并插入图片" type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={!editable || uploading} onChange={e => { const file=e.target.files?.[0];e.target.value='';if(file)void uploadImage(file); }}/></label></div><TableToolbar editor={editor} disabled={!editable||uploading} onChange={onChange}/>{uploading && <p role="status">正在上传图片…</p>}{imageError && <p role="alert">{imageError}</p>}<p className="muted">列表：Enter 新增列表项，Shift+Enter 项内换行，Tab 缩进，Shift+Tab 提升层级；首项按 Esc 后 Tab 可离开编辑区。</p><p className="muted">支持 Ctrl+V 粘贴截图（每张不超过 10 MiB）。删除正文图片后，资源仍保留在项目中。</p><EditorContent editor={editor}/></div>;
 }

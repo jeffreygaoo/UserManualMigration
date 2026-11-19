@@ -242,7 +242,7 @@ class Service:
             return [self._project(con,r['id'],actor,allow_material=True) for r in rows]
 
     @timed('save_service')
-    def mutate(self, actor, project_id, expected, kind, value):
+    def mutate(self, actor, project_id, expected, kind, value, receipt=None):
         check_secret(value)
         if kind=='operations' and value and all(op.get('op') in ('REMOVE','RESTORE') for op in value):
             from .chapter_status import save
@@ -274,6 +274,17 @@ class Service:
                 if slug in aliases and aliases[slug]!=doc_id: raise FactoryError('SLUG_CONFLICT','Address is reserved by a previous article route')
                 aliases[document['slug'].rstrip('/') or '/']=doc_id
                 config.setdefault('routes',{})[doc_id]=slug
+            elif kind == 'title':
+                _,revision,_=self._merge(con,project)
+                document=next((d for d in revision['documents'] if d['id']==value['doc_id']),None)
+                if not document or document.get('state')=='removed': raise FactoryError('DOCUMENT_UNKNOWN','Choose an included article')
+                from .parser import serialize_doc, update_document_title
+                original=serialize_doc(document)
+                content=update_document_title(original,value['title'],value['sidebar_label'])
+                if content==original: return self.project(actor,project_id)  # No effective change: no version bump.
+                title_op={'op':'OVERRIDE','doc_id':value['doc_id'],'content':content}
+                if value['sidebar_label'] is None: title_op['clear_meta']=['sidebar_label']
+                config['operations'].append(title_op)
             elif kind == 'variables':
                 if len(value)>100 or any(not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,63}', k) for k in value):
                     raise FactoryError('VARIABLE_INVALID','Variable keys must be identifiers; at most 100 are allowed')
@@ -318,17 +329,44 @@ class Service:
             synchronize(self,project,baseline_manifest(con,project),value if kind=='operations' else ())
             self._merge(con,project)  # Reject unknown identities, collisions and invalid variables before commit.
             version = expected+1
-            con.execute('UPDATE projects SET config=?,edit_version=?,updated_at=? WHERE id=?', (encode(config),version,now(),project_id))
+            saved_at = now()
+            con.execute('UPDATE projects SET config=?,edit_version=?,updated_at=? WHERE id=?', (encode(config),version,saved_at,project_id))
+            if receipt:
+                # Idempotency record committed atomically with the save itself.
+                con.execute('INSERT OR REPLACE INTO save_mutations VALUES(?,?,?,?,?,?,?)',
+                    (receipt['mutation_id'],actor.id,project_id,receipt['doc_id'],receipt['content_hash'],version,saved_at))
             if kind in ('operations','replacement'):
                 for op in value:
-                    con.execute('INSERT INTO overrides VALUES(?,?,?,?,?)', (identifier('ovr'),project_id,version,encode(op),now()))
+                    con.execute('INSERT INTO overrides VALUES(?,?,?,?,?)', (identifier('ovr'),project_id,version,encode(op),saved_at))
+            elif kind == 'title':
+                con.execute('INSERT INTO overrides VALUES(?,?,?,?,?)', (identifier('ovr'),project_id,version,encode(title_op),saved_at))
             if kind == 'variables':
                 con.execute('DELETE FROM variables WHERE project_id=?',(project_id,))
                 con.executemany('INSERT INTO variables VALUES(?,?,?)',[(project_id,k,v) for k,v in value.items()])
             audit(con,actor.id,project_id,'project.'+kind,project_id)
-        return self.project(actor,project_id)
+        result=self.project(actor,project_id)
+        if receipt:
+            result['save_receipt']={'doc_id':receipt['doc_id'],'mutation_id':receipt['mutation_id'],'saved_at':saved_at}
+        return result
 
-    def replace_text(self,actor,project_id,expected,find,replacement,document_ids=None,match_ids=None,include_attributes=False):
+    def edit_document(self, actor, project_id, expected, doc_id, content, mutation_id=None):
+        """Article body save with optional idempotency: replaying the same request
+        identifier with identical content returns the original outcome instead of
+        producing a misleading revision conflict (response lost in transit)."""
+        if mutation_id:
+            with self.db.read() as con:
+                row=con.execute('SELECT content_hash,saved_at FROM save_mutations WHERE actor=? AND project_id=? AND doc_id=? AND mutation_id=?',
+                    (actor.id,project_id,doc_id,mutation_id)).fetchone()
+            if row:
+                if row['content_hash']!=digest(content.encode()):
+                    raise FactoryError('MUTATION_CONFLICT','This save request was already used with different content')
+                result=self.project(actor,project_id)
+                result['save_receipt']={'doc_id':doc_id,'mutation_id':mutation_id,'saved_at':row['saved_at']}
+                return result
+        receipt={'mutation_id':mutation_id,'doc_id':doc_id,'content_hash':digest(content.encode())} if mutation_id else None
+        return self.mutate(actor,project_id,expected,'operations',[{'op':'OVERRIDE','doc_id':doc_id,'content':content}],receipt=receipt)
+
+    def replace_text(self,actor,project_id,expected,find,replacement,document_ids=None,match_ids=None,include_attributes=False,ignore_case=True):
         from .replacements import plan,operations
         check_secret({'find':find,'replacement':replacement})
         with self.db.read(snapshot=True) as con:
@@ -337,7 +375,7 @@ class Service:
             if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; preview again')
             baseline,files=read_snapshot(self.settings.storage,project['baseline_id'])
             draft,_=merge(baseline,files,project['config'],self._assets(con,project_id),render=False)
-        report,changes=plan(draft['documents'],find,replacement,document_ids,include_attributes)
+        report,changes=plan(draft['documents'],find,replacement,document_ids,include_attributes,ignore_case)
         if match_ids is None: return dict(report,edit_version=expected)
         return self.mutate(actor,project_id,expected,'replacement',operations(changes,match_ids,replacement))
 
@@ -365,7 +403,7 @@ class Service:
             while top['parent_id']:top=presented[top['parent_id']]
             root=roots[top['id']]
             module=(root.get('source_path','').split('/')[1] if root.get('source_path','').count('/') else lookup[root['doc_id']]['module'] if root['kind']=='article' else top['title'])
-            groups.setdefault(module,[]).append({k:d[k] for k in ('id','title','slug','file','state')})
+            groups.setdefault(module,[]).append({**{k:d[k] for k in ('id','title','slug','file','state')},'sidebar_label':d['meta'].get('sidebar_label')})
         return {'edit_version':project['edit_version'],'modules':[{'name':k,'documents':v} for k,v in groups.items()],'navigation':enriched['nodes']}
 
     def document(self, actor, project_id, doc_id):
@@ -381,10 +419,17 @@ class Service:
         editable=next((d for d in draft['documents'] if d['id']==doc_id),None)
         added=next((o for o in project['config']['operations'] if o.get('doc_id')==doc_id and o['op']=='ADD'),None)
         if original is None and final is None and added is None: raise FactoryError('NOT_FOUND','Document not found in project')
+        # Most recent persisted content change for this article (OVERRIDE/ADD); other operations do not edit the body.
+        last_saved_at=None
+        with self.db.read(snapshot=True) as con:
+            for row in con.execute('SELECT operation,created_at FROM overrides WHERE project_id=? ORDER BY edit_version DESC',(project_id,)):
+                operation=json.loads(row['operation'])
+                if operation.get('doc_id')==doc_id and operation.get('op') in ('OVERRIDE','ADD'):
+                    last_saved_at=row['created_at'];break
         return dict(edit_version=project['edit_version'], baseline_content=serialize_doc(original) if original else None,
                     final_content=serialize_doc(final) if final else None, removed=final is None,
                     doc_id=doc_id, editing='markdown_source', preview_is_sanitized=False,
-                    draft_content=serialize_doc(editable) if editable else None)
+                    draft_content=serialize_doc(editable) if editable else None, last_saved_at=last_saved_at)
 
     def change_summary(self,actor,project_id):
         tree=self.tree(actor,project_id)

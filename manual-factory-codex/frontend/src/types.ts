@@ -24,6 +24,7 @@ export type Project = {
     edit_version: number;
     updated_at: string;
     can_write: boolean;
+    save_receipt?: { doc_id: string; mutation_id: string | null; saved_at: string } | null;
     config: {
         word_template?: {id:string;sha256:string;renderer_version:number}|null;
         name: string;
@@ -42,6 +43,7 @@ export type Chapter = {
     slug: string;
     file: string;
     state: 'inherited' | 'overridden' | 'added' | 'removed';
+    sidebar_label?: string | null;
 };
 export type Tree = {
     edit_version: number;
@@ -59,6 +61,7 @@ export type DocumentData = {
     draft_content: string | null;
     removed: boolean;
     edit_version: number;
+    last_saved_at?: string | null;
 };
 export type Baseline = {
     id: string;

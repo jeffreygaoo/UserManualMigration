@@ -550,7 +550,7 @@ def create_app(settings=None):
 
     @router.put('/projects/{project_id}/docs/{doc_id}')
     def edit_document(project_id:ProjectId,doc_id:DocId,body:s.EditDocument,actor:Actor)->s.ProjectResponse:
-        return service.mutate(actor,project_id,body.expected_revision,'operations',[{'op':'OVERRIDE','doc_id':doc_id,'content':body.content}])
+        return service.edit_document(actor,project_id,body.expected_revision,doc_id,body.content,body.mutation_id)
 
     @router.post('/projects/{project_id}/ops')
     def operations(project_id:ProjectId,body:s.Operations,actor:Actor)->s.ProjectResponse:
@@ -565,11 +565,11 @@ def create_app(settings=None):
 
     @router.post('/projects/{project_id}/replacements/preview')
     def replacement_preview(project_id:ProjectId,body:s.ReplacementPreview,actor:Actor)->dict[str,Any]:
-        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,include_attributes=body.include_attributes)
+        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,include_attributes=body.include_attributes,ignore_case=body.ignore_case)
 
     @router.post('/projects/{project_id}/replacements/apply')
     def replacement_apply(project_id:ProjectId,body:s.ReplacementApply,actor:Actor)->s.ProjectResponse:
-        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,body.match_ids,body.include_attributes)
+        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,body.match_ids,body.include_attributes,body.ignore_case)
 
     @router.post('/projects/{project_id}/replacements/undo')
     def undo_replacement(project_id:ProjectId,body:s.Versioned,actor:Actor)->s.ProjectResponse:
@@ -578,6 +578,10 @@ def create_app(settings=None):
     @router.put('/projects/{project_id}/docs/{doc_id}/route')
     def article_route(project_id:ProjectId,doc_id:DocId,body:s.ArticleRoute,actor:Actor)->s.ProjectResponse:
         return service.mutate(actor,project_id,body.expected_revision,'route',{'doc_id':doc_id,'slug':body.slug})
+
+    @router.put('/projects/{project_id}/docs/{doc_id}/title')
+    def article_title(project_id:ProjectId,doc_id:DocId,body:s.ArticleTitle,actor:Actor)->s.ProjectResponse:
+        return service.mutate(actor,project_id,body.expected_revision,'title',{'doc_id':doc_id,'title':body.title,'sidebar_label':body.sidebar_label})
 
     @router.put('/projects/{project_id}/modules')
     def modules(project_id:ProjectId,body:s.Modules,actor:Actor)->s.ProjectResponse:

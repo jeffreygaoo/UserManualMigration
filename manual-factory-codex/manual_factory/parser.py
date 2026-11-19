@@ -39,6 +39,39 @@ def serialize_doc(doc):
     return "---\n" + raw.strip() + "\n---\n\n" + doc["body"]
 
 
+def _replace_scalar(raw, key, value):
+    line = f"{key}: {json.dumps(value, ensure_ascii=False)}"
+    pattern = r"^" + re.escape(key) + r":[^\n]*$"
+    return re.sub(pattern, lambda _: line, raw, flags=re.M) if re.search(pattern, raw, flags=re.M) else raw + "\n" + line
+
+
+def update_document_title(content, title, sidebar_label):
+    """Rewrite only top-level front-matter title/sidebar_label of a document.
+
+    sidebar_label=None removes the field so the sidebar falls back to title;
+    a non-empty string sets an explicit label. The body and unrelated YAML fields,
+    including their original formatting and byte-level spacing, are preserved
+    verbatim by splicing the header in place instead of re-serializing.
+    """
+    match = re.match(r"\A---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)", content)
+    if not match:
+        # No front matter yet: create the minimal header and keep the body as-is.
+        meta = {"_raw": "", "title": title}
+        if sidebar_label is not None:
+            meta["sidebar_label"] = sidebar_label
+        return serialize_doc(dict(meta=meta, body=content))
+    raw = match[1]
+    for field in ("title", "sidebar_label"):
+        if len(re.findall(rf"^{field}:[^\n]*$", raw, flags=re.M)) > 1:
+            raise FactoryError("FRONTMATTER_INVALID", f"Duplicate {field} field cannot be safely updated")
+    raw = _replace_scalar(raw, "title", title)
+    if sidebar_label is None:
+        raw = re.sub(r"^sidebar_label:[^\n]*(?:\r?\n|$)", "", raw, flags=re.M)
+    else:
+        raw = _replace_scalar(raw, "sidebar_label", sidebar_label)
+    return content[:match.start(1)] + raw + content[match.end(1):]
+
+
 def without_code(text):
     return re.sub(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$|`+[^`\n]*`+", "", text)
 
