@@ -36,9 +36,9 @@ class TimingMiddleware:
 
     async def __call__(self,scope,receive,send):
         path=scope.get('path','');method=scope.get('method','')
-        match=re.fullmatch(r'/api/v1/projects/prj_[0-9a-f]{32}/(assets/upload|images/image_[0-9a-f]{32}|docs/(?:doc|new)_[0-9a-f]{32})',path)
+        match=re.fullmatch(r'/api/v1/projects/prj_[0-9a-f]{32}/(ops|tree|assets/upload|images/image_[0-9a-f]{32}|docs/(?:doc|new)_[0-9a-f]{32})',path)
         kind=match.group(1) if match else ''
-        route='image_upload' if kind=='assets/upload' and method=='POST' else 'image_preview' if kind.startswith('images/') and method=='GET' else 'article_save' if kind.startswith('docs/') and method=='PUT' else None
+        route='chapter_ops' if kind=='ops' and method=='POST' else 'chapter_tree' if kind=='tree' and method=='GET' else 'article_read' if kind.startswith('docs/') and method=='GET' else 'image_upload' if kind=='assets/upload' and method=='POST' else 'image_preview' if kind.startswith('images/') and method=='GET' else 'article_save' if kind.startswith('docs/') and method=='PUT' else None
         if scope['type']!='http' or route is None:
             return await self.app(scope,receive,send)
         record=dict(event='request_performance',request_id=uuid.uuid4().hex,route=route,method=method,status=500,received_bytes=0,sent_bytes=0,stages_ms={})

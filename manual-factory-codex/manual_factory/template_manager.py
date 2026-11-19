@@ -48,10 +48,17 @@ def validate_settings(settings):
 def build(settings,base_data=None):
     validate_settings(settings)
     base=base_data if base_data is not None else load_template()[1];doc=Document(io.BytesIO(base))
-    page=settings['page'];section=doc.sections[0]
-    section.orientation=WD_ORIENT.LANDSCAPE if page['width']>page['height'] else WD_ORIENT.PORTRAIT
-    section.page_width=Cm(page['width']);section.page_height=Cm(page['height'])
-    for key in ('top','bottom','left','right'):setattr(section,key+'_margin',Cm(page[key]))
+    if 'Factory Native TOC' not in doc.styles:doc=Document(io.BytesIO(load_template()[1]))
+    page=settings['page']
+    for section in doc.sections:
+        section.orientation=WD_ORIENT.LANDSCAPE if page['width']>page['height'] else WD_ORIENT.PORTRAIT
+        section.page_width=Cm(page['width']);section.page_height=Cm(page['height'])
+        for key in ('top','bottom','left','right'):setattr(section,key+'_margin',Cm(page[key]))
+    from docx.enum.text import WD_TAB_ALIGNMENT,WD_TAB_LEADER
+    for level in range(1,4):
+        style=doc.styles['TOC '+str(level)]
+        style.paragraph_format.tab_stops.clear_all()
+        style.paragraph_format.tab_stops.add_tab_stop(Cm(page['width']-page['left']-page['right']),WD_TAB_ALIGNMENT.RIGHT,WD_TAB_LEADER.DOTS)
     for name,values in settings['styles'].items():
         style=doc.styles[name];style.font.name=values['latin_font'];style.font.size=Pt(values['size'])
         style.font.bold=values['bold'];style.font.color.rgb=RGBColor.from_string(values['color'])
@@ -117,21 +124,62 @@ class TemplateManager:
 
     def list(self,actor):
         result=[]
-        # Keep immutable storage identities for frozen deliveries. The public
-        # built-in series restarts at version 1 using the former v3 bytes.
+        # Only the current built-in is selectable; frozen editions stay on disk.
         for template_id,name in BUILTINS:
             identity,data=self.resolve(template_id)
             result.append(dict(id=identity['id'],identity=identity,name=name,family='builtin' if template_id==CURRENT else 'builtin-operation',version=1,
                 builtin=True,active=True,settings=describe(data),parent_id=None,created_at=None))
         with self.db.read() as con:
-            for row in con.execute('SELECT * FROM word_template_versions ORDER BY created_at,id'):
+            for row in con.execute('SELECT * FROM word_template_versions WHERE id NOT IN (SELECT template_id FROM word_template_deletions) ORDER BY created_at,id'):
                 item={k:row[k] for k in ('id','family','version','name','parent_id','created_at','created_by','active')}
                 item.update(builtin=False,active=bool(row['active']),settings=json.loads(row['settings']),identity=dict(id=row['id'],sha256=row['sha256'],renderer_version=3))
                 result.append(item)
+            projects=[dict(r) for r in con.execute("SELECT id,name,config FROM projects WHERE status!='deleted'")]
+            for item in result:
+                linked=[dict(id=p['id'],name=p['name']) for p in projects if json.loads(p['config']).get('word_template',{}).get('id')==item['id']]
+                item['usage_count']=len(linked);item['projects']=linked if actor.role=='admin' else []
         return dict(templates=result,default_id=CURRENT,can_manage=actor.role=='admin')
+
+    def selectable(self,template_id,con):
+        if template_id.startswith('manual-') and template_id not in SELECTABLE:raise FactoryError('WORD_TEMPLATE_ARCHIVED','历史内置模板不可供新选择，请使用当前内置用户手册')
+        if con.execute('SELECT 1 FROM word_template_deletions WHERE template_id=?',(template_id,)).fetchone():raise FactoryError('WORD_TEMPLATE_DELETED','模板已删除，历史交付仍保留')
+
+    def visible(self,template_id):
+        with self.db.read() as con:
+            if con.execute('SELECT 1 FROM word_template_deletions WHERE template_id=?',(template_id,)).fetchone():raise FactoryError('NOT_FOUND','Template removed from management; archived deliveries retained')
+
+    def deletion_preview(self,actor,template_id,scope='version',con=None):
+        self.service.require_role(actor,'admin')
+        if scope not in ('version','family'):raise FactoryError('INPUT_INVALID','Unknown deletion scope')
+        if con is None:
+            with self.db.read(snapshot=True) as db:return self.deletion_preview(actor,template_id,scope,db)
+        if template_id.startswith('manual-'):raise FactoryError('WORD_TEMPLATE_INVALID','内置模板不能删除')
+        row=con.execute('SELECT * FROM word_template_versions WHERE id=?',(template_id,)).fetchone()
+        if not row:raise FactoryError('NOT_FOUND','Template not found')
+        self.selectable(template_id,con)
+        rows=list(con.execute('SELECT id,name,version FROM word_template_versions WHERE family=? AND id NOT IN (SELECT template_id FROM word_template_deletions)',(row['family'],))) if scope=='family' else [row]
+        ids=sorted(r['id'] for r in rows)
+        projects=[dict(id=r['id'],name=r['name']) for r in con.execute("SELECT id,name,config FROM projects WHERE status!='deleted'") if json.loads(r['config']).get('word_template',{}).get('id') in ids]
+        confirmation=row['name']
+        token=digest(canonical(dict(ids=ids,projects=projects,scope=scope,confirmation=confirmation)))
+        return dict(template_id=template_id,scope=scope,version_count=len(ids),projects=projects,can_delete=not projects,confirmation=confirmation,plan_token=token,ids=ids,history_preserved=True)
+
+    def delete(self,actor,template_id,values):
+        with self.db.transaction() as con:
+            plan=self.deletion_preview(actor,template_id,values['scope'],con)
+            if values['plan_token']!=plan['plan_token']:raise FactoryError('DELETE_CHANGED','模板或项目引用已变化，请重新确认')
+            if values['confirmation'].strip()!=plan['confirmation'].strip():raise FactoryError('DELETE_CONFIRMATION','请输入模板名称确认删除')
+            if not plan['can_delete']:raise FactoryError('WORD_TEMPLATE_IN_USE','仍有项目使用此模板，请先切换关联项目的模板')
+            for tid in plan['ids']:
+                con.execute('INSERT INTO word_template_deletions VALUES(?,?,?)',(tid,actor.id,now()))
+                con.execute('UPDATE word_template_versions SET active=0 WHERE id=?',(tid,))
+                audit(con,actor.id,None,'word_template.delete',tid)
+        return dict(deleted=True,deleted_count=len(plan['ids']),history_preserved=True)
 
     def create(self,actor,values):
         self.service.require_role(actor,'admin')
+        if values.get('parent_id'):
+            with self.db.read() as con:self.selectable(values['parent_id'],con)
         settings=values['settings']
         if values.get('data_base64'):
             if settings is not None:raise FactoryError('WORD_TEMPLATE_INVALID','Choose upload or edited settings')
@@ -148,6 +196,7 @@ class TemplateManager:
             with self.db.transaction() as con:
                 parent=values.get('parent_id');family=identifier('wf');version=1
                 if parent:
+                    self.selectable(parent,con)
                     if parent.startswith('manual-') and parent not in SELECTABLE:
                         raise FactoryError('WORD_TEMPLATE_ARCHIVED','This historical built-in template is no longer selectable')
                     self.resolve(parent,con)
@@ -163,6 +212,7 @@ class TemplateManager:
     def availability(self,actor,template_id,active):
         self.service.require_role(actor,'admin')
         with self.db.transaction() as con:
+            self.selectable(template_id,con)
             self.resolve(template_id,con)
             if template_id.startswith('manual-'):raise FactoryError('WORD_TEMPLATE_INVALID','Built-in templates are retained')
             con.execute('UPDATE word_template_versions SET active=? WHERE id=?',(int(active),template_id))
@@ -170,6 +220,7 @@ class TemplateManager:
         return {'active':active}
 
     def sample(self,actor,template_id):
+        self.visible(template_id)
         from pathlib import Path
         import tempfile
         from PIL import Image,ImageDraw
@@ -182,6 +233,10 @@ class TemplateManager:
         stream=io.BytesIO();image.save(stream,format='PNG')
         chapters=[dict(id='sample1',title='开始使用',slug='/start',file='docs/start.md',module='guide',body='first'),
                   dict(id='sample2',title='常见问题',slug='/faq',file='docs/faq.md',module='faq',body='second')]
+        sample_files={'static/img/template-sample.png':stream.getvalue()}
+        if 'Factory Native TOC' in Document(io.BytesIO(data)).styles:
+            chapters[0]['file']='docs/guide/index.md';chapters[1]['file']='docs/guide/advanced/faq.md'
+            sample_files.update({'docs/guide/_category_.json':canonical({'label':'开始使用'}),'docs/guide/advanced/_category_.json':canonical({'label':'进阶操作'})})
         for chapter in chapters:chapter['sha256']=digest(chapter['body'].encode())
         html={'first':'<h2>准备工作</h2><p>打开项目手册，确认平台名称与适用版本。本样例展示正文、标题、列表、表格、代码和截图样式。</p><h3>编辑与保存</h3><ol><li>选择需要编辑的文章。</li><li>修改正文，检查图片及链接。</li><li>保存后生成交付文件。</li></ol><table><thead><tr><th>内容</th><th>说明</th></tr></thead><tbody><tr><td>项目名称</td><td>用于识别本次交付手册</td></tr><tr><td>手册版本</td><td>保存本次发布的版本信息</td></tr></tbody></table><pre><code>project: manual-demo\nversion: 1.0</code></pre><p><img src="/img/template-sample.png" alt="手册制作流程" /></p>',
               'second':'<h2>如何修改模板</h2><p>在模板管理中调整样式，保存为新版本，再为项目选择该版本。已有交付文件保持原样。</p><h3>检查字体与页面</h3><p>请在生成的样例中核对中文字体、标题层级、页面边距和图片尺寸。</p>'}
@@ -191,7 +246,7 @@ class TemplateManager:
             work=self.service.settings.storage/'work';work.mkdir(exist_ok=True)
             with tempfile.TemporaryDirectory(dir=work,prefix='template-sample-') as tmp:
                 target=Path(tmp)/'sample.docx'
-                render_word(revision,{'static/img/template-sample.png':stream.getvalue()},target,lambda body:{'html':html[body],'diagnostics':[]},data)
+                render_word(revision,sample_files,target,lambda body:{'html':html[body],'diagnostics':[]},data)
                 return target.read_bytes()
 
 

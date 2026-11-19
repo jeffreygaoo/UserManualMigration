@@ -1,0 +1,7 @@
+.download-feedback{display:inline-flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:350px;vertical-align:middle}
+.download-status,.download-error{font-size:12px;line-height:1.5;text-align:right;white-space:normal}
+.download-status{color:#60766c}.download-error{color:#a24235}
+.download-feedback .button{white-space:nowrap}.download-spinner{animation:download-spin 1s linear infinite}
+.artifact>.download-feedback{margin-left:auto}.artifact .download-feedback .button{margin-left:0}
+@keyframes download-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.download-spinner{animation:none}}

@@ -1,8 +1,13 @@
+import {treeFromMove,type NavigationResult} from './navigationResult';
+import NavigationTree from './NavigationTree';
+import ManageNavigation from './ManageNavigation';
+import MoveArticle from './MoveArticle';
+import ArticleTitleDialog from './ArticleTitleDialog';
 import ExternalLinks, {type LinkHit} from './ExternalLinks';
 import PlatformSettings from './PlatformSettings';
 import ArticleSearch from './ArticleSearch';
 import ImagePreview from './ImagePreview';
-import WordTemplates from './WordTemplates';
+import ProjectTemplatePicker from './ProjectTemplatePicker';
 import AIWriting, { type AIStatus, type AIResult } from './AIWriting';
 import ScopeTree from './ScopeTree';
 import BatchReplace from './BatchReplace';
@@ -10,31 +15,36 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ChapterComparison from './ChapterComparison';
 import ChangeSummary from './ChangeSummary';
 import DeliveryPanel from './DeliveryPanel';
-import { ArrowLeft, ArrowDown, ArrowUp, Check, ChevronRight, Code, Copy, Eye, FileText, Image as ImageIcon, Plus, RotateCcw, Save, Search, Settings2, Trash2, Download, GripVertical } from 'lucide-react';
+import { ArrowLeft, ArrowDown, ArrowUp, Check, ChevronRight, Code, Copy, Eye, FileText, Image as ImageIcon, ListTree, Plus, RotateCcw, Save, Search, Settings2, Trash2, Download, GripVertical } from 'lucide-react';
 import { Api, ApiError } from './api';
 import { isComplex, labelModule, resourceFor, safeHtml, splitContent, stateNames } from './content';
-import type { Chapter, DocumentData, ImageAsset, Manifest, Operation, Project, Tree, UploadedImage } from './types';
+import type { Chapter, DocumentData, ImageAsset, Manifest, NavigationNode, Operation, Project, Tree, UploadedImage } from './types';
 import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal } from './ui';
 import RichEditor from './RichEditor';
 import StandardPreview from './StandardPreview';
 import Images from './Images';
 import Exports from './Exports';
-export default function Editor({ api, projectId, onBack }: {
+import {newDocumentId} from './identifiers';
+import { useArticleSave } from './useArticleSave';
+import { SaveStatusTop, SaveFailureBanner, SaveConflictPanel, formatSaveTime } from './SaveStatus';
+export default function Editor({ api, projectId, onBack, onManageTemplates, onManageAI }: {
     api: Api;
     projectId: string;
     onBack: () => void;
+    onManageTemplates: () => void;
+    onManageAI: () => void;
 }) {
     const [project, setProject] = useState<Project | null>(null), [tree, setTree] = useState<Tree | null>(null), [manifest, setManifest] = useState<Pick<Manifest,'id'|'base_url'|'package'> | null>(null), [catalog, setCatalog] = useState<ImageAsset[]>([]);
     const [selected, setSelected] = useState<Chapter | null>(null), [data, setData] = useState<DocumentData | null>(null), [raw, setRaw] = useState(''), [loading, setLoading] = useState(true), [docLoading, setDocLoading] = useState(false), [error, setError] = useState('');
-    const [dirty, setDirty] = useState(false), [status, setStatus] = useState('已保存'), [pending, setPending] = useState(false), [mode, setMode] = useState('edit'), [sourceEnabled, setSourceEnabled] = useState(false), [editFormat,setEditFormat] = useState<'visual'|'source'>('visual'), [query, setQuery] = useState(''), [filter, setFilter] = useState('all');
+    const [status, setStatus] = useState('已保存'), [pending, setPending] = useState(false), [mode, setMode] = useState('edit'), [sourceEnabled, setSourceEnabled] = useState(false), [editFormat,setEditFormat] = useState<'visual'|'source'>('visual'), [query, setQuery] = useState(''), [filter, setFilter] = useState('all');
     const [returnLink,setReturnLink]=useState<LinkHit|null>(null);
-    const [dialog, setDialog] = useState(''), [excluded, setExcluded] = useState<string[]>([]), [newTitle, setNewTitle] = useState(''), [newModule, setNewModule] = useState(''), [images, setImages] = useState<Record<string, string>>({});
-    const projectRef = useRef<Project | null>(null), rawRef = useRef(''), savedRef = useRef(''), selectedRef = useRef<Chapter | null>(null), savePromise = useRef<Promise<boolean> | null>(null), conflicted = useRef(false), alive = useRef(true), mutation = useRef(false), loadEpoch = useRef(0), cache = useRef<Record<string, {
+    const [dialog, setDialog] = useState(''), [excluded, setExcluded] = useState<string[]>([]), [newTitle, setNewTitle] = useState(''), [newModule, setNewModule] = useState(''), [newParent,setNewParent]=useState(''), [images, setImages] = useState<Record<string, string>>({}), [navBusy,setNavBusy]=useState(false);
+    const projectRef = useRef<Project | null>(null), rawRef = useRef(''), selectedRef = useRef<Chapter | null>(null), alive = useRef(true), mutation = useRef(false), loadEpoch = useRef(0), cache = useRef<Record<string, {
         checksum: string;
         url: string;
     }>>({});
     const articleBodyRef=useRef<HTMLDivElement>(null);
-    const [highQuality,setHighQuality]=useState(false),[bodyImage,setBodyImage]=useState<{asset:ImageAsset;standard:boolean}|null>(null);
+    const [highQuality,setHighQuality]=useState(false),[bodyImage,setBodyImage]=useState<{asset:ImageAsset;standard:boolean;replace?:(url:string)=>void}|null>(null);
     const [collapsedModules,setCollapsedModules]=useState<Set<string>>(()=>new Set());
     const selectedModule=tree?.modules.find(m=>m.documents.some(c=>c.id===selected?.id))?.name;
     useEffect(()=>{if(selectedModule!==undefined)setCollapsedModules(previous=>{if(!previous.has(selectedModule))return previous;const next=new Set(previous);next.delete(selectedModule);return next;});},[selected?.id,selectedModule]);
@@ -48,9 +58,19 @@ export default function Editor({ api, projectId, onBack }: {
     const selectExistingImage=async(asset:ImageAsset)=>{
         try{const result=await api.send<UploadedImage>(`/projects/${projectId}/assets/reference`,'POST',{expected_revision:projectRef.current!.edit_version,doc_id:selectedRef.current!.id,image_id:asset.id});const resolve=picker.current;picker.current=null;setDialog('');resolve?.(result);}catch(e){setError((e as Error).message);cancelPicker();setDialog('');}
     };
-    const openBodyImage=(resource:string,standard=false)=>{const asset=catalog.find(a=>a.resource===resource);if(asset)setBodyImage({asset,standard});else setError('当前项目中找不到这张图片。');};
+    const openBodyImage=(resource:string,standard=false,replace?:(url:string)=>void)=>{const asset=catalog.find(a=>a.resource===resource);if(asset)setBodyImage({asset,standard,replace});else setError('当前项目中找不到这张图片。');};
     const applyProject = (p: Project) => { projectRef.current = p; setProject(p); };
     const writable = !!project?.can_write && project.status !== 'archived';
+    const [compare, setCompare] = useState<{ local: string; server: string } | null>(null);
+    // Unified save controller: one state machine for autosave, manual save and navigation flushes.
+    const saveCtl = useArticleSave({
+        api, projectId,
+        getRevision: () => projectRef.current?.edit_version ?? 0,
+        getWritable: () => !!projectRef.current?.can_write && projectRef.current.status !== 'archived',
+        onProjectSaved: applyProject,
+        afterSave: afterSaveRefresh,
+    });
+    const save = saveCtl.save, flush = saveCtl.flush, dirty = saveCtl.dirty;
     useEffect(() => {
         alive.current=true;let valid=true;
         const metadata=api.get<Project>(`/projects/${projectId}`).then(async p=>{
@@ -67,8 +87,21 @@ export default function Editor({ api, projectId, onBack }: {
         }).catch(e=>{if(valid)setError(e.message);}).finally(()=>{if(valid)setLoading(false);});
         return()=>{valid=false;alive.current=false;picker.current?.(null);picker.current=null;Object.values(cache.current).forEach(v=>URL.revokeObjectURL(v.url));};
     },[api,projectId]);
+    async function afterSaveRefresh(docId: string) {
+        const [t, d] = await Promise.all([api.get<Tree>(`/projects/${projectId}/tree`), api.get<DocumentData>(`/projects/${projectId}/docs/${docId}`)]);
+        if (!alive.current)
+            return;
+        setTree(t);
+        setData(d);
+        const chapter = t.modules.flatMap(m => m.documents).find(x => x.id === docId);
+        if (chapter) {
+            selectedRef.current = chapter;
+            setSelected(chapter);
+        }
+    }
     async function loadChapter(chapter: Chapter) {
         const epoch = ++loadEpoch.current;
+        saveCtl.beginLoad(chapter.id);
         setDocLoading(true);
         setError('');
         try {
@@ -80,12 +113,10 @@ export default function Editor({ api, projectId, onBack }: {
             setData(d);
             const text = d.draft_content ?? d.final_content ?? '';
             rawRef.current = text;
-            savedRef.current = text;
             setRaw(text);
-            setDirty(false);
-            conflicted.current = false;
+            saveCtl.loaded(chapter.id, text, d.last_saved_at ?? null);
             setSourceEnabled(false);setEditFormat('visual');
-            setStatus('已保存');
+            setStatus('');
         }
         catch (e) {
             setError((e as Error).message);
@@ -95,62 +126,7 @@ export default function Editor({ api, projectId, onBack }: {
                 setDocLoading(false);
         }
     }
-    const changeRaw = (value: string) => { rawRef.current = value; setRaw(value); setDirty(value !== savedRef.current); if (!conflicted.current)
-        setStatus(value === savedRef.current ? '已保存' : '等待保存'); };
-    const save = useCallback(async (): Promise<boolean> => {
-        if (savePromise.current)
-            return savePromise.current;
-        const p = projectRef.current, c = selectedRef.current;
-        if (!p || !c || rawRef.current === savedRef.current)
-            return true;
-        if (conflicted.current || !p.can_write || p.status === 'archived')
-            return false;
-        const snapshot = rawRef.current;
-        setStatus('保存中…');
-        const task = (async () => {
-            try {
-                const updated = await api.send<Project>(`/projects/${projectId}/docs/${c.id}`, 'PUT', { expected_revision: p.edit_version, content: snapshot });
-                if (!alive.current)
-                    return true;
-                applyProject(updated);
-                savedRef.current = snapshot;
-                setDirty(rawRef.current !== snapshot);
-                setStatus(rawRef.current === snapshot ? '已自动保存' : '等待保存');
-                const [t, d] = await Promise.all([api.get<Tree>(`/projects/${projectId}/tree`), api.get<DocumentData>(`/projects/${projectId}/docs/${c.id}`)]);
-                if (alive.current) {
-                    setTree(t);
-                    setData(d);
-                    const chapter = t.modules.flatMap(m => m.documents).find(x => x.id === c.id);
-                    if (chapter) {
-                        selectedRef.current = chapter;
-                        setSelected(chapter);
-                    }
-                }
-                return true;
-            }
-            catch (e) {
-                const problem = e as ApiError;
-                if (alive.current) {
-                    setError(problem.message);
-                    setStatus(problem.code === 'REVISION_CONFLICT' ? '保存冲突' : '保存失败');
-                }
-                conflicted.current = true;
-                return false;
-            }
-            finally {
-                savePromise.current = null;
-            }
-        })();
-        savePromise.current = task;
-        return task;
-    }, [api, projectId]);
-    async function flush() { if (!await save())
-        return false; if (rawRef.current !== savedRef.current)
-        return save(); return true; }
-    useEffect(() => { if (!dirty || !writable || pending || conflicted.current)
-        return; const timer = setTimeout(() => void save(), 1800); return () => clearTimeout(timer); }, [raw, dirty, writable, pending, save]);
-    useEffect(() => { if (!dirty)
-        return; const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; }; window.onbeforeunload = handler; return () => { window.onbeforeunload = null; }; }, [dirty]);
+    const changeRaw = (value: string) => { rawRef.current = value; setRaw(value); saveCtl.setLocal(value); };
     useEffect(() => {
         if (!selected || !manifest)
             return;
@@ -167,11 +143,17 @@ export default function Editor({ api, projectId, onBack }: {
             setImages(Object.fromEntries(Object.entries(cache.current).map(([k, v]) => [k, v.url]))); }).catch(() => { });
         return () => { valid = false; };
     }, [api, projectId, selected?.id, catalog, manifest, highQuality, raw.includes('![') ? raw : !!raw]);
+    // Navigation flush: on failure the user may explicitly abandon unsaved edits (with confirmation).
+    async function guardedFlush(): Promise<boolean> {
+        if (await flush())
+            return true;
+        return confirm('保存失败或存在冲突，修改仍保留在本页。选择“确定”将放弃这些修改并继续，选择“取消”留在当前页面。');
+    }
     async function choose(c: Chapter) { if (mutation.current || c.id === selectedRef.current?.id)
-        return; if (!await flush())
+        return; if (!await guardedFlush())
         return; await loadChapter(c); }
     async function locateExternalLink(hit:LinkHit) {
-        if(!await flush())return;
+        if(!await guardedFlush())return;
         const chapter=all.find(c=>c.id===hit.doc_id);if(!chapter)return;
         setReturnLink(hit);setDialog('');await loadChapter(chapter);setMode('edit');setEditFormat('source');
         requestAnimationFrame(()=>requestAnimationFrame(()=>{const area=articleBodyRef.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="章节源码"]');if(!area)return;const start=Array.from(area.value).slice(0,hit.offset).join('').length,end=Array.from(area.value).slice(0,hit.end_offset).join('').length;area.focus();area.setSelectionRange(start,end);area.scrollTop=Math.max(0,(area.value.slice(0,start).split('\n').length-4)*(parseFloat(getComputedStyle(area).lineHeight)||20));}));
@@ -182,7 +164,7 @@ export default function Editor({ api, projectId, onBack }: {
         catch(e){setError((e as Error).message);}finally{setPending(false);}
     }
     async function refresh() { const [p, t, a] = await Promise.all([api.get<Project>(`/projects/${projectId}`), api.get<Tree>(`/projects/${projectId}/tree`), api.get<ImageAsset[]>(`/projects/${projectId}/assets/catalog`)]); applyProject(p); setTree(t); setCatalog(a); return t; }
-    async function mutate(operation: (version: number) => Promise<unknown>, reloadDoc = false) {
+    async function mutate(operation: (version: number) => Promise<unknown>, reloadDoc = false, chapterStatus = false) {
         if (mutation.current)
             return false;
         mutation.current = true;
@@ -191,16 +173,28 @@ export default function Editor({ api, projectId, onBack }: {
         try {
             if (!await flush())
                 return false;
-            await operation(projectRef.current!.edit_version);
-            const t = await refresh();
+            if(chapterStatus)setStatus('正在提交章节操作…');
+            const updated=await operation(projectRef.current!.edit_version);
+            let t:Tree;
+            if(chapterStatus){
+                setStatus('正在更新目录…');
+                t=await api.get<Tree>(`/projects/${projectId}/tree`);
+                if(t.edit_version===(updated as Project).edit_version){applyProject(updated as Project);setTree(t);}
+                else t=await refresh();
+            }else t=await refresh();
             if (reloadDoc && selectedRef.current) {
                 const c = t.modules.flatMap(m => m.documents).find(c => c.id === selectedRef.current!.id);
-                if (c)
-                    await loadChapter(c);
+                if (c){
+                    if(chapterStatus&&c.state==='removed'){
+                        ++loadEpoch.current;setDocLoading(false);selectedRef.current=c;setSelected(c);setData(d=>d?{...d,removed:true,final_content:null,edit_version:t.edit_version}:d);
+                    }else{if(chapterStatus)setStatus('正在读取章节…');await loadChapter(c);}
+                }
             }
+            if(chapterStatus)setStatus('已保存 · 章节操作完成');
             return true;
         }
         catch (e) {
+            if(chapterStatus)setStatus('章节操作未完成');
             setError((e as Error).message);
             return false;
         }
@@ -209,15 +203,59 @@ export default function Editor({ api, projectId, onBack }: {
             setPending(false);
         }
     }
-    const ops = (operations: Operation[], reloadDoc = false) => mutate(version => api.send(`/projects/${projectId}/ops`, 'POST', { expected_revision: version, operations }), reloadDoc);
-    async function restore() { if (!selected || !confirm(selected.id.startsWith('new_')?'重新纳入这篇项目新增章节？':'恢复标准内容将替换这篇章节的项目改写。确认继续？'))
-        return; await ops([{ op: 'RESTORE', doc_id: selected.id }], true); }
-    async function remove() { if (!selected || !confirm('将此章节从项目交付范围移除？可以查看基线并恢复标准章节。'))
-        return; await ops([{ op: 'REMOVE', doc_id: selected.id }], true); }
-    async function reorder(c: Chapter, delta: number) { if (!tree)
+    const ops = (operations: Operation[], reloadDoc = false) => mutate(version => api.send(`/projects/${projectId}/ops`, 'POST', { expected_revision: version, operations }), reloadDoc, operations.length>0&&operations.every(op=>op.op==='REMOVE'||op.op==='RESTORE'));
+    function subtreeCount(){const node=tree?.navigation?.find(n=>n.doc_id===selected?.id);if(!node)return 1;const ids=new Set([node.id]);for(let i=0;i<9;i++)for(const n of tree!.navigation!)if(n.parent_id&&ids.has(n.parent_id))ids.add(n.id);return ids.size;}
+    async function restore() {
+        if(!selected)return;
+        if(selected.state!=='removed'){
+            if(!data?.baseline_content||!confirm('恢复标准内容将替换当前文章的项目改写，目录位置保留。确认继续？'))return;
+            await ops([{op:'RESTORE',doc_id:selected.id}],true);return;
+        }
+        if(!confirm('重新纳入此章节及该次一同移出的下级章节？此前单独排除的文章仍保持排除。'))return;
+        await ops([{op:'RESTORE',doc_id:selected.id}],true);
+    }
+    async function remove() {if(!selected)return;const count=subtreeCount();if(!confirm(`将此章节${count>1?'及其 '+(count-1)+' 个下级节点':''}移出交付范围？正文和图片保留。`))return;await ops([{op:'REMOVE',doc_id:selected.id}],true);}
+    async function refreshStructure(result?:NavigationResult){
+        const [p,t]=await Promise.all([api.get<Project>(`/projects/${projectId}`),result&&tree?Promise.resolve(treeFromMove(tree,result)):api.get<Tree>(`/projects/${projectId}/tree`)]);
+        // A concurrent writer may have advanced the project beyond the move reply.
+        if(p.edit_version!==t.edit_version){await refreshStructure();return;}
+        applyProject(p);setTree(t);
+        const current=t.modules.flatMap(m=>m.documents).find(c=>c.id===selectedRef.current?.id);if(current){setSelected(current);selectedRef.current=current;}
+    }
+    // After a server-side title rename, adopt the new front matter locally so the next
+    // autosave cannot resurrect the old title; keep the current mode, cursor and body edits.
+    async function syncTitleContent(){
+        const c=selectedRef.current;if(!c)return;
+        const d=await api.get<DocumentData>(`/projects/${projectId}/docs/${c.id}`);
+        if(!alive.current||selectedRef.current?.id!==c.id)return;
+        const text=d.draft_content??d.final_content??'';
+        rawRef.current=text;setRaw(text);saveCtl.loaded(c.id,text,d.last_saved_at??null);setData(d);
+    }
+    async function reorder(c: Chapter, delta: number) {
+        if(tree?.navigation){const node=tree.navigation.find(n=>n.doc_id===c.id);if(!node)return;const siblings=tree.navigation.filter(n=>n.parent_id===node.parent_id&&n.state!=='removed');const index=siblings.findIndex(n=>n.id===node.id),target=siblings[index+delta];if(!target)return;
+            if(mutation.current)return;mutation.current=true;setPending(true);try{if(!await flush())return;const moved=await api.send<NavigationResult>(`/projects/${projectId}/navigation/move`,'POST',{expected_revision:projectRef.current!.edit_version,node_id:node.id,target_parent_id:node.parent_id,placement:delta<0?'before':'after',anchor_id:target.id});await refreshStructure(moved);}catch(e){setError((e as Error).message);}finally{mutation.current=false;setPending(false);}return;
+        }
+        if (!tree)
         return; const siblings = tree.modules.find(m => m.documents.some(d => d.id === c.id))!.documents.filter(d => d.state !== 'removed'); const index = siblings.findIndex(d => d.id === c.id), target = index + delta; if (target < 0 || target >= siblings.length)
         return; [siblings[index], siblings[target]] = [siblings[target], siblings[index]]; await ops(siblings.map((d, i) => ({ op: 'REORDER', doc_id: d.id, position: i + 1 }))); }
-    async function drop(source: string, target: Chapter) { if (!tree || source === target.id)
+    async function dropNode(payload: string, target: NavigationNode, placement: 'before' | 'after') {
+        if (!tree?.navigation)
+            return;
+        const from = payload.startsWith('group:') ? tree.navigation.find(n => n.id === payload.slice(6)) : tree.navigation.find(n => n.doc_id === payload);
+        if (!from || from.id === target.id)
+            return;
+        if (from.parent_id !== target.parent_id) { setError('跨父级拖动已取消：请打开“管理目录”，使用“移动到…”选择目标位置。'); return; }
+        if (mutation.current)
+            return; mutation.current = true; setPending(true);
+        try { if (!await flush())
+            return; const moved=await api.send<NavigationResult>(`/projects/${projectId}/navigation/move`, 'POST', { expected_revision: projectRef.current!.edit_version, node_id: from.id, target_parent_id: target.parent_id, placement, anchor_id: target.id }); await refreshStructure(moved); }
+        catch (e) { setError((e as Error).message); } finally { mutation.current = false; setPending(false); }
+    }
+    async function drop(source: string, target: Chapter) {
+        if(tree?.navigation){const from=tree.navigation.find(n=>n.doc_id===source),to=tree.navigation.find(n=>n.doc_id===target.id);if(!from||!to||from.id===to.id)return;if(from.parent_id!==to.parent_id){setError('跨目录移动请使用“移动到…”选择目标。');return;}
+            if(mutation.current)return;mutation.current=true;setPending(true);try{if(!await flush())return;const moved=await api.send<NavigationResult>(`/projects/${projectId}/navigation/move`,'POST',{expected_revision:projectRef.current!.edit_version,node_id:from.id,target_parent_id:to.parent_id,placement:'before',anchor_id:to.id});await refreshStructure(moved);}catch(e){setError((e as Error).message);}finally{mutation.current=false;setPending(false);}return;
+        }
+        if (!tree || source === target.id)
         return; const siblings = tree.modules.find(m => m.documents.some(d => d.id === target.id))!.documents.filter(d => d.state !== 'removed'); const from = siblings.findIndex(d => d.id === source), to = siblings.findIndex(d => d.id === target.id); if (from < 0)
         return; const [moving] = siblings.splice(from, 1); siblings.splice(to, 0, moving); await ops(siblings.map((d, i) => ({ op: 'REORDER', doc_id: d.id, position: i + 1 }))); }
     async function replaceImage(asset: ImageAsset, file: File) { if (file.size > 10 * 1024 * 1024) {
@@ -239,7 +277,7 @@ export default function Editor({ api, projectId, onBack }: {
         });
         return success ? result : null;
     }
-    async function add(e: React.FormEvent) { e.preventDefault(); const id = 'new_' + crypto.randomUUID().replaceAll('-', ''); const module = newModule || 'custom'; const file = module === '__root__' ? `docs/${id}.md` : `docs/${module}/${id}.md`; const content = `---\ntitle: ${JSON.stringify(newTitle)}\nslug: /custom/${id}\nsidebar_position: 999\n---\n\n## 功能说明\n\n请补充本章节内容。\n`; if (await ops([{ op: 'ADD', doc_id: id, file, content }])) {
+    async function add(e: React.FormEvent) { e.preventDefault(); let id:string; try{id=newDocumentId();}catch(e){setError((e as Error).message);return;} const module = newModule || 'custom'; const file = module === '__root__' ? `docs/${id}.md` : `docs/${module}/${id}.md`; const content = `---\ntitle: ${JSON.stringify(newTitle)}\nslug: /custom/${id}\nsidebar_position: 999\n---\n\n## 功能说明\n\n请补充本章节内容。\n`; if (await ops([{ op: 'ADD', doc_id: id, file, content, parent_node_id:newParent||null }])) {
         setDialog('');
         const t = await api.get<Tree>(`/projects/${projectId}/tree`);
         const c = t.modules.flatMap(m => m.documents).find(c => c.id === id);
@@ -247,7 +285,7 @@ export default function Editor({ api, projectId, onBack }: {
             await loadChapter(c);
     } }
     async function adoptAI(result:AIResult,title:string,module:string){
-        const id=result.doc_id||'new_'+crypto.randomUUID().replaceAll('-','');
+        const id=result.doc_id||newDocumentId();
         const success=await mutate(async version=>{
             if(version!==result.expected_revision)throw new Error('项目已变化，候选内容仍保留。请重新生成后再采用。');
             if(result.doc_id){await api.send(`/projects/${projectId}/docs/${id}`,'PUT',{expected_revision:version,content:result.content});}
@@ -286,6 +324,16 @@ export default function Editor({ api, projectId, onBack }: {
     async function reloadServer() { if (!confirm('重新载入会丢弃当前尚未保存的修改。可先复制修改内容。确认继续？'))
         return; await refresh(); if (selectedRef.current)
         await loadChapter(selectedRef.current); }
+    async function openCompare() {
+        const c = selectedRef.current;
+        if (!c)
+            return;
+        try {
+            const d = await api.get<DocumentData>(`/projects/${projectId}/docs/${c.id}`);
+            setCompare({ local: rawRef.current, server: d.draft_content ?? d.final_content ?? '' });
+        }
+        catch (e) { setError((e as Error).message); }
+    }
     if (loading)
         return <Busy text="正在打开项目工作台…"/>;
     if (!project || !tree)
@@ -295,39 +343,49 @@ export default function Editor({ api, projectId, onBack }: {
         return; if (which === 'modules')
         setExcluded(tree!.modules.flatMap(m => m.documents).filter(c => c.state === 'removed').map(c => c.id)); setDialog(which); };
     return <div className="editor-page"><div className="editor-heading"><div><button className="back-link" onClick={async () => { if (await flush())
-        onBack(); }}><ArrowLeft size={14}/>全部项目</button><h1>{project.name}<Badge tone="green">{project.status === 'archived' ? '已归档' : writable ? '项目草稿' : '只读'}</Badge></h1><p>{manifest?.package?.docusaurus && `Docusaurus ${manifest.package.docusaurus} · `}{visible.length} 篇交付章节 · 修订 {project.edit_version}</p></div><div className="heading-actions"><Button onClick={()=>void openDialog('platform')}>平台配置</Button><Button disabled={pending} onClick={()=>void openDialog('word-templates')}>Word 模板</Button><Button disabled={!writable || pending} onClick={()=>void openDialog('ai-config')}>AI 配置</Button><Button disabled={!writable || pending || !aiStatus?.configured} title={aiStatus?.configured?'按提示词编写新文章':'请先配置 API Key'} onClick={()=>void openDialog('ai-new')}>AI 新增文章</Button><Button disabled={!writable || pending || !aiStatus?.configured} onClick={()=>void openDialog('ai-batch')}>AI 批量改写</Button><Button disabled={!writable || pending} onClick={()=>void openDialog('ai-drafts')}>AI 草稿</Button><Button aria-pressed={highQuality} onClick={()=>setHighQuality(v=>!v)}>{highQuality?'高清图片已开启':'正文高清图片'}</Button><Button disabled={!writable || pending} onClick={() => void openDialog('replace')}>批量替换</Button><Button disabled={pending} onClick={()=>void returnToExternalLinks()}>外部链接</Button><Button onClick={() => void openDialog('images')}><ImageIcon size={16}/>图片资源</Button><Button kind="primary" onClick={() => void openDialog('exports')}><Download size={17}/>检查与导出</Button></div></div>
-    <ErrorBox error={error} onClose={() => setError('')}/>{conflicted.current && <div className="conflict-actions"><Button onClick={() => void navigator.clipboard.writeText(rawRef.current).then(() => setStatus('修改内容已复制'))}><Copy size={15}/>复制我的修改</Button><Button onClick={() => void reloadServer()}>重新载入服务器版本</Button></div>}
+        onBack(); }}><ArrowLeft size={14}/>全部项目</button><h1>{project.name}<Badge tone="green">{project.status === 'archived' ? '已归档' : writable ? '项目草稿' : '只读'}</Badge></h1><p>{manifest?.package?.docusaurus && `Docusaurus ${manifest.package.docusaurus} · `}{visible.length} 篇交付章节 · 修订 {project.edit_version}</p></div><div className="heading-actions"><Button onClick={()=>void openDialog('platform')}>平台配置</Button><Button disabled={pending} onClick={()=>void openDialog('word-templates')}>Word 模板</Button><Button disabled={!writable || pending} onClick={()=>void openDialog('ai-config')}>AI 设置</Button><Button disabled={!writable || pending || !aiStatus?.configured} title={aiStatus?.configured?'按提示词编写新文章':'请联系管理员配置共享AI服务'} onClick={()=>void openDialog('ai-new')}>AI 新增文章</Button><Button disabled={!writable || pending || !aiStatus?.configured} onClick={()=>void openDialog('ai-batch')}>AI 批量改写</Button><Button disabled={!writable || pending} onClick={()=>void openDialog('ai-drafts')}>AI 草稿</Button><Button aria-pressed={highQuality} onClick={()=>setHighQuality(v=>!v)}>{highQuality?'高清图片已开启':'正文高清图片'}</Button><Button disabled={!writable || pending} onClick={() => void openDialog('replace')}>批量替换</Button><Button disabled={pending} onClick={()=>void returnToExternalLinks()}>外部链接</Button><Button onClick={() => void openDialog('images')}><ImageIcon size={16}/>图片资源</Button><Button kind="primary" onClick={() => void openDialog('exports')}><Download size={17}/>检查与导出</Button></div></div>
+    <ErrorBox error={error} onClose={() => setError('')}/><SaveFailureBanner feedback={saveCtl.feedback} disabled={!writable || pending} onRetry={() => void saveCtl.retry()} onCopy={() => void navigator.clipboard.writeText(rawRef.current)}/>{saveCtl.feedback.phase === 'conflict' && <SaveConflictPanel onCompare={() => void openCompare()} onCopy={() => void navigator.clipboard.writeText(rawRef.current)} onLoadLatest={() => void reloadServer()}/>}
     {returnLink&&dialog!=='external-links'&&<div className="link-return-bar" role="region" aria-label="外部链接引用返回"><span>{selected?.id===returnLink.doc_id?`正在查看外部链接引用：${returnLink.title} · 第 ${returnLink.line} 行`:'已保留外部链接列表的位置和操作内容'}</span><Button disabled={pending||docLoading} onClick={()=>void returnToExternalLinks()}><ArrowLeft size={15}/>返回外部链接列表</Button></div>}
-    <div className="workbench"><aside className="document-tree"><div className="pane-heading"><h3>手册目录 <span>{all.length}</span></h3><button disabled={!writable || pending} aria-label="新增章节" onClick={() => { setNewTitle(''); setNewModule(tree.modules.find(m=>m.documents.some(c=>c.id===selected?.id))?.name || tree.modules[0]?.name || 'custom'); void openDialog('add'); }}><Plus size={18}/></button></div><label className="search"><Search size={15}/><input aria-label="搜索章节" placeholder="查找章节" value={query} onChange={e => searchChapters(e.target.value)}/></label><div className="tree-filter"><select aria-label="筛选章节状态" value={filter} onChange={e => {setFilter(e.target.value);setCollapsedModules(new Set());}}><option value="all">全部章节</option><option value="custom">已定制与新增</option><option value="removed">已移除</option></select><button disabled={!writable || pending} onClick={() => void openDialog('modules')}>模块范围</button></div><div className="tree-scroll">{tree.modules.map(module => { const list = module.documents.filter(c => c.title.toLowerCase().includes(query.toLowerCase()) && (filter === 'all' || filter === 'custom' && ['overridden', 'added'].includes(c.state) || filter === 'removed' && c.state === 'removed')); if (!list.length)
+    <div className="workbench"><aside className="document-tree"><div className="pane-heading"><h3>手册目录 <span>{all.length}</span></h3><span style={{display:'flex',gap:4}}><button disabled={!writable || pending || !tree.navigation} aria-label="管理目录" title="调整目录与章节顺序" onClick={() => void openDialog('manage-navigation')}><ListTree size={17}/></button><button disabled={!writable || pending} aria-label="新增章节" onClick={() => { setNewTitle('');setNewParent(''); setNewModule(tree.modules.find(m=>m.documents.some(c=>c.id===selected?.id))?.name || tree.modules[0]?.name || 'custom'); void openDialog('add'); }}><Plus size={18}/></button></span></div><label className="search"><Search size={15}/><input aria-label="搜索章节" placeholder="查找章节" value={query} onChange={e => searchChapters(e.target.value)}/></label><div className="tree-filter"><select aria-label="筛选章节状态" value={filter} onChange={e => {setFilter(e.target.value);setCollapsedModules(new Set());}}><option value="all">全部章节</option><option value="custom">已定制与新增</option><option value="removed">已移除</option></select><button disabled={!writable || pending} onClick={() => void openDialog('modules')}>模块范围</button></div><div className="tree-scroll">{tree.navigation?<NavigationTree nodes={tree.navigation} selected={selected?.id} query={query} filter={filter} canDrag={writable&&!pending} onDropNode={(payload,target,placement)=>void dropNode(payload,target,placement)} onChoose={c=>void choose(c)}/>:tree.modules.map(module => { const list = module.documents.filter(c => c.title.toLowerCase().includes(query.toLowerCase()) && (filter === 'all' || filter === 'custom' && ['overridden', 'added'].includes(c.state) || filter === 'removed' && c.state === 'removed')); if (!list.length)
         return null; return <div className="tree-module" key={module.name}><h4><button type="button" className="tree-module-toggle" aria-expanded={!collapsedModules.has(module.name)} aria-label={`${collapsedModules.has(module.name)?'展开':'收起'}${labelModule(module.name)}`} onClick={()=>toggleModule(module.name)}><ChevronRight size={13} aria-hidden="true" style={{transform:collapsedModules.has(module.name)?undefined:'rotate(90deg)'}}/>{labelModule(module.name)}<span>{list.length}</span></button></h4><div hidden={collapsedModules.has(module.name)}>{list.map(c => <button key={c.id} className={`tree-document ${selected?.id === c.id ? 'active' : ''} ${c.state === 'removed' ? 'removed' : ''}`} draggable={writable && !pending && c.state !== 'removed'} onDragStart={e => e.dataTransfer.setData('text/plain', c.id)} onDragOver={e => { if (writable)
         e.preventDefault(); }} onDrop={e => { e.preventDefault(); if (writable)
-        void drop(e.dataTransfer.getData('text/plain'), c); }} onClick={() => void choose(c)} title={stateNames[c.state]}><FileText size={15}/><span>{c.title}</span>{c.state !== 'inherited' && <i className={'state-dot ' + c.state}/>}<GripVertical size={12} className="drag-grip"/></button>)}</div></div>; })}</div><footer><span className="status-dot"/>基线内容始终保留</footer></aside>
-      <section className="document-center"><div className="document-header"><div className="document-tabs"><button className={mode === 'edit' ? 'active' : ''} onClick={() => setMode('edit')}>编辑内容</button><button className={mode === 'preview' ? 'active' : ''} onClick={() => setMode('preview')}><Eye size={14}/>项目预览</button><button className={mode === 'baseline' ? 'active' : ''} onClick={() => setMode('baseline')}>标准版本</button></div><span className={'save-status ' + (dirty ? 'unsaved' : '')} role="status">{dirty ? <span className="status-dot"/> : <Check size={13}/>}{status}</span></div>
+        void drop(e.dataTransfer.getData('text/plain'), c); }} onClick={() => void choose(c)} title={stateNames[c.state]}><FileText size={15}/><span>{c.sidebar_label || c.title}</span>{c.state !== 'inherited' && <i className={'state-dot ' + c.state}/>}<GripVertical size={12} className="drag-grip"/></button>)}</div></div>; })}</div><footer><span className="status-dot"/>基线内容始终保留</footer></aside>
+      <section className="document-center"><div className="document-header"><div className="document-tabs"><button className={mode === 'edit' ? 'active' : ''} onClick={() => setMode('edit')}>编辑内容</button><button className={mode === 'preview' ? 'active' : ''} onClick={() => setMode('preview')}><Eye size={14}/>项目预览</button><button className={mode === 'baseline' ? 'active' : ''} onClick={() => setMode('baseline')}>标准版本</button></div><SaveStatusTop feedback={saveCtl.feedback} note={status || undefined}/></div>
         {selected&&!docLoading&&<ChapterComparison key={selected.id} api={api} projectId={projectId} docId={selected.id} revision={project.edit_version} dirty={dirty}/>}
         <DeliveryPanel api={api} project={project} onSaved={applyProject} onNavigate={file=>{const chapter=all.find(c=>c.file===file);if(chapter){setMode('edit');void choose(chapter);}else setError('当前目录中找不到此章节，请刷新后重新检查。');}}/>
         <ChangeSummary key={projectId} api={api} projectId={projectId}/>
-        {docLoading ? <Busy text="读取章节…"/> : !selected ? <Empty title="选择一个章节开始编辑"/> : data?.removed ? <Empty title="这篇章节已移出交付范围" action={writable ? <Button onClick={() => void restore()}><RotateCcw size={15}/>{selected.id.startsWith('new_')?'恢复新增章节':'恢复标准章节'}</Button> : undefined}>章节记录仍然保留，可恢复到项目交付范围。</Empty> : <><div className="document-title"><span className="eyebrow">{labelModule(selected.file.split('/')[1] || '概览')}</span><h2>{selected.title}</h2></div><ArticleSearch key={selected.id} root={articleBodyRef} mode={mode+':'+editFormat} content={raw}/>{mode === 'edit' && <div className="edit-format-switch" role="group" aria-label="内容编辑形式"><Button aria-pressed={!complex && editFormat === 'visual'} disabled={complex || pending} onClick={()=>setEditFormat('visual')}>可视化</Button><Button aria-pressed={complex || editFormat === 'source'} disabled={pending} onClick={()=>setEditFormat('source')}>Markdown 源码</Button>{complex && <span>此章节包含扩展语法，使用源码模式。</span>}</div>}<div className="article-search-body" ref={articleBodyRef}>{mode === 'baseline' ? <StandardPreview highQuality={highQuality} onOpenImage={resource=>openBodyImage(resource,true)} api={api} projectId={projectId} text={data?.baseline_content || '该章节为项目新增，没有标准版本。'} file={selected.file} catalog={catalog} baseUrl={manifest?.base_url||'/'}/> : mode === 'preview' ? <><div className="preview-note">{dirty ? '预览包含未保存修改。' : '当前已保存项目内容。'}{complex && ' 自定义组件仅展示静态内容，不执行交互。'}</div><div className="preview-document" onClick={previewClick} onKeyDown={e=>{if(e.key==='Enter'){const link=(e.target as HTMLElement).closest('[data-manual-href]');if(link){e.preventDefault();void navigateLink(link.getAttribute('data-manual-href')||'');}}}} dangerouslySetInnerHTML={{ __html: safeHtml(dirty ? raw : data?.final_content || raw, selected.file, images, manifest?.base_url) }}/></> : complex || editFormat === 'source' ? <div className="source-editor">{complex && <><div className="notice"><Code size={18}/><span>本章包含扩展语法，已保护原始源码。启用源码编辑前请确认熟悉其结构。</span></div><label className="check-line"><input type="checkbox" checked={sourceEnabled} disabled={!writable} onChange={e => setSourceEnabled(e.target.checked)}/>启用受限源码编辑</label></>}<div className="source-input-shell"><div className="source-search-highlights" aria-hidden="true" data-testid="source-search-highlights"/><textarea aria-label="章节源码" spellCheck={false} value={raw} readOnly={!writable || pending || (complex && !sourceEnabled)} onChange={e => changeRaw(e.target.value)}/></div></div> : <RichEditor onPickImage={pickExistingImage} onOpenImage={openBodyImage} onUploadImage={uploadImage} identity={selected.id} value={parts.body} onChange={body => changeRaw(parts.header + body)} editable={writable && !pending} file={selected.file} images={images} baseUrl={manifest?.base_url || '/'}/>}</div></>}
-        <footer className="document-footer"><span>{parts.body.length.toLocaleString()} 字符</span><span>{complex ? '扩展源码保护' : 'Markdown 可视化编辑'} · {writable ? '1.8 秒自动保存' : '当前只读'}</span><Button disabled={!dirty || pending || !writable} onClick={() => void save()}><Save size={14}/>保存</Button></footer>
+        {docLoading ? <Busy text="读取章节…"/> : !selected ? <Empty title="选择一个章节开始编辑"/> : data?.removed ? <Empty title="这篇章节已移出交付范围" action={writable ? <Button onClick={() => void restore()}><RotateCcw size={15}/>{selected.id.startsWith('new_')?'恢复新增章节':'恢复标准章节'}</Button> : undefined}>章节记录仍然保留，可恢复到项目交付范围。</Empty> : <><div className="document-title"><span className="eyebrow">{tree.navigation?.find(n=>n.doc_id===selected.id)?.path.slice(0,-1).join(' / ')||'概览'}</span><h2>{selected.title}</h2></div><ArticleSearch key={selected.id} root={articleBodyRef} mode={mode+':'+editFormat} content={raw}/>{mode === 'edit' && <div className="edit-format-switch" role="group" aria-label="内容编辑形式"><Button aria-pressed={!complex && editFormat === 'visual'} disabled={complex || pending} onClick={()=>setEditFormat('visual')}>可视化</Button><Button aria-pressed={complex || editFormat === 'source'} disabled={pending} onClick={()=>setEditFormat('source')}>Markdown 源码</Button>{complex && <span>此章节包含扩展语法，使用源码模式。</span>}</div>}<div className="article-search-body" ref={articleBodyRef} onCompositionStart={() => saveCtl.setComposing(true)} onCompositionEnd={() => saveCtl.setComposing(false)}>{mode === 'baseline' ? <StandardPreview highQuality={highQuality} onOpenImage={resource=>openBodyImage(resource,true)} api={api} projectId={projectId} text={data?.baseline_content || '该章节为项目新增，没有标准版本。'} file={selected.file} catalog={catalog} baseUrl={manifest?.base_url||'/'}/> : mode === 'preview' ? <><div className="preview-note">{dirty ? '预览包含未保存修改。' : '当前已保存项目内容。'}{complex && ' 自定义组件仅展示静态内容，不执行交互。'}</div><div className="preview-document" onClick={previewClick} onKeyDown={e=>{if(e.key==='Enter'){const link=(e.target as HTMLElement).closest('[data-manual-href]');if(link){e.preventDefault();void navigateLink(link.getAttribute('data-manual-href')||'');}}}} dangerouslySetInnerHTML={{ __html: safeHtml(dirty ? raw : data?.final_content || raw, selected.file, images, manifest?.base_url) }}/></> : complex || editFormat === 'source' ? <div className="source-editor">{complex && <><div className="notice"><Code size={18}/><span>本章包含扩展语法，已保护原始源码。启用源码编辑前请确认熟悉其结构。</span></div><label className="check-line"><input type="checkbox" checked={sourceEnabled} disabled={!writable} onChange={e => setSourceEnabled(e.target.checked)}/>启用受限源码编辑</label></>}<div className="source-input-shell"><div className="source-search-highlights" aria-hidden="true" data-testid="source-search-highlights"/><textarea aria-label="章节源码" spellCheck={false} value={raw} readOnly={!writable || pending || (complex && !sourceEnabled)} onChange={e => changeRaw(e.target.value)}/></div></div> : <RichEditor onPickImage={pickExistingImage} onOpenImage={(resource,replace)=>openBodyImage(resource,false,replace)} onUploadImage={uploadImage} identity={selected.id} value={parts.body} onChange={body => changeRaw(parts.header + body)} editable={writable && !pending} file={selected.file} images={images} baseUrl={manifest?.base_url || '/'}/>}</div></>}
+        <footer className="document-footer"><span>{parts.body.length.toLocaleString()} 字符</span><span>{complex ? '扩展源码保护' : 'Markdown 可视化编辑'} · {writable ? '1.8 秒自动保存' : '当前只读'}</span>{saveCtl.feedback.lastSavedAt && <span className="save-time">最近保存于 {formatSaveTime(saveCtl.feedback.lastSavedAt)}</span>}<Button disabled={!dirty || pending || !writable} onClick={() => void save()}><Save size={14}/>立即保存</Button></footer>
       </section>
-      <aside className="document-properties"><div className="pane-heading"><h3>章节信息</h3><Settings2 size={16}/></div>{selected && <><div className="property-section"><label>内容状态</label><Badge tone={selected.state === 'inherited' ? 'neutral' : 'green'}>{stateNames[selected.state]}</Badge><label>页面地址</label><code>{selected.slug}</code><Button disabled={!writable || pending || selected.state === 'removed'} onClick={()=>void editRoute()}>修改文章地址</Button><label>所在模块</label><span>{labelModule(tree.modules.find(m => m.documents.some(c => c.id === selected.id))?.name || '概览')}</span></div><div className="property-section"><h4>章节操作</h4><Button disabled={!writable || pending || !aiStatus?.configured || selected.state==='removed'} title={aiStatus?.configured?'按提示词改写当前文章':'请先配置 API Key'} onClick={()=>void openDialog('ai-rewrite')}>AI 改写文章</Button><div className="order-actions"><Button disabled={!writable || pending || selected.state === 'removed'} onClick={() => void reorder(selected, -1)}><ArrowUp size={14}/>上移</Button><Button disabled={!writable || pending || selected.state === 'removed'} onClick={() => void reorder(selected, 1)}><ArrowDown size={14}/>下移</Button></div><Button disabled={!writable || pending || selected.id.startsWith('new_')} onClick={() => void restore()}><RotateCcw size={14}/>恢复标准内容</Button><Button kind="danger-quiet" disabled={!writable || pending || selected.state === 'removed'} onClick={() => void remove()}><Trash2 size={14}/>移出交付范围</Button></div><div className="property-section"><h4>图片核验</h4><p>调整操作步骤后，请检查对应截图与项目界面是否一致。</p><Button onClick={() => void openDialog('images')}><ImageIcon size={15}/>查看与替换</Button></div><div className="property-note"><Check size={17}/><p>编辑只影响当前项目。标准手册和历史交付保持独立。</p></div></>}</aside>
+      <aside className="document-properties"><div className="pane-heading"><h3>章节信息</h3><Settings2 size={16}/></div>{selected && <><div className="property-section"><label>内容状态</label><Badge tone={selected.state === 'inherited' ? 'neutral' : 'green'}>{stateNames[selected.state]}</Badge><label>页面地址</label><code>{selected.slug}</code><Button disabled={!writable || pending || selected.state === 'removed'} onClick={()=>void editRoute()}>修改文章地址</Button><Button disabled={!writable || pending || selected.state === 'removed'} onClick={()=>void openDialog('edit-title')}>修改标题</Button><label>所在模块</label><span>{tree.navigation?.find(n=>n.doc_id===selected.id)?.path.slice(0,-1).join(' / ')||'概览'}</span></div><div className="property-section"><h4>章节操作</h4><Button disabled={!writable||pending||selected.state==='removed'} onClick={()=>void openDialog('move')}>移动到…</Button><Button disabled={!writable || pending || !aiStatus?.configured || selected.state==='removed'} title={aiStatus?.configured?'按提示词改写当前文章':'请联系管理员配置共享AI服务'} onClick={()=>void openDialog('ai-rewrite')}>AI 改写文章</Button><div className="order-actions"><Button disabled={!writable || pending || selected.state === 'removed'} onClick={() => void reorder(selected, -1)}><ArrowUp size={14}/>上移</Button><Button disabled={!writable || pending || selected.state === 'removed'} onClick={() => void reorder(selected, 1)}><ArrowDown size={14}/>下移</Button></div><Button disabled={!writable || pending || selected.id.startsWith('new_')} onClick={() => void restore()}><RotateCcw size={14}/>恢复标准内容</Button><Button kind="danger-quiet" disabled={!writable || pending || selected.state === 'removed'} onClick={() => void remove()}><Trash2 size={14}/>移出交付范围</Button></div><div className="property-section"><h4>图片核验</h4><p>调整操作步骤后，请检查对应截图与项目界面是否一致。</p><Button onClick={() => void openDialog('images')}><ImageIcon size={15}/>查看与替换</Button></div><div className="property-note"><Check size={17}/><p>编辑只影响当前项目。标准手册和历史交付保持独立。</p></div></>}</aside>
     </div>
-    {bodyImage&&<ImagePreview api={api} project={projectId} asset={bodyImage.asset} standard={bodyImage.standard} catalog={catalog} onClose={()=>setBodyImage(null)}/>}
+    {bodyImage&&<ImagePreview api={api} project={projectId} asset={bodyImage.asset} standard={bodyImage.standard} catalog={catalog} onCrop={writable&&bodyImage.replace?async(file)=>{
+        if(pending)throw Error('当前操作尚未完成，请稍后重试。');
+        const replace=bodyImage.replace!;
+        const result=await uploadImage(file);
+        if(!result)throw Error('裁切图片上传失败，请重试。');
+        replace(result.url);setBodyImage(null);
+    }:undefined} onClose={()=>setBodyImage(null)}/>}
+    {compare && <Modal title="比较版本" onClose={() => setCompare(null)}><p className="muted">左侧为本地未保存草稿，右侧为服务器最新版本。内容不会被修改，可对照后选择复制或加载最新版本。</p><div className="compare-grid"><div><h4>本地草稿（未保存）</h4><textarea aria-label="本地草稿" readOnly value={compare.local}/></div><div><h4>服务器最新版本</h4><textarea aria-label="服务器最新版本" readOnly value={compare.server}/></div></div></Modal>}
     {/* Keep the link task mounted while inspecting article context. */}
     <div hidden={dialog!=='external-links'}><Modal title="外部链接管理" onClose={()=>{if(!pending)setDialog('');}}><ExternalLinks api={api} projectId={projectId} version={project.edit_version} disabled={!writable||pending} active={dialog==='external-links'} returnHit={returnLink} onNavigate={hit=>void locateExternalLink(hit)} apply={payload=>mutate(()=>api.send(`/projects/${projectId}/external-links/apply`,'POST',payload),true)}/></Modal></div>
-    {dialog && dialog!=='external-links' && <Modal title={{ 'external-links':'外部链接管理', platform:'平台配置', 'word-templates':'Word 模板管理', 'ai-batch':'AI 批量改写', 'ai-drafts':'AI 候选草稿', 'ai-config':'AI 配置', 'ai-new':'AI 新增文章', 'ai-rewrite':'AI 改写文章', replace: '批量替换', modules: '项目交付范围', images: '截图与图片资源', exports: '检查与生成交付文件', add: '新增项目章节' }[dialog] || ''} onClose={() => { if (!pending)
+    {dialog && dialog!=='external-links' && <Modal title={{ move:'移动文章', 'manage-navigation':'管理目录', 'external-links':'外部链接管理', platform:'平台配置', 'word-templates':'选择 Word 模板', 'ai-batch':'AI 批量改写', 'ai-drafts':'AI 候选草稿', 'ai-config':'AI 设置', 'ai-new':'AI 新增文章', 'ai-rewrite':'AI 改写文章', replace: '批量替换', modules: '项目交付范围', images: '截图与图片资源', exports: '检查与生成交付文件', add: '新增项目章节', 'edit-title':'修改章节标题' }[dialog] || ''} closeDisabled={navBusy} onClose={() => { if (!pending)
             {cancelPicker();setDialog('');} }}>
 
+      {dialog==='move'&&selected&&tree.navigation?.find(n=>n.doc_id===selected.id)&&<MoveArticle api={api} projectId={projectId} revision={project.edit_version} nodes={tree.navigation} current={tree.navigation.find(n=>n.doc_id===selected.id)!} onMoved={async result=>{await refreshStructure(result);setDialog('');setStatus('已保存 · 章节位置已更新');}} onRevisionLost={refreshStructure} onBusyChange={setNavBusy}/>}
+      {dialog==='edit-title'&&selected&&<ArticleTitleDialog api={api} projectId={projectId} revision={project.edit_version} chapter={selected} onSaved={async()=>{await refreshStructure();await syncTitleContent();setDialog('');setStatus('已保存 · 章节标题已更新');}} onRevisionLost={refreshStructure} onBusyChange={setNavBusy}/>}
+      {dialog==='manage-navigation'&&tree.navigation&&<ManageNavigation api={api} projectId={projectId} revision={project.edit_version} nodes={tree.navigation} disabled={!writable||pending} currentDocId={selected?.id} onChanged={async result=>{await refreshStructure(result);setStatus('已保存 · 目录位置已更新');}} onRevisionLost={refreshStructure} onBusyChange={setNavBusy}/>}
       {dialog === 'platform' && <PlatformSettings api={api} project={project} onSaved={applyProject}/>}
-      {dialog === 'word-templates' && <WordTemplates api={api} project={project} apply={id=>mutate(version=>api.send(`/projects/${projectId}/word-template`,'PUT',{expected_revision:version,template_id:id}),true)}/>}
-      {dialog.startsWith('ai-') && <AIWriting key={dialog} api={api} kind={dialog} projectId={projectId} revision={project.edit_version} docId={selected?.id} title={selected?.title||''} source={raw} modules={tree.modules.map(m=>m.name)} chapters={visible} status={aiStatus} onStatus={setAIStatus} onApply={adoptAI} onApplyMany={adoptAIBatch} onClose={()=>setDialog('')}/>}
+      {dialog === 'word-templates' && <ProjectTemplatePicker api={api} project={project} onManage={onManageTemplates} apply={id=>mutate(version=>api.send(`/projects/${projectId}/word-template`,'PUT',{expected_revision:version,template_id:id}),true)}/>}
+      {dialog.startsWith('ai-') && <AIWriting onManage={onManageAI} key={dialog} api={api} kind={dialog} projectId={projectId} revision={project.edit_version} docId={selected?.id} title={selected?.title||''} source={raw} modules={tree.modules.map(m=>m.name)} chapters={visible} status={aiStatus} onStatus={setAIStatus} onApply={adoptAI} onApplyMany={adoptAIBatch} onClose={()=>setDialog('')}/>}
       {dialog === 'exports' && <Exports api={api} project={project} onNavigate={file => { const c = all.find(c => c.file === file); if (c) {
             setDialog('');
             void choose(c);
         } }}/>}
       {dialog === 'images' && <Images onSelect={picker.current?selectExistingImage:undefined} onCleanup={payload=>mutate(()=>api.send(`/projects/${projectId}/assets/cleanup/apply`,'POST',payload),true)} version={project.edit_version} currentId={selected?.id} api={api} project={projectId} assets={catalog} disabled={!writable || pending} onReplace={replaceImage} onRestore={async (asset) => { await mutate(version => api.send(`/projects/${projectId}/assets/${asset.override_id}`, 'DELETE', { expected_revision: version })); }}/>}
-      {dialog === 'modules' && <><p>展开目录选择子目录或单篇章节。重新纳入章节会保留其项目修改。</p><ScopeTree documents={all} excluded={excluded} onChange={setExcluded} disabled={!writable || pending}/><div className="form-footer"><Button kind="primary" disabled={!writable || pending} onClick={async () => { if (await mutate(version => api.send(`/projects/${projectId}/scope`, 'PUT', { expected_revision: version, excluded_document_ids: excluded }), true)) setDialog(''); }}>保存交付范围</Button></div></>}
+      {dialog === 'modules' && <><p>展开目录选择子目录或单篇章节。重新纳入章节会保留其项目修改。</p><ScopeTree navigation={tree.navigation} documents={all} excluded={excluded} onChange={setExcluded} disabled={!writable || pending}/><div className="form-footer"><Button kind="primary" disabled={!writable || pending} onClick={async () => { if (await mutate(version => api.send(`/projects/${projectId}/scope`, 'PUT', { expected_revision: version, excluded_document_ids: excluded }), true)) setDialog(''); }}>保存交付范围</Button></div></>}
       {dialog === 'replace' && <BatchReplace api={api} projectId={projectId} version={project.edit_version} chapters={visible} currentId={selected?.state !== 'removed' ? selected?.id : undefined} disabled={!writable || pending} canUndo={project.config.replacement_undo?.after_revision===project.edit_version} undo={()=>mutate(version=>api.send(`/projects/${projectId}/replacements/undo`,'POST',{expected_revision:version}),true)} apply={payload => mutate(() => api.send(`/projects/${projectId}/replacements/apply`, 'POST', payload), true)}/>}
-      {dialog === 'add' && <form onSubmit={add}><Field label="章节标题"><input aria-label="新章节标题" required value={newTitle} onChange={e => setNewTitle(e.target.value)}/></Field><Field label="所属模块"><select value={newModule} onChange={e => setNewModule(e.target.value)}>{tree.modules.map(m => <option key={m.name} value={m.name}>{labelModule(m.name)}</option>)}<option value="custom">项目定制</option></select></Field><p className="muted">新章节将保存在当前项目，标准手册保持原样。</p><ErrorBox error={error}/><div className="form-footer"><Button kind="primary" disabled={pending}>创建章节并编辑</Button></div></form>}
+      {dialog === 'add' && <form onSubmit={add}><Field label="章节标题"><input aria-label="新章节标题" required value={newTitle} onChange={e => setNewTitle(e.target.value)}/></Field><Field label="所属模块"><select value={newModule} onChange={e => setNewModule(e.target.value)}>{tree.modules.map(m => <option key={m.name} value={m.name}>{labelModule(m.name)}</option>)}<option value="custom">项目定制</option></select></Field>{tree.navigation&&<Field label="上级章节或目录"><select value={newParent} onChange={e=>setNewParent(e.target.value)}><option value="">按所属模块放置</option>{tree.navigation.filter(n=>n.can_parent).map(n=><option key={n.id} value={n.id}>{n.path.join(' / ')}</option>)}</select></Field>}<p className="muted">新章节将保存在当前项目，标准手册保持原样。选择上级只影响目录归属，不改变存储路径。</p><ErrorBox error={error}/><div className="form-footer"><Button kind="primary" disabled={pending}>创建章节并编辑</Button></div></form>}
     </Modal>}
   </div>;
 }

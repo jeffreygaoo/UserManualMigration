@@ -15,6 +15,7 @@ from manual_factory.importers import import_local
 from manual_factory.overlay import merge
 from manual_factory.storage import read_snapshot, canonical, digest
 from manual_factory.word_templates import current_template, load_template, ROOT
+from manual_factory.template_manager import load_template_id
 from tests.support import fixture
 
 
@@ -23,15 +24,15 @@ class TemplateTests(unittest.TestCase):
         identity,data=load_template()
         self.assertEqual(identity,current_template())
         document=Document(io.BytesIO(data))
-        self.assertAlmostEqual(document.sections[0].page_width.cm,21.59,places=2)
-        self.assertEqual(document.styles['Normal'].font.size.pt,11)
-        self.assertEqual(document.styles['Normal'].element.rPr.rFonts.get(qn('w:eastAsia')),'Microsoft YaHei')
+        self.assertAlmostEqual(document.sections[0].page_width.cm,20.99,places=2)
+        self.assertEqual(document.styles['Normal'].font.size.pt,12)
+        self.assertEqual(document.styles['Normal'].element.rPr.rFonts.get(qn('w:eastAsia')),'宋体')
         for level in range(1,10):
             fonts=document.styles['Heading '+str(level)].element.rPr.rFonts
-            self.assertEqual(fonts.get(qn('w:eastAsia')),'Microsoft YaHei')
+            self.assertEqual(fonts.get(qn('w:eastAsia')),'宋体')
             self.assertFalse(any(key.lower().endswith('theme') for key in fonts.attrib))
         self.assertTrue(document.styles['Heading 1'].paragraph_format.page_break_before)
-        self.assertTrue(any('{{CHAPTER_NAVIGATION}}'==p.text for p in document.paragraphs))
+        self.assertTrue(any('{{WORD_TOC}}'==p.text for p in document.paragraphs))
         self.assertIn('{{PROJECT_NAME}}','\n'.join(p.text for p in document.paragraphs))
         self.assertFalse(document.styles['Title'].element.xpath('.//w:pBdr'))
         self.assertFalse(document.styles['Subtitle'].font.italic)
@@ -67,6 +68,7 @@ class WordTests(unittest.TestCase):
     def render(self,body,assets=None):
         project={'name':'中文项目','baseline_id':self.baseline['id'],'customer':'示例客户','platform_name':'示例平台',
                  'operations':[{'op':'OVERRIDE','doc_id':self.chapter['id'],'content':body}]}
+        project['word_template']=load_template_id('manual-zh-v3')
         revision,files=merge(self.baseline,self.files,project)
         if assets: files.update(assets)
         target=self.root/'test.docx'
@@ -121,6 +123,15 @@ class WordTests(unittest.TestCase):
         self.assertNotEqual(first._p.pPr.numPr.numId.val,restart._p.pPr.numPr.numId.val)
         code=next(p for p in doc.paragraphs if 'echo "hello"' in p.text)
         self.assertEqual(code.style.name,'Factory Code')
+
+    def test_non_one_list_start_reaches_word_numbering(self):
+        doc,_,_=self.render('5. 第五步\n6. 第六步\n\n分隔段落\n\n1. 重新开始')
+        starts={node.get(qn('w:val')) for node in doc.part.numbering_part.element.xpath('.//w:abstractNum/w:lvl/w:start')}
+        fifth=next(p for p in doc.paragraphs if p.text=='第五步')
+        fresh=next(p for p in doc.paragraphs if p.text=='重新开始')
+        self.assertIn('5',starts)
+        self.assertNotIn('6',starts)
+        self.assertNotEqual(fifth._p.pPr.numPr.numId.val,fresh._p.pPr.numPr.numId.val)
 
     def test_external_internal_and_rejected_links(self):
         doc,report,_=self.render('[网站](https://example.invalid/help) [计费](/billing) [拒绝](javascript:alert)')

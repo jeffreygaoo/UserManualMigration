@@ -1,5 +1,6 @@
 from typing import Annotated, Any, Literal, Union
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+import unicodedata
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 DocId = Annotated[str, StringConstraints(pattern=r"^(doc|new)_[0-9a-f]{32}$")]
@@ -63,8 +64,19 @@ class Versioned(Input):
     expected_revision: Annotated[int, Field(ge=1)]
 
 
+NavigationId=Annotated[str,StringConstraints(pattern=r'^nav_[a-z0-9_]{1,90}$')]
+
+
+class NavigationMove(Versioned):
+    node_id: NavigationId
+    target_parent_id: NavigationId | None = None
+    placement: Literal['first','last','before','after'] = 'last'
+    anchor_id: NavigationId | None = None
+
+
 class EditDocument(Versioned):
     content: Annotated[str, Field(max_length=1024*1024)]
+    mutation_id: Annotated[str, StringConstraints(pattern=r'^mut_[0-9a-f]{32}$')] | None = None
 
 
 class AIConfig(Input):
@@ -73,8 +85,42 @@ class AIConfig(Input):
     provider: Literal['deepseek','qwen','custom'] = 'deepseek'
     base_url: Annotated[str,Field(max_length=2048)] = ''
 
+AIConnectionId = Annotated[str,StringConstraints(pattern=r'^aisvc_[0-9a-f]{32}$')]
+AIModelId = Annotated[str,StringConstraints(pattern=r'^[A-Za-z0-9_./:-]{1,100}$')]
+
+class AIConnectionProbe(Input):
+    connection_id: AIConnectionId | None = None
+    expected_version: Annotated[int,Field(ge=0)] = 0
+    provider: Literal['deepseek','qwen','custom'] = 'custom'
+    base_url: Annotated[str,Field(max_length=2048)] = ''
+    api_key: Annotated[str,Field(max_length=512,repr=False)] = ''
+    allow_private: bool = False
+    allow_http: bool = False
+
+class AIConnectionSave(AIConnectionProbe):
+    name: Annotated[str,StringConstraints(strip_whitespace=True,min_length=1,max_length=200)]
+    models: Annotated[list[AIModelId],Field(min_length=1,max_length=1000)]
+    default_model: AIModelId
+    enabled: bool = False
+
+class AIConnectionVersion(Input):
+    expected_version: Annotated[int,Field(ge=1)]
+
+class AIConnectionAvailability(AIConnectionVersion):
+    enabled: bool
+
+class AIConnectionDelete(AIConnectionVersion):
+    confirmation: Annotated[str,Field(max_length=200)]
+
+class AIPreference(Input):
+    expected_version: Annotated[int,Field(ge=0)] = 0
+    connection_id: AIConnectionId
+    model: AIModelId
+
 
 class AIGenerate(Versioned):
+    connection_id: Annotated[str,StringConstraints(pattern=r'^aisvc_[0-9a-f]{32}$')] | None = None
+    model: Annotated[str,StringConstraints(pattern=r'^[A-Za-z0-9_./:-]{1,100}$')] | None = None
     mode: Literal['new','rewrite']
     prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
     title: Annotated[str, Field(max_length=200)] = ''
@@ -84,6 +130,9 @@ class AIGenerate(Versioned):
 
 
 class AICandidate(Input):
+    connection_id: Annotated[str,StringConstraints(pattern=r'^aisvc_[0-9a-f]{32}$')] | None = None
+    service_name: Annotated[str,Field(max_length=200)] = ''
+    generated_at: Annotated[str,Field(max_length=50)] = ''
     doc_id: DocId | None = None
     content: Annotated[str,Field(min_length=1,max_length=1024*1024)]
     expected_revision: Annotated[int,Field(ge=1)]
@@ -98,6 +147,8 @@ class AIBatchApply(Versioned):
 
 
 class AIDraftSave(Input):
+    connection_id: Annotated[str,StringConstraints(pattern=r'^aisvc_[0-9a-f]{32}$')] | None = None
+    model: Annotated[str,Field(max_length=100)] = ''
     draft_id: Annotated[str,StringConstraints(pattern=r'^aid_[0-9a-f]{32}$')] | None = None
     draft_version: Annotated[int,Field(ge=1)] | None = None
     mode: Literal['new','rewrite','batch']
@@ -157,6 +208,11 @@ class WordTemplateSelection(Versioned):
 class TemplateAvailability(Input):
     active: bool
 
+class TemplateDeletion(Input):
+    scope: Literal['version','family'] = 'version'
+    confirmation: Annotated[str,Field(max_length=200)]
+    plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]
+
 
 class Delivery(Versioned):
     manual_version: Annotated[str, Field(max_length=80)] = ''
@@ -173,6 +229,8 @@ class Override(Input):
     op: Literal["OVERRIDE"]
     doc_id: DocId
     content: Annotated[str, Field(max_length=1024*1024)]
+    # Field-level deletions applied after merge; only sidebar_label may be cleared.
+    clear_meta: list[str] | None = None
 
 
 class Add(Input):
@@ -180,6 +238,7 @@ class Add(Input):
     doc_id: Annotated[str, StringConstraints(pattern=r"^new_[0-9a-f]{32}$")]
     file: Annotated[str, Field(min_length=1, max_length=500)]
     content: Annotated[str, Field(max_length=1024*1024)]
+    parent_node_id: NavigationId | None = None
 
 
 class Reorder(Input):
@@ -207,8 +266,24 @@ class Scope(Versioned):
 class ArticleRoute(Versioned):
     slug: Annotated[str, Field(min_length=1,max_length=300)]
 
+# Titles must be single-line text: control characters would corrupt front matter.
+CleanName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+class ArticleTitle(Versioned):
+    title: CleanName
+    # Explicitly required nullable field: null clears the label so the sidebar follows title.
+    sidebar_label: CleanName | None
+
+    @field_validator('title','sidebar_label')
+    @classmethod
+    def reject_control_characters(cls,value):
+        if value is not None and any(unicodedata.category(character) == 'Cc' for character in value):
+            raise ValueError('title fields must not contain control characters')
+        return value
+
 
 class ReplacementPreview(Versioned):
+    ignore_case: bool = True
     include_attributes: bool = False
     find: Annotated[str, Field(min_length=1,max_length=200)]
     replacement: Annotated[str, Field(max_length=2000)]
@@ -310,20 +385,30 @@ class ProjectConfig(BaseModel):
     route_aliases: dict[str,str] = Field(default_factory=dict)
     replacement_undo: dict[str,Any] | None = None
     name: str
-    baseline_id: str
+    baseline_id: str | None
     remove_modules: list[str]
     excluded_document_ids: list[str] = []
     project_assets: list[str] = []
     variables: dict[str,str]
     operations: list[Operation]
+    manual_title: str = ""
+    audience: str = ""
+    purpose: str = ""
     delivery: dict[str,str] = Field(default_factory=dict)
 
 
+class SaveReceipt(BaseModel):
+    doc_id: str
+    mutation_id: str|None = None
+    saved_at: str
+
+
 class ProjectResponse(BaseModel):
+    project_kind: Literal["standard","material"] = "standard"
     id: str
     owner: str
     creator_name: str
-    baseline_id: str
+    baseline_id: str | None
     name: str
     customer: str
     platform_name: str
@@ -333,6 +418,7 @@ class ProjectResponse(BaseModel):
     created_at: str
     updated_at: str
     can_write: bool = False
+    save_receipt: SaveReceipt | None = None
 
 
 class ArtifactResponse(BaseModel):
@@ -367,6 +453,7 @@ class DocumentResponse(BaseModel):
     editing: Literal['markdown_source']
     preview_is_sanitized: bool
     draft_content: str|None = None
+    last_saved_at: str|None = None
 
 class ProjectDeletion(Input):
     confirmation: Annotated[str,Field(max_length=250)]
@@ -402,3 +489,70 @@ class AIModelList(Input):
     api_key: Annotated[str,Field(max_length=512,repr=False)] = ''
     provider: Literal['deepseek','qwen','custom'] = 'deepseek'
     base_url: Annotated[str,Field(max_length=2048)] = ''
+
+
+class CreateMaterialProject(Input):
+    name: Name
+    manual_title: Annotated[str,Field(max_length=200)] = ""
+    word_template_id: Annotated[str,Field(max_length=80)] | None = None
+    customer: Annotated[str,Field(max_length=200)] = ''
+    platform_name: Annotated[str,Field(max_length=200)] = ''
+    audience: Annotated[str,Field(max_length=2000)] = ''
+    purpose: Annotated[str,Field(max_length=4000)] = ''
+
+class MaterialChapter(Input):
+    id: Annotated[str,StringConstraints(pattern=r'^mch_[0-9a-f]{32}$')]
+    parent_id: Annotated[str,StringConstraints(pattern=r'^mch_[0-9a-f]{32}$')] | None = None
+    title: Name
+    node_kind: Literal['group','article'] = 'article'
+    position: Annotated[int,Field(ge=0,le=10000)] = 0
+    content: Annotated[str,Field(max_length=1024*1024)] = ''
+
+class MaterialContentSave(Versioned):
+    chapters: Annotated[list[MaterialChapter],Field(max_length=1000)]
+
+
+class MaterialBatchCreate(Input):
+    name: Name
+    project_id: Annotated[str,StringConstraints(pattern=r'^prj_[0-9a-f]{32}$')] | None = None
+
+
+class MaterialRename(Input):
+    name: Name
+    expected_name: Annotated[str,Field(min_length=1,max_length=200)]
+
+class MaterialDelete(Input):
+    confirmation: Annotated[str,Field(max_length=500)]
+    plan_token: Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]
+
+class MaterialCopy(Input):
+    version_id: Annotated[str,StringConstraints(pattern=r'^mver_[0-9a-f]{32}$')]
+    project_id: Annotated[str,StringConstraints(pattern=r'^prj_[0-9a-f]{32}$')]
+    confirmation: Annotated[str,Field(max_length=500)]
+
+
+class MaterialSettings(Versioned):
+    manual_title: Name
+    audience: Annotated[str,Field(max_length=2000)] = ''
+    purpose: Annotated[str,Field(max_length=4000)] = ''
+    word_template_id: Annotated[str,Field(min_length=1,max_length=80)]
+
+class MaterialBinding(Versioned):
+    version_id: Annotated[str,StringConstraints(pattern=r'^mver_[0-9a-f]{32}$')]
+    parse_job_id: Annotated[str,StringConstraints(pattern=r'^mparse_[0-9a-f]{32}$')]
+
+class MaterialAdoptImage(Versioned):
+    version_id: Annotated[str,StringConstraints(pattern=r'^mver_[0-9a-f]{32}$')]
+    image_id: Annotated[str,StringConstraints(pattern=r'^mimg_[0-9a-f]{32}$')]
+
+
+class MaterialAIContext(Versioned):
+    block_ids: list[str] = Field(min_length=1,max_length=40)
+
+
+class MaterialAIGenerate(MaterialAIContext):
+    title: str = Field(min_length=1,max_length=200)
+    prompt: str = Field(min_length=1,max_length=8000)
+    connection_id: str = Field(max_length=80)
+    model: str = Field(min_length=1,max_length=200)
+    chapter_id: str | None = Field(default=None,max_length=80)

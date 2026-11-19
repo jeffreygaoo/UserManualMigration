@@ -20,6 +20,21 @@ def stop_tree(process):
         except (OSError,subprocess.TimeoutExpired):
             raise FactoryError('PROCESS_CLEANUP_FAILED','Could not stop export process tree') from None
     else:
+        # LibreOffice can create its own process group. Include descendants
+        # before terminating the export group so cancellation cannot orphan it.
+        parents={}
+        for entry in Path('/proc').glob('[0-9]*/stat'):
+            try:
+                stat=entry.read_text();parents[int(entry.parent.name)]=int(stat[stat.rfind(')')+2:].split()[1])
+            except (OSError,ValueError,IndexError):continue
+        descendants={process.pid}
+        while True:
+            found={pid for pid,parent in parents.items() if parent in descendants}
+            if found<=descendants:break
+            descendants.update(found)
+        for pid in descendants-{process.pid}:
+            try:os.kill(pid,signal.SIGKILL)
+            except ProcessLookupError:pass
         try: os.killpg(process.pid,signal.SIGKILL)
         except ProcessLookupError: pass
     try: process.wait(timeout=10)

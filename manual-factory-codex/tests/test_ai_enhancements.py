@@ -36,27 +36,21 @@ class EnhancementTests(unittest.TestCase):
 
     def transport(self,handler):
         original=httpx.Client
-        return patch('manual_factory.ai_provider.httpx.Client',side_effect=lambda **kwargs:original(transport=httpx.MockTransport(handler),**kwargs))
+        return patch('manual_factory.ai_provider.ai_client',side_effect=lambda config,timeout:original(transport=httpx.MockTransport(handler),timeout=timeout,trust_env=False))
 
-    def test_providers_endpoint_policy_and_key_reuse(self):
+    def test_shared_provider_payload_and_legacy_endpoint_policy(self):
+        from tests.shared_ai_support import DNS
         self.configure()
-        changed=self.request('PUT','/ai/config',{'model':'another-model'})
-        self.assertTrue(changed['configured']);self.assertNotIn(old.FAKE_KEY,json.dumps(changed))
-        self.request('PUT','/ai/config',dict(provider='qwen',model='qwen-plus'),status=400)
-        changed=self.request('PUT','/ai/config',dict(provider='qwen',model='qwen-plus',api_key='different-provider-test-key'))
-        self.assertEqual(changed['provider'],'qwen');self.assertIn('dashscope',changed['base_url'])
+        with patch('manual_factory.ai_network.socket.getaddrinfo',return_value=DNS):
+            service=self.request('POST','/ai/connections',dict(name='Qwen',provider='qwen',api_key='different-provider-test-key',models=['qwen-plus'],default_model='qwen-plus'),account='a',status=201)
         def handler(request):
             body=json.loads(request.content);self.assertFalse(body['enable_thinking']);self.assertNotIn('thinking',body)
             self.assertEqual(str(request.url),'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions')
             return httpx.Response(200,json={'choices':[{'finish_reason':'stop','message':{'content':'OK'}}]})
-        with self.transport(handler):self.request('POST','/ai/test',{})
+        with self.transport(handler):self.request('POST','/ai/connections/'+service['id']+'/test',dict(expected_version=1),account='a')
         for url in ['http://allowed.test/v1','https://wrong.test/v1','https://u:p@allowed.test/v1','https://allowed.test:8443/v1','https://allowed.test/v1?key=secret','https://allowed.test/../private']:
             with self.subTest(url=url),self.assertRaises(FactoryError):endpoint('custom',url,('allowed.test',))
         self.assertEqual(endpoint('custom','https://allowed.test/v1/',('allowed.test',)),'https://allowed.test/v1')
-        self.service.ai_services.save(self.admin,dict(host='allowed.test',name='Allowed fixture',enabled=True,expected_version=0))
-        status=self.request('PUT','/ai/config',dict(provider='custom',base_url='https://allowed.test/v1',model='local-model',api_key=old.FAKE_KEY))
-        self.assertEqual(status['base_url'],'https://allowed.test/v1')
-        self.request('PUT','/ai/config',dict(provider='custom',base_url='https://wrong.test/v1',model='local-model'),status=400)
 
     def test_streaming_sse_preserves_content_and_never_writes_article(self):
         self.configure();before=self.request('GET',self.base+'/docs/'+self.doc['id'])['draft_content']

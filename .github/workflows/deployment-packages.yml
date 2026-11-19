@@ -1,7 +1,7 @@
 name: Deployment packages
 on:
   push:
-    branches: [codex/deployment-packages, codex/zip-source-import, codex/deployment-import-capabilities, codex/image-loading-performance, codex/small-image-preview, codex/unused-source-deletion, codex/request-performance-timing, codex/image-upload-fast-path, codex/ai-service-settings, codex/ai-model-discovery, codex/ai-writing-knowledge-policy, codex/ai-screenshots-body-check, codex/reference-manual-template]
+    branches: [codex/deployment-packages, codex/zip-source-import, codex/deployment-import-capabilities, codex/image-loading-performance, codex/small-image-preview, codex/unused-source-deletion, codex/request-performance-timing, codex/image-upload-fast-path, codex/ai-service-settings, codex/ai-model-discovery, codex/ai-writing-knowledge-policy, codex/ai-screenshots-body-check, codex/reference-manual-template, codex/word-template-center-native-toc, codex/shared-ai-service-management, codex/live-ai-preview, codex/http-document-ids, codex/chapter-status-performance]
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,11 +24,11 @@ jobs:
         if: failure()
         run: docker compose -f deploy/compose.yaml logs --no-color --tail 120
       - name: Save tested image
-        run: mkdir -p release && docker save manual-manager:0.6.13 | gzip > release/ManualManager-0.6.13-image.tar.gz
+        run: mkdir -p release && docker save manual-manager:0.6.22 | gzip > release/ManualManager-0.6.22-image.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: ManualManager-0.6.13-linux-image
+          name: ManualManager-0.6.22-linux-image
           path: |
-            manual-factory-codex/release/ManualManager-0.6.13-image.tar.gz
+            manual-factory-codex/release/ManualManager-0.6.22-image.tar.gz
             manual-factory-codex/compose-smoke.txt
           retention-days: 14

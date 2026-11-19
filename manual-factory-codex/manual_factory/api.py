@@ -29,7 +29,7 @@ class BodyLimitMiddleware:
     async def __call__(self,scope,receive,send):
         if scope['type']!='http': return await self.app(scope,receive,send)
         # ZIP route authenticates first, then streams into a bounded disk file.
-        if scope.get('path')=='/api/v1/sources/import/zip' and scope.get('method')=='POST':
+        if scope.get('path') in ('/api/v1/sources/import/zip','/api/v1/materials/upload') and scope.get('method')=='POST':
             return await self.app(scope,receive,send)
         # Bound actual streamed bytes, not just an untrusted Content-Length header.
         messages=[]; size=0
@@ -59,8 +59,9 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.13',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.22',
         description='Local manual workbench. Does not build or deploy imported repositories.')
+    material_enabled=os.environ.get("MF_ENABLE_MATERIALS", "").lower() in ("1", "true", "yes")
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
 
@@ -94,6 +95,10 @@ def create_app(settings=None):
 
     @app.middleware('http')
     async def session_security(request,call_next):
+        if not material_enabled and any(request.url.path==prefix or request.url.path.startswith(prefix+'/') for prefix in ('/api/v1/materials','/api/v1/material-projects')):
+            return JSONResponse({'error':{'code':'FEATURE_DISABLED','message':'素材功能已暂时停用，已有数据保留。'}},status_code=403)
+        if os.environ.get('MF_COMPAT_READONLY')=='1' and request.url.path.startswith('/api/v1/') and request.method not in ('GET','HEAD','OPTIONS') and request.url.path not in ('/api/v1/auth/login','/api/v1/auth/logout'):
+            return JSONResponse({'error':{'code':'COMPAT_READONLY','message':'当前为兼容回退只读模式，项目数据保留，暂不接受修改。'}},status_code=503)
         entry_page=request.method in ('GET','HEAD') and request.url.path in ('/','/index.html')
         if entry_page:
             # Archive timestamps and equal-sized HTML can collide in stat-based ETags.
@@ -137,7 +142,7 @@ def create_app(settings=None):
 
     @router.get('/runtime/capabilities')
     def runtime_capabilities(actor:Actor)->dict[str,Any]:
-        return {'deployment_mode':settings.deployment_mode,'source_import_methods':list(settings.source_import_methods)}
+        return {'deployment_mode':settings.deployment_mode,'source_import_methods':list(settings.source_import_methods),'material_enabled':material_enabled,'compat_readonly':os.environ.get('MF_COMPAT_READONLY')=='1'}
 
     @router.post('/auth/login')
     def login(body:s.UserLogin,request:Request,response:CookieResponse)->dict[str,Any]:
@@ -189,7 +194,7 @@ def create_app(settings=None):
     def project_members(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]:
         service.require_role(actor,'admin')
         with service.db.read() as con:
-            service._project(con,project_id,actor)
+            service._project(con,project_id,actor,allow_material=True)
             return [dict(r) for r in con.execute('SELECT m.actor,m.access,u.username FROM memberships m LEFT JOIN users u ON u.id=m.actor WHERE m.project_id=?',(project_id,))]
 
     @router.delete('/projects/{project_id}/members/{user_id}')
@@ -197,33 +202,67 @@ def create_app(settings=None):
         service.require_role(actor,'admin')
         from .database import audit
         with service.db.transaction() as con:
-            service._project(con,project_id,actor)
+            service._project(con,project_id,actor,allow_material=True)
             con.execute('DELETE FROM memberships WHERE project_id=? AND actor=?',(project_id,user_id))
             audit(con,actor.id,project_id,'project.member.remove',user_id)
         return {'removed':True}
 
     @router.get('/ai/config')
-    def ai_config(actor:Actor)->dict[str,Any]: return service.ai.status(actor)
+    def ai_config(actor:Actor)->dict[str,Any]: return service.ai_shared.status(actor)
 
     @router.put('/ai/config')
     def configure_ai(body:s.AIConfig,actor:Actor)->dict[str,Any]:
         service.require_role(actor,'admin','editor')
-        return service.ai.configure(actor,body.api_key,body.model,body.provider,body.base_url)
+        raise FactoryError('AI_CONFIGURATION_MOVED','个人配置已停止用于写作，请由管理员在AI服务管理中创建共享服务')
 
     @router.delete('/ai/config')
     def clear_ai(actor:Actor)->dict[str,Any]:
         service.require_role(actor,'admin','editor')
-        return service.ai.clear(actor)
+        service.ai.clear(actor)
+        return service.ai_shared.status(actor)
 
     @router.post('/ai/models')
     def ai_models(body:s.AIModelList,actor:Actor)->dict[str,Any]:
         service.require_role(actor,'admin','editor')
-        return service.ai.models(actor,body.api_key,body.provider,body.base_url)
+        raise FactoryError('AI_CONFIGURATION_MOVED','请在AI服务管理中获取共享服务模型')
 
     @router.post('/ai/test')
     def test_ai(actor:Actor)->dict[str,Any]:
         service.require_role(actor,'admin','editor')
-        return service.ai.generate(actor,'',test=True)
+        raise FactoryError('AI_CONFIGURATION_MOVED','请在AI服务管理中测试共享服务')
+
+    @router.get('/ai/connections')
+    def ai_connections(actor:Actor)->dict[str,Any]:return service.ai_shared.list(actor)
+
+    @router.post('/ai/connections',status_code=201)
+    def create_ai_connection(body:s.AIConnectionSave,actor:Actor)->dict[str,Any]:return service.ai_shared.save(actor,body.model_dump())
+
+    @router.put('/ai/connections/{connection_id}')
+    def edit_ai_connection(connection_id:s.AIConnectionId,body:s.AIConnectionSave,actor:Actor)->dict[str,Any]:return service.ai_shared.save(actor,body.model_dump(),connection_id)
+
+    @router.post('/ai/connections/discover')
+    def discover_ai_models(body:s.AIConnectionProbe,actor:Actor)->dict[str,Any]:return service.ai_shared.probe(actor,body.model_dump())
+
+    @router.get('/ai/connections/{connection_id}/impacts')
+    def ai_impacts(connection_id:s.AIConnectionId,actor:Actor)->dict[str,Any]:return service.ai_shared.impacts(actor,connection_id)
+
+    @router.put('/ai/connections/{connection_id}/availability')
+    def ai_availability(connection_id:s.AIConnectionId,body:s.AIConnectionAvailability,actor:Actor)->dict[str,Any]:return service.ai_shared.availability(actor,connection_id,body.model_dump())
+
+    @router.delete('/ai/connections/{connection_id}')
+    def remove_ai_connection(connection_id:s.AIConnectionId,body:s.AIConnectionDelete,actor:Actor)->dict[str,Any]:return service.ai_shared.delete(actor,connection_id,body.model_dump())
+
+    @router.post('/ai/connections/{connection_id}/test')
+    def test_ai_connection(connection_id:s.AIConnectionId,body:s.AIConnectionVersion,actor:Actor)->dict[str,Any]:return service.ai_shared.test(actor,connection_id,body.expected_version)
+
+    @router.get('/ai/calls')
+    def ai_calls(actor:Actor)->list[dict[str,Any]]:return service.ai_shared.records(actor)
+
+    @router.get('/projects/{project_id}/ai/preference')
+    def ai_preference(project_id:ProjectId,actor:Actor)->dict[str,Any]:return service.ai_shared.preference(actor,project_id)
+
+    @router.put('/projects/{project_id}/ai/preference')
+    def save_ai_preference(project_id:ProjectId,body:s.AIPreference,actor:Actor)->dict[str,Any]:return service.ai_shared.preference(actor,project_id,body.model_dump())
 
     @router.post('/projects/{project_id}/ai/generate')
     def generate_ai(project_id:ProjectId,body:s.AIGenerate,actor:Actor)->dict[str,Any]:
@@ -298,6 +337,7 @@ def create_app(settings=None):
 
     @router.get('/word-templates/{template_id}/download')
     def download_word_template(template_id:s.TemplateId,actor:Actor):
+        service.templates.visible(template_id)
         _,data=service.templates.resolve(template_id)
         return Response(data,media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
             headers={'Content-Disposition':'attachment; filename="word-style-reference.docx"'})
@@ -310,6 +350,14 @@ def create_app(settings=None):
     @router.put('/word-templates/{template_id}/availability')
     def word_template_availability(template_id:s.TemplateId,body:s.TemplateAvailability,actor:Actor)->dict[str,Any]:
         return service.templates.availability(actor,template_id,body.active)
+
+    @router.get('/word-templates/{template_id}/deletion-preview')
+    def preview_template_deletion(template_id:s.TemplateId,actor:Actor,scope:Literal['version','family']='version')->dict[str,Any]:
+        return service.templates.deletion_preview(actor,template_id,scope)
+
+    @router.delete('/word-templates/{template_id}')
+    def delete_template(template_id:s.TemplateId,body:s.TemplateDeletion,actor:Actor)->dict[str,Any]:
+        return service.templates.delete(actor,template_id,body.model_dump())
 
     @router.put('/projects/{project_id}/word-template')
     def select_word_template(project_id:ProjectId,body:s.WordTemplateSelection,actor:Actor)->s.ProjectResponse:
@@ -333,7 +381,7 @@ def create_app(settings=None):
             size=0
             async for chunk in request.stream():
                 size+=len(chunk)
-                if size>MAX_UPLOAD:raise FactoryError('ZIP_UPLOAD_LIMIT','ZIP upload exceeds 64 MiB')
+                if size>MAX_UPLOAD:raise FactoryError('ZIP_UPLOAD_LIMIT','ZIP upload exceeds 128 MiB')
                 await run_in_threadpool(stream.write,chunk)
             return await run_in_threadpool(service.import_zip,actor,display_name,stream)
 
@@ -349,10 +397,12 @@ def create_app(settings=None):
     def ai_services(actor:Actor)->list[dict[str,Any]]:return service.ai_services.list(actor)
 
     @router.put('/system/ai-services')
-    def save_ai_service(body:s.AIServiceSave,actor:Actor)->dict[str,Any]:return service.ai_services.save(actor,body.model_dump())
+    def save_ai_service(body:s.AIServiceSave,actor:Actor)->dict[str,Any]:
+        service.require_role(actor,'admin');raise FactoryError('AI_CONFIGURATION_MOVED','地址授权已整合进AI服务管理')
 
     @router.delete('/system/ai-services')
-    def delete_ai_service(body:s.AIServiceDelete,actor:Actor)->dict[str,bool]:return service.ai_services.delete(actor,body.model_dump())
+    def delete_ai_service(body:s.AIServiceDelete,actor:Actor)->dict[str,bool]:
+        service.require_role(actor,'admin');raise FactoryError('AI_CONFIGURATION_MOVED','历史域名策略已保留，地址授权在AI服务管理中维护')
 
     @router.get('/system/git-servers')
     def git_servers(actor:Actor)->list[dict[str,Any]]:return service.git_servers.list(actor)
@@ -392,6 +442,28 @@ def create_app(settings=None):
 
     @router.get('/baselines/{baseline_id}')
     def baseline(baseline_id:BaseId,actor:Actor)->dict[str,Any]: return service.baselines(actor,baseline_id)
+
+    from .material_api import install as install_material_api
+    install_material_api(router,service,Actor)
+
+    @router.post('/material-projects',status_code=201)
+    def create_material_project(body:s.CreateMaterialProject,actor:Actor)->s.ProjectResponse:
+        from .material_projects import MaterialProjects
+        return MaterialProjects(service).create(actor,body.model_dump())
+
+    @router.get('/material-projects')
+    def material_projects(actor:Actor)->list[s.ProjectResponse]:
+        return service.projects(actor,'material')
+
+    @router.get('/material-projects/{project_id}/content')
+    def material_content(project_id:ProjectId,actor:Actor)->dict[str,Any]:
+        from .material_projects import MaterialProjects
+        return MaterialProjects(service).content(actor,project_id)
+
+    @router.put('/material-projects/{project_id}/content')
+    def save_material_content(project_id:ProjectId,body:s.MaterialContentSave,actor:Actor)->s.ProjectResponse:
+        from .material_projects import MaterialProjects
+        return MaterialProjects(service).save(actor,project_id,body.expected_revision,[c.model_dump() for c in body.chapters])
 
     @router.post('/projects',status_code=201)
     def create_project(body:s.CreateProject,actor:Actor)->s.ProjectResponse: return service.create_project(actor,body.model_dump())
@@ -438,6 +510,21 @@ def create_app(settings=None):
     @router.get('/projects/{project_id}/tree')
     def tree(project_id:ProjectId,actor:Actor)->dict[str,Any]: return service.tree(actor,project_id)
 
+    @router.get('/projects/{project_id}/navigation')
+    def navigation(project_id:ProjectId,actor:Actor)->dict[str,Any]:
+        from .navigation import Navigation
+        return Navigation(service).read(actor,project_id)
+
+    @router.post('/projects/{project_id}/navigation/move-preview')
+    def navigation_preview(project_id:ProjectId,body:s.NavigationMove,actor:Actor)->dict[str,Any]:
+        from .navigation import Navigation
+        return Navigation(service).move(actor,project_id,body.model_dump(),preview=True)
+
+    @router.post('/projects/{project_id}/navigation/move')
+    def navigation_move(project_id:ProjectId,body:s.NavigationMove,actor:Actor)->dict[str,Any]:
+        from .navigation import Navigation
+        return Navigation(service).move(actor,project_id,body.model_dump())
+
     @router.get('/projects/{project_id}/change-summary')
     def change_summary(project_id:ProjectId,actor:Actor)->dict[str,Any]: return service.change_summary(actor,project_id)
 
@@ -463,10 +550,13 @@ def create_app(settings=None):
 
     @router.put('/projects/{project_id}/docs/{doc_id}')
     def edit_document(project_id:ProjectId,doc_id:DocId,body:s.EditDocument,actor:Actor)->s.ProjectResponse:
-        return service.mutate(actor,project_id,body.expected_revision,'operations',[{'op':'OVERRIDE','doc_id':doc_id,'content':body.content}])
+        return service.edit_document(actor,project_id,body.expected_revision,doc_id,body.content,body.mutation_id)
 
     @router.post('/projects/{project_id}/ops')
     def operations(project_id:ProjectId,body:s.Operations,actor:Actor)->s.ProjectResponse:
+        from .timing import current
+        record=current.get()
+        if record is not None:record.update(operation_count=len(body.operations),operation_types=sorted({o.op for o in body.operations}),operation_path='status' if all(o.op in ('REMOVE','RESTORE') for o in body.operations) else 'full')
         return service.mutate(actor,project_id,body.expected_revision,'operations',[o.model_dump() for o in body.operations])
 
     @router.put('/projects/{project_id}/scope')
@@ -475,11 +565,11 @@ def create_app(settings=None):
 
     @router.post('/projects/{project_id}/replacements/preview')
     def replacement_preview(project_id:ProjectId,body:s.ReplacementPreview,actor:Actor)->dict[str,Any]:
-        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,include_attributes=body.include_attributes)
+        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,include_attributes=body.include_attributes,ignore_case=body.ignore_case)
 
     @router.post('/projects/{project_id}/replacements/apply')
     def replacement_apply(project_id:ProjectId,body:s.ReplacementApply,actor:Actor)->s.ProjectResponse:
-        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,body.match_ids,body.include_attributes)
+        return service.replace_text(actor,project_id,body.expected_revision,body.find,body.replacement,body.document_ids,body.match_ids,body.include_attributes,body.ignore_case)
 
     @router.post('/projects/{project_id}/replacements/undo')
     def undo_replacement(project_id:ProjectId,body:s.Versioned,actor:Actor)->s.ProjectResponse:
@@ -488,6 +578,10 @@ def create_app(settings=None):
     @router.put('/projects/{project_id}/docs/{doc_id}/route')
     def article_route(project_id:ProjectId,doc_id:DocId,body:s.ArticleRoute,actor:Actor)->s.ProjectResponse:
         return service.mutate(actor,project_id,body.expected_revision,'route',{'doc_id':doc_id,'slug':body.slug})
+
+    @router.put('/projects/{project_id}/docs/{doc_id}/title')
+    def article_title(project_id:ProjectId,doc_id:DocId,body:s.ArticleTitle,actor:Actor)->s.ProjectResponse:
+        return service.mutate(actor,project_id,body.expected_revision,'title',{'doc_id':doc_id,'title':body.title,'sidebar_label':body.sidebar_label})
 
     @router.put('/projects/{project_id}/modules')
     def modules(project_id:ProjectId,body:s.Modules,actor:Actor)->s.ProjectResponse:

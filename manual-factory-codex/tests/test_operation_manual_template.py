@@ -18,22 +18,22 @@ class OperationManualTemplateTests(unittest.TestCase):
     raw=ManagedTemplateTests.raw
 
     def test_format_only_resource_and_selectable_identity(self):
-        item=next(t for t in self.catalog()['templates'] if t['id']=='manual-zh-v4')
-        self.assertEqual(item['name'],'内置用户操作手册');self.assertEqual(item['version'],1)
+        item=next(t for t in self.catalog()['templates'] if t['id']=='manual-zh-v5')
+        self.assertEqual(item['name'],'内置用户手册');self.assertEqual(item['version'],1)
         self.assertEqual(item['settings']['styles']['Normal']['font'],'宋体')
         self.assertEqual(item['settings']['styles']['Normal']['size'],12)
-        identity,data=load_template(load_template_id('manual-zh-v4'));doc=Document(io.BytesIO(data))
+        identity,data=load_template(load_template_id('manual-zh-v5'));doc=Document(io.BytesIO(data))
         self.assertAlmostEqual(doc.sections[0].left_margin.cm,3.175,places=2)
         self.assertAlmostEqual(doc.sections[0].top_margin.cm,2.54,places=2)
         self.assertEqual([doc.styles[f'Heading {i}'].font.size.pt for i in range(1,4)],[18,15,14])
         self.assertEqual(len(doc.inline_shapes),0)
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             self.assertFalse(any(n.startswith('word/media/') for n in archive.namelist()))
-        self.assertEqual(self.select('manual-zh-v4')['config']['word_template'],identity)
-        self.assertEqual(self.catalog()['default_id'],'manual-zh-v3')
+        self.assertEqual(self.select('manual-zh-v5')['config']['word_template'],identity)
+        self.assertEqual(self.catalog()['default_id'],'manual-zh-v5')
 
     def test_sample_and_derived_version_preserve_outline_and_black_tables(self):
-        item=next(t for t in self.catalog()['templates'] if t['id']=='manual-zh-v4')
+        item=next(t for t in self.catalog()['templates'] if t['id']=='manual-zh-v5')
         custom=self.request('POST','/word-templates',dict(name='操作手册派生',parent_id=item['id'],settings=copy.deepcopy(item['settings'])),account='a',status=201)
         for template_id in (item['id'],custom['id']):
             data=self.raw('/word-templates/'+template_id+'/sample','POST');doc=Document(io.BytesIO(data))

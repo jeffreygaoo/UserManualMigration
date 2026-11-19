@@ -3,8 +3,8 @@ from .timing import stage
 import json
 import sqlite3
 import uuid
-from contextlib import contextmanager
-from datetime import datetime, timezone
+from contextlib import contextmanager, closing
+from datetime import datetime, timedelta, timezone
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version(version INTEGER PRIMARY KEY);
@@ -60,6 +60,21 @@ CREATE TABLE IF NOT EXISTS ai_drafts(
  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), actor TEXT NOT NULL,
  payload TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ai_drafts_owner ON ai_drafts(project_id,actor);
+CREATE TABLE IF NOT EXISTS ai_connections(
+ id TEXT PRIMARY KEY,name TEXT NOT NULL,provider TEXT NOT NULL,base_url TEXT NOT NULL,
+ key_ref TEXT NOT NULL,models TEXT NOT NULL,default_model TEXT NOT NULL,enabled INTEGER NOT NULL,
+ allow_private INTEGER NOT NULL,allow_http INTEGER NOT NULL,version INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,
+ created_by TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,tested_at TEXT,test_result TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS ai_connections_name ON ai_connections(name) WHERE deleted=0;
+CREATE TABLE IF NOT EXISTS ai_preferences(
+ actor TEXT NOT NULL,project_id TEXT NOT NULL REFERENCES projects(id),connection_id TEXT NOT NULL REFERENCES ai_connections(id),model TEXT NOT NULL,version INTEGER NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(actor,project_id));
+CREATE TABLE IF NOT EXISTS ai_call_records(
+ id TEXT PRIMARY KEY,actor TEXT NOT NULL,project_id TEXT,connection_id TEXT NOT NULL,service_name TEXT NOT NULL,model TEXT NOT NULL,mode TEXT NOT NULL,
+ started REAL NOT NULL,duration_ms INTEGER,outcome TEXT NOT NULL,error_code TEXT,input_tokens INTEGER,output_tokens INTEGER);
+CREATE INDEX IF NOT EXISTS ai_call_recent ON ai_call_records(actor,started);
+CREATE TABLE IF NOT EXISTS ai_leases(id TEXT PRIMARY KEY,actor TEXT NOT NULL,connection_id TEXT NOT NULL,vision INTEGER NOT NULL,expires REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS word_template_deletions(
+ template_id TEXT PRIMARY KEY REFERENCES word_template_versions(id),actor TEXT NOT NULL,deleted_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ai_screenshots(
  id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),actor TEXT NOT NULL,mime TEXT NOT NULL,blob BLOB NOT NULL,thumb BLOB NOT NULL,width INTEGER NOT NULL,height INTEGER NOT NULL,created REAL NOT NULL,expires REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS ai_screenshots_owner ON ai_screenshots(project_id,actor,expires);
@@ -68,7 +83,14 @@ CREATE TABLE IF NOT EXISTS ai_services(
 CREATE TABLE IF NOT EXISTS git_servers(
  authority TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL,
  ca_pem TEXT NOT NULL, version INTEGER NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS save_mutations(
+ mutation_id TEXT NOT NULL, actor TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id),
+ doc_id TEXT NOT NULL, content_hash TEXT NOT NULL, edit_version INTEGER NOT NULL, saved_at TEXT NOT NULL,
+ PRIMARY KEY(actor,project_id,doc_id,mutation_id));
 """
+
+# Idempotency receipts only need to cover in-flight save confirmation windows, not history.
+SAVE_MUTATION_RETENTION_DAYS = 7
 
 
 def now():
@@ -84,13 +106,33 @@ class Database:
         storage.mkdir(parents=True, exist_ok=True)
         self.path = storage / "factory.sqlite3"
         with self.read() as connection:
+            version=None
             if connection.execute("SELECT 1 FROM sqlite_master WHERE name='schema_version'").fetchone():
                 version=connection.execute('SELECT MAX(version) FROM schema_version').fetchone()[0]
-                if version and version>1:
+                if version and version>2:
                     from .errors import FactoryError
                     raise FactoryError('SCHEMA_TOO_NEW','Data schema is newer than this application; restore matching code or backup')
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE name='projects'").fetchone() and version==1:
+                backup_path=storage/('before-material-schema-'+uuid.uuid4().hex+'.sqlite3')
+                with closing(sqlite3.connect(backup_path)) as backup:
+                    connection.backup(backup)
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
+            # Prune expired save idempotency receipts so the table stays bounded.
+            cutoff=(datetime.now(timezone.utc)-timedelta(days=SAVE_MUTATION_RETENTION_DAYS)).isoformat()
+            connection.execute('DELETE FROM save_mutations WHERE saved_at < ?',(cutoff,))
+            connection.commit()
+            from .material_schema import migrate
+            migrate(connection)
+            connection.execute('BEGIN IMMEDIATE')
+            try:
+                if 'project_name_snapshot' not in {r['name'] for r in connection.execute('PRAGMA table_info(ai_call_records)')}:
+                    connection.execute('ALTER TABLE ai_call_records ADD COLUMN project_name_snapshot TEXT')
+                connection.execute('UPDATE ai_call_records SET project_name_snapshot=(SELECT name FROM projects WHERE projects.id=ai_call_records.project_id) WHERE project_name_snapshot IS NULL AND project_id IS NOT NULL')
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
 
     def connect(self):
         connection = sqlite3.connect(self.path, timeout=30)

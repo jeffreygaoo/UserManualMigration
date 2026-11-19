@@ -32,7 +32,8 @@ class AIScreenshotTests(unittest.TestCase):
     def test_limits_invalid_images_expiry_and_duplicate_ids(self):
         for data in (b'',b'not an image',b'x'*(10*1024**2+1)):
             self.assertGreaterEqual(self.upload(data).status_code,400)
-        ids=[self.upload().json()['id'] for _ in range(10)]
+        ids=[self.upload().json()['id'] for _ in range(100)]
+        with self.assertRaises(FactoryError):self.service.ai_screenshots.load(self.alice,self.pid,ids[:11])
         self.assertGreaterEqual(self.upload().status_code,400)
         with self.assertRaises(FactoryError):self.service.ai_screenshots.load(self.alice,self.pid,[ids[0]]*2)
         with self.service.db.transaction() as con:con.execute('UPDATE ai_screenshots SET expires=?',(time.time()-1,))
@@ -41,7 +42,7 @@ class AIScreenshotTests(unittest.TestCase):
         self.assertEqual(self.upload().status_code,201)
 
     def test_multimodal_request_and_whole_candidate_repair(self):
-        self.request('PUT','/ai/config',dict(api_key=FAKE_KEY))
+        __import__('tests.shared_ai_support',fromlist=['configure']).configure(self)
         shot=self.upload().json()['id']
         bad='我先查看现有文档目录和文章格式，确定新文章应放置的位置及命名方式，然后直接新增正文并做基本检查。# 技术概念\n\n正文。'
         good='# 技术概念\n\n完整正文，保留技术解释。'
@@ -54,7 +55,7 @@ class AIScreenshotTests(unittest.TestCase):
         self.assertEqual(self.request('GET',self.base)['edit_version'],1)
 
     def test_failed_repair_never_emits_invalid_candidate_and_releases_guard(self):
-        self.request('PUT','/ai/config',dict(api_key=FAKE_KEY))
+        __import__('tests.shared_ai_support',fromlist=['configure']).configure(self)
         bad='我先查看现有文档目录，然后新增正文。\n\n文章内容。'
         events=[]
         def chunks(*args):yield bad
@@ -62,7 +63,7 @@ class AIScreenshotTests(unittest.TestCase):
             with self.assertRaises(FactoryError) as error:
                 self.service.ai.generate(self.alice,'介绍技术',on_event=events.append,screenshots=[(png('blue'),'image/png')])
         self.assertEqual(error.exception.code,'AI_BODY_BOUNDARY');self.assertEqual(call.call_count,2)
-        self.assertFalse(any(e['type']=='delta' for e in events));self.assertFalse(self.service.ai.image_active)
+        self.assertTrue(any(e['type']=='delta' for e in events));self.assertFalse(any(e['type']=='complete' or e.get('stage')=='checked' for e in events));self.assertFalse(self.service.ai.image_active)
         self.assertEqual(self.service.ai.active,set())
 
 

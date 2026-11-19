@@ -23,7 +23,8 @@ def execute(storage,job_id,node=None,packages=None):
         disk=json.loads((directory/'revision.json').read_text(encoding='utf-8'))
         if canonical(disk)!=canonical(revision): raise FactoryError('REVISION_CHANGED','Frozen manifest changed')
         files=read_archive(directory/'files.zip')
-        baseline,_=read_snapshot(storage,revision['baseline_id'])
+        baseline={'id':None} if revision.get('project_kind')=='material' else read_snapshot(storage,revision['baseline_id'])[0]
+        if revision.get('project_kind')=='material' and json.loads(job['outputs'])!=['docx']:raise FactoryError('OUTPUT_INVALID','Material projects only export Word')
         template_path=directory/'word-template.docx'
         template_data=template_path.read_bytes() if template_path.exists() and template_path.stat().st_size<=2*1024**2 else None
         return export_batch(storage,baseline,revision,files,json.loads(job['outputs']),node,packages,template_data)

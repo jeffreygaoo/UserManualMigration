@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
-VERSION='0.6.13'
+VERSION='0.6.22'
 def run(args,**kwargs):subprocess.run([str(a) for a in args],check=True,**kwargs)
 def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def source(target):
@@ -63,7 +63,7 @@ def windows(output,cache):
     references=['System.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Web.Extensions.dll','Microsoft.CSharp.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll']
     command=[compiler,'/nologo','/target:winexe','/codepage:65001',*['/r:'+r for r in references]]
     run(command+['/out:'+str(stage/'ManualManager.exe'),ROOT/'deploy/windows/Launcher.cs'])
-    (stage/'release.json').write_text(json.dumps(dict(version=VERSION,schema=1,platform='windows-x64',files={p.relative_to(stage).as_posix():sha(p) for p in stage.rglob('*') if p.is_file()}),indent=2))
+    (stage/'release.json').write_text(json.dumps(dict(version=VERSION,schema=2,platform='windows-x64',files={p.relative_to(stage).as_posix():sha(p) for p in stage.rglob('*') if p.is_file()}),indent=2))
     portable=output/('ManualManager-'+VERSION+'-windows-x64.zip');archive(stage,portable)
     setup=output/'setup-stage';setup.mkdir();shutil.copy2(portable,setup/'payload.zip')
     code=(ROOT/'deploy/windows/Setup.cs').read_text(encoding='utf-8').replace('__PAYLOAD_SHA__',sha(portable))

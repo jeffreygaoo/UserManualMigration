@@ -9,7 +9,7 @@ class AIWritingPolicyTests(unittest.TestCase):
     tearDown=fixtures.ApiTests.tearDown
     request=fixtures.ApiTests.request
 
-    def configure(self):self.request('PUT','/ai/config',dict(api_key=FAKE_KEY))
+    def configure(self):__import__('tests.shared_ai_support',fromlist=['configure']).configure(self)
 
     def test_new_without_references_uses_general_knowledge_without_empty_source_or_segment_rules(self):
         self.configure()

@@ -1,6 +1,13 @@
 const messages: Record<string, string> = {
+    MATERIAL_COPY_REQUIRED:'请先将个人素材复制到项目，再关联使用。',MATERIAL_NOT_READY:'素材还未完成解析，请等待或检查解析结果。',MATERIAL_NOT_LINKED:'请先关联对应的素材版本，再采用插图。',MATERIAL_CONTENT_LIMIT:'章节数量或正文总量超过限制，请拆分手册。',
+
+    MATERIAL_FILE_LIMIT:'文件为空或超过上传大小限制。',MATERIAL_TYPE_UNSUPPORTED:'不支持此素材格式，请选择Word、文本、图片或ZIP。',
+    MATERIAL_BATCH_LIMIT:'批次超过文件数量或总体积限制。',MATERIAL_DUPLICATE_PATH:'批次中已有同名路径，原件未覆盖。',
+    MATERIAL_CHANGED:'素材校验失败，请刷新后重新上传。',MATERIAL_PARSE_TIMEOUT:'解析超时，可缩小文件后重试。',
+
+    WORD_TEMPLATE_IN_USE:'仍有项目使用此模板，请先切换关联项目的模板。',WORD_TEMPLATE_DELETED:'模板已删除，历史交付仍保留。',WORD_OUTLINE_DEPTH:'目录或正文标题超过Word九级限制，请减少嵌套后再导出。',
     IMPORT_METHOD_DISABLED:'当前部署不支持该导入方式，请重新加载页面并选择可用方式。',
-    ZIP_UPLOAD_LIMIT:'ZIP 文件不能超过 64 MiB，请移除 node_modules、build 等生成目录后重新压缩。',
+    ZIP_UPLOAD_LIMIT:'ZIP 文件不能超过 128 MiB，请移除 node_modules、build 等生成目录后重新压缩。',
     ZIP_PROJECT_ROOT:'未找到唯一的完整 Docusaurus 工程。请将 package.json、docusaurus.config 和 docs 等一起打包，可保留一层外目录。',
     ARCHIVE_INVALID:'ZIP 已损坏、加密或包含重复路径、特殊文件，请重新打包。',PATH_ESCAPE:'ZIP 中含有不安全的文件路径，已拒绝导入。',
     SOURCE_LIMIT:'工程文件数量或展开大小超过限制，请移除依赖和构建目录。',
@@ -14,13 +21,14 @@ const messages: Record<string, string> = {
     AI_MODELS_UNAVAILABLE:'该服务未提供模型列表，请手动填写模型ID。', AI_MODELS_INVALID:'模型列表格式不兼容，可手动填写模型ID。', AI_MODELS_LIMIT:'模型列表超出查询限制，可重试或手动填写。',
     AI_SCREENSHOT_LIMIT:'最多上传10张截图，每张须大于0且不超过10 MB；请移除不用的截图后重试。',
     AI_BODY_BOUNDARY:'模型修正后仍包含行动说明，请调整提示词或模型后重试。', AI_VISION_UNSUPPORTED:'模型拒绝图片输入，请确认模型支持视觉输入及图片限制，或移除截图重试。',
-    AI_ENDPOINT_DENIED:'该地址尚未获准使用。请使用 DeepSeek、通义千问，或由管理员在“AI 服务配置”中添加并启用对应域名。',
+    AI_SELECTION_REQUIRED:'请选择共享AI服务和模型。',AI_SERVICE_UNAVAILABLE:'服务已停用或删除，请重新选择。',AI_MODEL_UNAVAILABLE:'模型未开放或已移除，请重新选择。',AI_SERVICE_CHANGED:'服务配置已变化，请重新选择后重试。',AI_MODEL_IN_USE:'模型仍被项目偏好使用，请先调整关联项目选择。',AI_SERVICE_EXISTS:'服务名称已存在。',AI_SERVICE_ENABLED:'请先停用服务，再确认删除。',AI_SERVICE_LIMIT:'共享AI服务数量已达到上限。',AI_CONFIGURATION_MOVED:'请前往AI服务管理配置共享服务。',
+    AI_ENDPOINT_DENIED:'服务地址未通过网络安全检查，请由管理员检查AI服务管理中的地址与内网访问设置。',
     AI_REFERENCE_LIMIT:'参考文章内容过多，请减少篇数或选择较短的文章。', AI_CANCELLED:'已停止生成，文章未修改。',
     AI_DRAFT_LIMIT:'草稿达到数量或大小上限，请删除不再需要的候选后重试。', AI_DRAFT_CONFLICT:'其他窗口已修改这份草稿，请重新载入或另存一份。',
     WORD_TEMPLATE_INVALID:'模板格式或样式设置不受支持，请检查文件和填写内容。', WORD_TEMPLATE_LIMIT:'模板文件超过 2 MiB，请缩小文件后再上传。',
     WORD_TEMPLATE_MISSING:'模板版本不存在或冻结文件缺失，请检查模板存储。', WORD_TEMPLATE_CHANGED:'模板校验失败，已停止生成，请检查模板文件是否被修改。',
     WORD_TEMPLATE_ARCHIVED:'该模板已停用，请选择其他版本。',
-    AI_NOT_CONFIGURED:'请先配置 API Key，再使用 AI 写作。', AI_KEY_INVALID:'API Key 格式不正确，请重新填写。',
+    AI_NOT_CONFIGURED:'尚无可用共享服务或密钥不可用，请联系管理员配置AI服务。', AI_KEY_INVALID:'API Key 格式不正确，请重新填写。',
     AI_AUTH:'模型服务拒绝了密钥，请检查 API Key 是否有效。', AI_BALANCE:'模型账户余额不足，请充值后重试。',
     AI_RATE_LIMIT:'模型服务请求频繁，请稍后重试。', AI_PROVIDER_ERROR:'模型服务暂时不可用，或模型名称不正确。请检查配置后重试。',
     AI_TIMEOUT:'模型响应超时，文章未修改。可缩短要求后重试。', AI_NETWORK:'无法连接模型服务，请检查网络。',
@@ -31,6 +39,8 @@ const messages: Record<string, string> = {
     DELETE_CHANGED:'删除范围已变化，请重新预览并确认。', DELETE_CONFIRMATION:'请完整输入提示的删除确认文字。', ARTIFACT_DELETED:'该批次已删除，无法下载或重试生成。',
     UNAUTHORIZED: '登录已失效，请重新登录。', FORBIDDEN: '当前账户没有执行此操作的权限。', NOT_FOUND: '内容不存在，或你没有访问权限。',
     REVISION_CONFLICT: '其他操作已更新项目。你的修改仍保留，请先重新载入服务器版本，再决定如何合并。',
+    MUTATION_CONFLICT: '保存请求标识已被使用且内容不同，请重新编辑后再保存。',
+    NETWORK_ERROR: '网络连接异常，请检查网络后重试。',
     PATH_DENIED: '该目录不在管理员允许导入的范围内。', SOURCE_MISSING: '运行服务的电脑上找不到这个目录。',
     GIT_HOST_DENIED: '该 Git 主机尚未获得管理员授权。', GIT_URL_DENIED: '请使用不含凭据的 HTTPS Git 地址。',
     GIT_FETCH_FAILED: 'Git 访问失败，请检查仓库地址、分支或提交、网络，以及令牌的有效期和读取权限。',
@@ -50,6 +60,7 @@ const messages: Record<string, string> = {
 export class ApiError extends Error {
     constructor(public code: string, public status: number, message: string) { super(messages[code] || message || '操作失败，请稍后重试。'); }
 }
+export type DownloadProgress={loaded:number;total?:number};
 export class Api {
     private imageCache = new Map<string, Blob>();
     private imageRequests = new Map<string, Promise<Blob>>();
@@ -75,7 +86,7 @@ export class Api {
         return response;
     }
     async get<T>(path: string) { return (await this.raw(path)).json() as Promise<T>; }
-    async send<T>(path: string, method: string, data: unknown) { return (await this.raw(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })).json() as Promise<T>; }
+    async send<T>(path: string, method: string, data: unknown, signal?: AbortSignal) { return (await this.raw(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal })).json() as Promise<T>; }
     uploadZip<T>(name:string,file:File,onProgress:(percent:number)=>void):Promise<T>{
         return new Promise((resolve,reject)=>{
             const xhr=new XMLHttpRequest();xhr.open('POST','/api/v1/sources/import/zip?display_name='+encodeURIComponent(name));
@@ -87,6 +98,22 @@ export class Api {
                 if(xhr.status>=200&&xhr.status<300)resolve(data as T);
                 else{if(xhr.status===401)window.dispatchEvent(new Event('session-expired'));reject(new ApiError(data?.error?.code||'HTTP_ERROR',xhr.status,data?.error?.message));}
             };xhr.send(file);
+        });
+    }
+    uploadMaterial<T>(params:Record<string,string>,file:File,onProgress:(percent:number)=>void,signal:AbortSignal):Promise<T>{
+        return new Promise((resolve,reject)=>{
+            const xhr=new XMLHttpRequest();xhr.open('POST','/api/v1/materials/upload?'+new URLSearchParams(params));
+            xhr.setRequestHeader('Content-Type','application/octet-stream');xhr.setRequestHeader('X-Requested-With','ManualFactory');xhr.timeout=300000;
+            const abort=()=>xhr.abort();signal.addEventListener('abort',abort,{once:true});
+            const finish=()=>signal.removeEventListener('abort',abort);
+            xhr.upload.onprogress=e=>{if(e.lengthComputable)onProgress(Math.round(e.loaded/e.total*100));};
+            xhr.onerror=()=>{finish();reject(new ApiError('NETWORK_ERROR',0,'上传连接中断；已完成的文件会保留，请刷新列表后再重试。'));};
+            xhr.ontimeout=()=>{finish();reject(new ApiError('UPLOAD_TIMEOUT',0,'上传超时，请先刷新素材列表，确认是否已入库。'));};
+            xhr.onabort=()=>{finish();reject(new DOMException('Upload stopped','AbortError'));};
+            xhr.onload=()=>{finish();let data;try{data=JSON.parse(xhr.responseText);}catch{reject(new ApiError('HTTP_ERROR',xhr.status,'上传响应无法读取，请刷新列表检查结果。'));return;}
+                if(xhr.status>=200&&xhr.status<300)resolve(data as T);
+                else{if(xhr.status===401)window.dispatchEvent(new Event('session-expired'));reject(new ApiError(data?.error?.code||'HTTP_ERROR',xhr.status,data?.error?.message));}
+            };if(signal.aborted){finish();reject(new DOMException('Upload stopped','AbortError'));}else xhr.send(file);
         });
     }
     async stream<T>(path:string,data:unknown,onEvent:(event:{type:string;text?:string;segment?:number;segments?:number;stage?:string})=>void,signal:AbortSignal):Promise<T>{
@@ -147,5 +174,22 @@ export class Api {
         catch(e){if(controller.signal.aborted)throw new ApiError('IMAGE_TIMEOUT',408,'图片加载超时，请重试。');throw e;}
         finally {this.imageActive--;this.wakeImages();}
     }
-    async download(job: string, kind: string) { const blob = await (await this.raw(`/exports/${job}/artifacts/${kind}`)).blob(); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `用户手册.${kind}`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+    async downloadFile(path:string,fileName:string,onProgress:(p:DownloadProgress)=>void,init:RequestInit={}) {
+        const response=await this.raw(path,init),length=Number(response.headers.get('Content-Length'));
+        const encoding=response.headers.get('Content-Encoding');
+        const total=length>0&&Number.isFinite(length)&&(!encoding||encoding==='identity')?length:undefined;
+        let blob:Blob;
+        if(response.body){
+            const reader=response.body.getReader(),chunks:BlobPart[]=[];let loaded=0;onProgress({loaded,total});
+            try{while(true){const {done,value}=await reader.read();if(done)break;chunks.push(value);loaded+=value.byteLength;onProgress({loaded,total});}}
+            catch(e){await reader.cancel().catch(()=>{});throw e;}
+            finally{reader.releaseLock();}
+            blob=new Blob(chunks,{type:response.headers.get('Content-Type')||'application/octet-stream'});
+        }else{blob=await response.blob();onProgress({loaded:blob.size,total});}
+        if(init.signal?.aborted)throw new DOMException('Download stopped','AbortError');
+        if(!blob.size)throw new ApiError('DOWNLOAD_EMPTY',502,'返回的文件为空，请重试或重新生成。');
+        const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=fileName;a.hidden=true;document.body.appendChild(a);
+        try{a.click();}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+    }
+    async download(job:string,kind:string){return this.downloadFile(`/exports/${job}/artifacts/${kind}`,`用户手册.${kind}`,()=>{});}
 }

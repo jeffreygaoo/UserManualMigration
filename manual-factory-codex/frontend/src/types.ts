@@ -10,6 +10,7 @@ export type Operation = {
     file?: string;
     content?: string;
     position?: number;
+    parent_node_id?: string|null;
 };
 export type Project = {
     owner: string;
@@ -23,6 +24,7 @@ export type Project = {
     edit_version: number;
     updated_at: string;
     can_write: boolean;
+    save_receipt?: { doc_id: string; mutation_id: string | null; saved_at: string } | null;
     config: {
         word_template?: {id:string;sha256:string;renderer_version:number}|null;
         name: string;
@@ -41,14 +43,17 @@ export type Chapter = {
     slug: string;
     file: string;
     state: 'inherited' | 'overridden' | 'added' | 'removed';
+    sidebar_label?: string | null;
 };
 export type Tree = {
     edit_version: number;
+    navigation?: NavigationNode[];
     modules: {
         name: string;
         documents: Chapter[];
     }[];
 };
+export type NavigationNode={id:string;kind:'article'|'group';parent_id:string|null;position:number;doc_id?:string;title:string;state:Chapter['state'];path:string[];depth:number;can_parent:boolean;file?:string;slug?:string};
 export type DocumentData = {
     doc_id: string;
     baseline_content: string | null;
@@ -56,6 +61,7 @@ export type DocumentData = {
     draft_content: string | null;
     removed: boolean;
     edit_version: number;
+    last_saved_at?: string | null;
 };
 export type Baseline = {
     id: string;

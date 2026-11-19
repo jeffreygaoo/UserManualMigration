@@ -25,6 +25,7 @@ class Worker:
         self._last_cleanup=0
 
     def claim(self):
+        if os.environ.get('MF_COMPAT_READONLY')=='1':return None
         if time.monotonic()-self._last_cleanup>30:
             from .project_deletion import ProjectDeletion
             ProjectDeletion(self.service).cleanup_pending()
@@ -94,8 +95,11 @@ class Worker:
                 return json.loads(result_file.read_text(encoding='utf-8'))
 
     def run_once(self):
+        if os.environ.get('MF_COMPAT_READONLY')=='1':return False
         job=self.claim()
-        if job is None: return None
+        if job is None:
+            from .material_worker import MaterialWorker
+            return MaterialWorker(self.service).run_once()
         job['_deadline']=time.monotonic()+self.settings.export_timeout_seconds
         stop=threading.Event()
         thread=threading.Thread(target=self._heartbeat,args=(job,stop),daemon=True)
