@@ -59,7 +59,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.22',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.23',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     material_enabled=os.environ.get("MF_ENABLE_MATERIALS", "").lower() in ("1", "true", "yes")
     app.state.service=service
