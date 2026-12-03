@@ -21,6 +21,8 @@ JobId=Annotated[str,ApiPath(pattern=r'^job_[0-9a-f]{32}$')]
 DocId=Annotated[str,ApiPath(pattern=r'^(doc|new)_[0-9a-f]{32}$')]
 BaseId=Annotated[str,ApiPath(pattern=r'^base_[0-9a-f]{32}$')]
 DraftId=Annotated[str,ApiPath(pattern=r'^aid_[0-9a-f]{32}$')]
+GitPushTargetId=Annotated[str,ApiPath(pattern=r'^gpt_[0-9a-f]{32}$')]
+GitPushJobId=Annotated[str,ApiPath(pattern=r'^gpush_[0-9a-f]{32}$')]
 
 
 class BodyLimitMiddleware:
@@ -59,7 +61,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.22',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.24',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     material_enabled=os.environ.get("MF_ENABLE_MATERIALS", "").lower() in ("1", "true", "yes")
     app.state.service=service
@@ -69,7 +71,10 @@ def create_app(settings=None):
     async def domain_error(request,exc):
         status={'UNAUTHORIZED':401,'FORBIDDEN':403,'IMPORT_METHOD_DISABLED':403,'NOT_FOUND':404,'REVISION_CONFLICT':409,
                 'JOB_BUSY':409,'SOURCE_IN_USE':409,'SOURCE_CLEANUP_PENDING':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
-                'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,'LOGIN_RATE_LIMIT':429,'USER_EXISTS':409,'USER_PROTECTED':403,'LINK_STALE':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
+                'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,
+                'GIT_TARGET_NOT_FOUND':404,'GIT_TARGET_CHANGED':409,'JOB_LEASE_LOST':409,'GIT_PUSH_CONFLICT':409,'GIT_PUSH_CONFIRMATION_REQUIRED':409,'GIT_PUSH_FORBIDDEN':403,
+                'GIT_AUTH_FAILED':401,'GIT_PUSH_TIMEOUT':504,
+                'LOGIN_RATE_LIMIT':429,'USER_EXISTS':409,'USER_PROTECTED':403,'LINK_STALE':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
         return JSONResponse({'error':exc.as_dict()},status_code=status)
 
     @app.exception_handler(RequestValidationError)
@@ -409,6 +414,49 @@ def create_app(settings=None):
 
     @router.put('/system/git-servers')
     def save_git_server(body:s.GitServerSave,actor:Actor)->dict[str,Any]:return service.git_servers.save(actor,body.model_dump())
+
+    @router.get('/system/git-push-targets')
+    def admin_git_push_targets(actor:Actor)->dict[str,Any]:return service.git_push.list_admin_targets(actor)
+
+    @router.post('/system/git-push-targets',status_code=201)
+    def create_git_push_target(body:s.GitPushTargetSave,actor:Actor)->dict[str,Any]:return service.git_push.save_target(actor,body.model_dump())
+
+    @router.put('/system/git-push-targets/{target_id}')
+    def update_git_push_target(target_id:GitPushTargetId,body:s.GitPushTargetSave,actor:Actor)->dict[str,Any]:return service.git_push.save_target(actor,body.model_dump(),target_id)
+
+    @router.delete('/system/git-push-targets/{target_id}')
+    def delete_git_push_target(target_id:GitPushTargetId,body:s.GitPushTargetDelete,actor:Actor)->dict[str,Any]:return service.git_push.delete_target(actor,target_id,body.expected_version,body.confirmation)
+
+    @router.post('/system/git-push-targets/{target_id}/test')
+    def test_git_push_target(target_id:GitPushTargetId,actor:Actor)->dict[str,Any]:return service.git_push.test_target(actor,target_id)
+
+    @router.get('/git-push/targets')
+    def git_push_targets(actor:Actor)->dict[str,Any]:return service.git_push.list_targets(actor)
+
+    @router.post('/git-push/personal-credential/status')
+    def git_push_personal_status(body:s.GitAccess,actor:Actor)->dict[str,Any]:return service.git_push.personal_credential_status(actor,body.repository_url)
+
+    @router.post('/git-push/personal-credential')
+    def git_push_personal_save(body:s.GitPushPersonalCredential,actor:Actor)->dict[str,Any]:return service.git_push.save_personal_credential(actor,body.repository_url,body.username,body.token)
+
+    @router.post('/git-push/personal-credential/remove')
+    def git_push_personal_remove(body:s.GitAccess,actor:Actor)->dict[str,Any]:return service.git_push.clear_personal_credential(actor,body.repository_url)
+
+    @router.post('/baselines/{baseline_id}/git-push/preflight')
+    def git_push_preflight(baseline_id:BaseId,body:s.GitPushPreflight,actor:Actor)->dict[str,Any]:return service.git_push.preflight(actor,baseline_id,body.model_dump())
+
+    @router.post('/baselines/{baseline_id}/git-push',status_code=202)
+    def git_push_create(baseline_id:BaseId,body:s.GitPushCreate,actor:Actor)->dict[str,Any]:return service.git_push.create_job(actor,baseline_id,body.model_dump())
+
+    @router.get('/baselines/{baseline_id}/git-push/jobs')
+    def git_push_jobs(baseline_id:BaseId,actor:Actor)->list[dict[str,Any]]:return service.git_push.list_jobs(actor,baseline_id)
+
+    @router.get('/git-push/jobs/{job_id}')
+    def git_push_job(job_id:GitPushJobId,actor:Actor)->dict[str,Any]:return service.git_push.get_job(actor,job_id)
+
+    @router.post('/projects/{project_id}/publish-source',status_code=201)
+    def publish_project_source(project_id:ProjectId,body:s.PublishProjectSource,actor:Actor)->dict[str,Any]:
+        return service.publish_project_as_source(actor,project_id,body.display_name,body.expected_revision,body.accept_reference_risks)
 
     @router.post('/sources/git/status')
     def git_credential_status(body:s.GitAccess,actor:Actor)->dict[str,Any]:return service.git_credentials.status(actor,body.repository_url)

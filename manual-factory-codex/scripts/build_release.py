@@ -10,11 +10,19 @@ import zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
-VERSION='0.6.22'
+VERSION=(ROOT/'VERSION').read_text(encoding='utf-8').strip()
 def run(args,**kwargs):subprocess.run([str(a) for a in args],check=True,**kwargs)
 def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+def tracked_source(folder,target,exclude=()):
+    names=subprocess.check_output(['git','ls-files','-z','--',folder],cwd=ROOT).decode('utf-8').split('\0')
+    for name in filter(None,names):
+        relative=Path(name).relative_to(folder)
+        if any(part in exclude for part in relative.parts) or name.endswith('.tsbuildinfo'):continue
+        destination=target/relative;destination.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(ROOT/name,destination)
+
 def source(target):
-    shutil.copytree(ROOT/'manual_factory',target/'manual_factory',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+    tracked_source('manual_factory',target/'manual_factory')
     shutil.copytree(ROOT/'frontend/dist',target/'frontend/dist')
 def archive(directory,target):
     with zipfile.ZipFile(target,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as out:
@@ -108,14 +116,16 @@ SourceFiles0={directory}\\
     return [installer,portable]
 def compose(output):
     stage=output/'compose';stage.mkdir()
-    shutil.copytree(ROOT/'manual_factory',stage/'manual_factory',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
-    shutil.copytree(ROOT/'frontend',stage/'frontend',ignore=shutil.ignore_patterns('node_modules','dist','*.tsbuildinfo','e2e'))
-    shutil.copytree(ROOT/'deploy',stage/'deploy',ignore=shutil.ignore_patterns('windows'))
-    for name in ('Dockerfile','.dockerignore','requirements-release.txt'):shutil.copy2(ROOT/name,stage/name)
+    tracked_source('manual_factory',stage/'manual_factory')
+    tracked_source('frontend',stage/'frontend',exclude=('node_modules','dist','e2e'))
+    tracked_source('deploy',stage/'deploy',exclude=('windows',))
+    for name in ('Dockerfile','.dockerignore','requirements-release.txt','VERSION'):shutil.copy2(ROOT/name,stage/name)
     shutil.copy2(ROOT/'docs/DEPLOYMENT.md',stage/'DEPLOYMENT.md')
     result=output/('ManualManager-'+VERSION+'-compose.zip');archive(stage,result);return [result]
 def main():
     p=argparse.ArgumentParser();p.add_argument('--output',type=Path,required=True);p.add_argument('--windows',action='store_true');p.add_argument('--compose',action='store_true');p.add_argument('--cache',type=Path,default=ROOT/'.poc/release-downloads');args=p.parse_args()
+    status=subprocess.run(['git','status','--porcelain','--untracked-files=normal','--','.'],cwd=ROOT,capture_output=True,text=True,check=True)
+    if status.stdout.strip():raise RuntimeError('Build releases from a clean checkout of the release tag; preserve or commit local work first')
     output=args.output.resolve();output.mkdir(parents=True,exist_ok=True);args.cache.mkdir(parents=True,exist_ok=True)
     artifacts=[]
     if args.windows:artifacts+=windows(output,args.cache.resolve())

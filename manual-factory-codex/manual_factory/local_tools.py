@@ -57,6 +57,9 @@ def _backup(source,destination,offline=False):
     try:
         if con.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]:
             raise FactoryError('BACKUP_BUSY','Drain the export queue before backup')
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='git_push_jobs'").fetchone():
+            if con.execute("SELECT COUNT(*) FROM git_push_jobs WHERE state IN ('queued','running')").fetchone()[0]:
+                raise FactoryError('BACKUP_BUSY','Drain the Git push queue before backup')
     finally: con.close()
     destination.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent,prefix='backup-') as temporary:

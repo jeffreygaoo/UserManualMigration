@@ -17,7 +17,56 @@ def fail(code,message):raise FactoryError('NAVIGATION_'+code,message)
 def article_id(doc_id):return 'nav_'+doc_id
 
 
+def _derive_from_explicit(documents, explicit_sidebar):
+    by_native = {d.get('native_id'): d for d in documents if d.get('native_id')}
+    nodes = []
+    positions = {}
+    placed = set()
+
+    def add_node(node):
+        parent = node['parent_id']
+        node['position'] = positions.get(parent, 0)
+        positions[parent] = node['position'] + 1
+        nodes.append(node)
+
+    def walk(items, parent=None, path_key=''):
+        for idx, item in enumerate(items):
+            if isinstance(item, str):
+                doc = by_native.get(item)
+                if doc and doc['id'] not in placed:
+                    placed.add(doc['id'])
+                    add_node(dict(id=article_id(doc['id']), kind='article', doc_id=doc['id'], parent_id=parent))
+            elif isinstance(item, dict) and item.get('type') == 'doc':
+                doc = by_native.get(item.get('id'))
+                if doc and doc['id'] not in placed:
+                    placed.add(doc['id'])
+                    add_node(dict(id=article_id(doc['id']), kind='article', doc_id=doc['id'], parent_id=parent))
+            elif isinstance(item, dict) and item.get('type') == 'category':
+                link = item.get('link')
+                linked_doc = by_native.get(link.get('id')) if isinstance(link, dict) and link.get('type') == 'doc' else None
+                if linked_doc and linked_doc['id'] not in placed:
+                    placed.add(linked_doc['id'])
+                    ident = article_id(linked_doc['id'])
+                    add_node(dict(id=ident, kind='article', doc_id=linked_doc['id'], parent_id=parent))
+                    walk(item.get('items', []), ident, f'{path_key}/{idx}')
+                else:
+                    label = item.get('label', f'分组 {idx + 1}')
+                    sig = f'explicit:{path_key}/{idx}:{label}'
+                    ident = 'nav_group_' + hashlib.sha256(sig.encode()).hexdigest()[:24]
+                    add_node(dict(id=ident, kind='group', parent_id=parent, title=label, source_path='docs'))
+                    walk(item.get('items', []), ident, f'{path_key}/{idx}')
+
+    walk(explicit_sidebar)
+    for d in documents:
+        if d['id'] not in placed:
+            placed.add(d['id'])
+            add_node(dict(id=article_id(d['id']), kind='article', doc_id=d['id'], parent_id=None))
+    return dict(version=1, nodes=nodes)
+
+
 def derive(documents,baseline):
+    if baseline.get('sidebar_mode')=='explicit' and isinstance(baseline.get('explicit_sidebar'),list):
+        return _derive_from_explicit(documents,baseline['explicit_sidebar'])
     from .word_outline import outline
     categories=baseline.get('categories',{})
     files={path+'/_category_.json':json.dumps(value).encode() for path,value in categories.items()}
@@ -211,7 +260,7 @@ def sidebar(nav,documents,baseline,files):
     from .storage import safe_relative
     name=baseline['sidebar_file'];source=files[name].decode('utf-8-sig')
     source=re.sub(r'/\*[\s\S]*?\*/|//[^\n]*','',source)
-    match=re.search(r'\b([A-Za-z_]\w*)\s*:\s*\[',source)
+    match=re.search(r'["\']?([A-Za-z_]\w*)["\']?\s*:\s*\[',source)
     if not match:fail('SIDEBAR_UNSUPPORTED','无法识别原侧边栏名称')
     docs={d['id']:d for d in documents};ids={}
     for d in documents:

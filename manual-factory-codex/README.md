@@ -1,5 +1,7 @@
 # 项目手册工厂｜Codex 开发文档包
 
+正式发布基线：**V1.0.0**（2026-12-03当前服务器版本）。见[版本管理规则](docs/VERSION_MANAGEMENT.md)及[发布清单](release-manifests/v1.0.0.json)。
+
 2026-11-11 0.6.16 新增统一[AI服务管理](docs/SHARED_AI_SERVICES.md)：管理员维护共享连接，项目按用户选择服务与模型；旧个人密钥不自动共享。
 
 

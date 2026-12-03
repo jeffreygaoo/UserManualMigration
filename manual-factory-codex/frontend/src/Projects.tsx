@@ -5,11 +5,13 @@ import { Api } from './api';
 import type { Actor, Baseline, Manifest, Project } from './types';
 import ScopeTree from './ScopeTree';
 import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal } from './ui';
+import HelpButton from './help/HelpButton';
 type DeletePlan={project_id:string;name:string;counts:Record<string,number>;delivery_count:number;bytes:number;confirmation:string;plan_token:string};
-export default function Projects({ api, actor, onOpen }: {
+export default function Projects({ api, actor, onOpen, onHelp }: {
     api: Api;
     actor: Actor;
     onOpen: (id: string) => void;
+    onHelp?: () => void;
 }) {
     const [items, setItems] = useState<Project[]>([]), [baselines, setBaselines] = useState<Baseline[]>([]), [loading, setLoading] = useState(true), [query, setQuery] = useState(''), [error, setError] = useState('');
     const [show, setShow] = useState(false), [name, setName] = useState(''), [customer, setCustomer] = useState(''), [platform, setPlatform] = useState(''), [baseline, setBaseline] = useState(''), [manifest, setManifest] = useState<Manifest | null>(null), [excluded, setExcluded] = useState<string[]>([]), [busy, setBusy] = useState(false);
@@ -59,7 +61,8 @@ export default function Projects({ api, actor, onOpen }: {
         catch(e){setRenameError((e as Error).message);}finally{setBusy(false);}
     }
     const filtered = items.filter(p => (p.name + ' ' + p.customer + ' ' + p.creator_name).toLowerCase().includes(query.toLowerCase()));
-    return <div className="page"><div className="page-heading"><div><span className="eyebrow">YOUR MANUALS</span><h1>项目手册</h1><p>从标准出发，为每一次交付保留恰好的内容。</p></div>{actor.role !== 'viewer' && <Button kind="primary" onClick={() => { setError(''); setShow(true); }}><Plus size={18}/>新建项目手册</Button>}</div>
+    return <div className="page"><div className="page-heading"><div><span className="eyebrow">YOUR MANUALS</span><h1>项目手册</h1><p>从标准出发，为每一次交付保留恰好的内容。</p></div><span style={{display:'flex',gap:8}}>{onHelp&&<HelpButton onClick={onHelp}/>}
+    {actor.role !== 'viewer' && <Button kind="primary" onClick={() => { setError(''); setShow(true); }}><Plus size={18}/>新建项目手册</Button>}</span></div>
     <ErrorBox error={error} onClose={() => setError('')}/>
     {notice&&<p role="status">{notice}</p>}
     {actor.role==='admin'&&<AdminOverview api={api}/>}

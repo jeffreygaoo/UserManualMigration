@@ -87,6 +87,45 @@ CREATE TABLE IF NOT EXISTS save_mutations(
  mutation_id TEXT NOT NULL, actor TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id),
  doc_id TEXT NOT NULL, content_hash TEXT NOT NULL, edit_version INTEGER NOT NULL, saved_at TEXT NOT NULL,
  PRIMARY KEY(actor,project_id,doc_id,mutation_id));
+CREATE TABLE IF NOT EXISTS git_push_targets(
+ id TEXT PRIMARY KEY,
+ name TEXT NOT NULL,
+ repository_url TEXT NOT NULL,
+ username TEXT NOT NULL DEFAULT 'oauth2',
+ default_branch_prefix TEXT NOT NULL DEFAULT 'manual/',
+ preserve_paths TEXT NOT NULL DEFAULT '[".gitlab-ci.yml","helm","k8s","deploy","charts"]',
+ is_default INTEGER NOT NULL DEFAULT 0,
+ enabled INTEGER NOT NULL DEFAULT 1,
+ version INTEGER NOT NULL DEFAULT 1,
+ created_by TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS git_push_targets_name ON git_push_targets(name);
+CREATE TABLE IF NOT EXISTS git_push_jobs(
+ id TEXT PRIMARY KEY,
+ baseline_id TEXT NOT NULL REFERENCES baselines(id),
+ target_id TEXT,
+ target_version INTEGER,
+ repository_url TEXT NOT NULL,
+ credential_mode TEXT NOT NULL,
+ branch TEXT NOT NULL,
+ commit_message TEXT NOT NULL,
+ preserve_paths TEXT NOT NULL,
+ expected_remote_sha TEXT,
+ allow_existing_branch INTEGER NOT NULL DEFAULT 0,
+ confirmed_branch_name TEXT NOT NULL DEFAULT '',
+ state TEXT NOT NULL,
+ commit_sha TEXT,
+ changed_files INTEGER,
+ claim TEXT,
+ lease_until REAL,
+ error TEXT,
+ created_by TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ started_at TEXT,
+ finished_at TEXT);
+CREATE INDEX IF NOT EXISTS git_push_jobs_queue ON git_push_jobs(state,created_at);
+CREATE INDEX IF NOT EXISTS git_push_jobs_baseline ON git_push_jobs(baseline_id,created_at);
 """
 
 # Idempotency receipts only need to cover in-flight save confirmation windows, not history.
@@ -129,6 +168,15 @@ class Database:
                 if 'project_name_snapshot' not in {r['name'] for r in connection.execute('PRAGMA table_info(ai_call_records)')}:
                     connection.execute('ALTER TABLE ai_call_records ADD COLUMN project_name_snapshot TEXT')
                 connection.execute('UPDATE ai_call_records SET project_name_snapshot=(SELECT name FROM projects WHERE projects.id=ai_call_records.project_id) WHERE project_name_snapshot IS NULL AND project_id IS NOT NULL')
+                push_cols = {r['name'] for r in connection.execute('PRAGMA table_info(git_push_jobs)')}
+                for col, ddl in (
+                    ('target_version', 'INTEGER'),
+                    ('expected_remote_sha', 'TEXT'),
+                    ('allow_existing_branch', 'INTEGER NOT NULL DEFAULT 0'),
+                    ('confirmed_branch_name', "TEXT NOT NULL DEFAULT ''"),
+                ):
+                    if col not in push_cols:
+                        connection.execute(f'ALTER TABLE git_push_jobs ADD COLUMN {col} {ddl}')
                 connection.commit()
             except Exception:
                 connection.rollback()

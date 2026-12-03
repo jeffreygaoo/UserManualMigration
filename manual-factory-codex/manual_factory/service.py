@@ -51,6 +51,8 @@ class Service:
         self.git_credentials=GitCredentials(self)
         from .git_servers import GitServers
         self.git_servers=GitServers(self)
+        from .git_push import GitPushManager
+        self.git_push=GitPushManager(self)
 
     def ai_generate(self, actor, project_id, values, on_event=None, cancel=None):
         with self.db.read() as con:
@@ -185,6 +187,80 @@ class Service:
                     resolved_revision=baseline['provenance']['resolved_revision'], documents=len(baseline['documents']),
                     validation=baseline['diagnostics'])
 
+    def publish_project_as_source(self, actor, project_id, display_name, expected_revision, accept_reference_risks=False):
+        self.require_role(actor, 'admin', 'editor')
+        check_secret(display_name)
+        with self.db.read(snapshot=True) as con:
+            project = self._project(con, project_id, actor, write=True)
+            if project['status'] == 'archived':
+                raise FactoryError('PROJECT_ARCHIVED', 'Restore the project before publishing as a standard source')
+            if project['edit_version'] != expected_revision:
+                raise FactoryError('REVISION_CONFLICT', 'Project changed; reload before publishing')
+        with self.capacity.reserve(1024**3):
+            with self.db.read(snapshot=True) as con:
+                project = self._project(con, project_id, actor, write=True)
+                if project['status'] == 'archived':
+                    raise FactoryError('PROJECT_ARCHIVED', 'Restore the project before publishing as a standard source')
+                if project['edit_version'] != expected_revision:
+                    raise FactoryError('REVISION_CONFLICT', 'Project changed; reload before publishing')
+                _, revision, files = self._merge(con, project)
+            if any(d['severity'] == 'BLOCKER' for d in revision['diagnostics']):
+                raise FactoryError('VALIDATION_BLOCKED', 'Resolve blocking project diagnostics before publishing as standard source')
+            from .reference_risks import risks
+            if risks(revision) and not accept_reference_risks:
+                raise FactoryError('REFERENCE_CONFIRMATION_REQUIRED', 'Project contains reference risks; confirm before publishing')
+            from .parser import parse
+            from .storage import checksums
+            parsed = parse(files)
+            hashes = checksums(files)
+            content_hash = digest(canonical(hashes))
+            origin = {
+                'type': 'project_snapshot',
+                'project_id': project['id'],
+                'project_name': project['name'],
+                'project_edit_version': project['edit_version'],
+                'parent_baseline_id': project['baseline_id'],
+                'published_by': actor.id,
+                'resolved_revision': content_hash,
+            }
+            baseline_id = 'base_' + digest(canonical({'content': content_hash, 'origin': origin, 'parser_version': 2}))[:32]
+            base = self.settings.storage / 'baseline'
+            base.mkdir(parents=True, exist_ok=True)
+            target = base / baseline_id
+            manifest = dict(id=baseline_id, content_hash=content_hash, files=hashes, excluded=[],
+                            provenance=origin, parser_version=2, **parsed)
+            if target.exists():
+                manifest = read_snapshot(self.settings.storage, baseline_id)[0]
+            else:
+                with tempfile.TemporaryDirectory(dir=base, prefix='publish-') as temporary:
+                    stage_dir = Path(temporary) / 'snapshot'
+                    stage_dir.mkdir()
+                    for key, data in files.items():
+                        path = stage_dir / 'source' / key
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(data)
+                    atomic_json(stage_dir / 'manifest.json', manifest)
+                    publish_directory(stage_dir, target)
+            self.capacity.check()
+            with self.db.transaction() as con:
+                existing = con.execute('SELECT source_id FROM baselines WHERE id=?', (manifest['id'],)).fetchone()
+                deleted = con.execute('SELECT cleanup_pending FROM source_deletions WHERE baseline_id=?', (manifest['id'],)).fetchone()
+                if deleted and deleted['cleanup_pending']:
+                    raise FactoryError('SOURCE_CLEANUP_PENDING', '标准源正在清理，请稍后重试')
+                source_id = existing['source_id'] if existing else identifier('src')
+                if not existing:
+                    con.execute('INSERT INTO sources VALUES(?,?,?,?,?,?)',
+                                (source_id, display_name, 'project_snapshot', encode(origin), actor.id, now()))
+                    con.execute('INSERT INTO baselines VALUES(?,?,?,?)', (manifest['id'], source_id, encode(manifest), now()))
+                elif deleted:
+                    con.execute('DELETE FROM source_deletions WHERE baseline_id=?', (manifest['id'],))
+                    con.execute('UPDATE baselines SET created_at=? WHERE id=?', (now(), manifest['id']))
+                    con.execute('UPDATE sources SET name=?,kind=?,reference=? WHERE id=?', (display_name, 'project_snapshot', encode(origin), source_id))
+                audit(con, actor.id, project['id'], 'source.publish_from_project', manifest['id'])
+            return dict(source_id=source_id, baseline_id=manifest['id'], display_name=display_name,
+                        source_type='project_snapshot', resolved_revision=content_hash,
+                        documents=len(manifest['documents']), origin=origin, validation=manifest['diagnostics'])
+
     def sources(self, actor):
         self.require_role(actor, 'admin')
         with self.db.read(snapshot=True) as con:
@@ -206,8 +282,26 @@ class Service:
                 row = con.execute('SELECT manifest FROM baselines b WHERE id=? AND NOT EXISTS(SELECT 1 FROM source_deletions d WHERE d.baseline_id=b.id)',(baseline_id,)).fetchone()
                 if not row: raise FactoryError('NOT_FOUND','Baseline not found')
                 return json.loads(row['manifest'])
-            return [dict(id=r['id'],source_id=r['source_id'],created_at=r['created_at'],display_name=r['name'],documents=len(json.loads(r['manifest'])['documents']),project_count=r['project_count'])
-                for r in con.execute("SELECT b.*,s.name,(SELECT COUNT(*) FROM projects p WHERE p.baseline_id=b.id AND p.status!='deleted') AS project_count FROM baselines b JOIN sources s ON s.id=b.source_id WHERE NOT EXISTS(SELECT 1 FROM source_deletions d WHERE d.baseline_id=b.id) ORDER BY b.created_at DESC")]
+            latest_pushes = {}
+            for p in con.execute(
+                """SELECT j.baseline_id, j.repository_url, j.branch, j.commit_sha, j.finished_at, j.created_at, t.name AS target_name
+                   FROM git_push_jobs j LEFT JOIN git_push_targets t ON t.id=j.target_id
+                   WHERE j.state='succeeded'
+                   ORDER BY COALESCE(j.finished_at, j.created_at) DESC, j.id DESC"""
+            ):
+                if p['baseline_id'] not in latest_pushes:
+                    latest_pushes[p['baseline_id']] = {
+                        'repository_url': p['repository_url'],
+                        'target_name': p['target_name'] or '',
+                        'branch': p['branch'],
+                        'commit_sha': p['commit_sha'],
+                        'finished_at': p['finished_at'] or p['created_at'],
+                    }
+            return [dict(id=r['id'],source_id=r['source_id'],created_at=r['created_at'],display_name=r['name'],
+                         source_kind=r['kind'],origin=json.loads(r['reference']) if r['reference'] else {},
+                         last_push=latest_pushes.get(r['id']),
+                         documents=len(json.loads(r['manifest'])['documents']),project_count=r['project_count'])
+                for r in con.execute("SELECT b.*,s.name,s.kind,s.reference,(SELECT COUNT(*) FROM projects p WHERE p.baseline_id=b.id AND p.status!='deleted') AS project_count FROM baselines b JOIN sources s ON s.id=b.source_id WHERE NOT EXISTS(SELECT 1 FROM source_deletions d WHERE d.baseline_id=b.id) ORDER BY b.created_at DESC")]
 
     def create_project(self, actor, values):
         self.require_role(actor, 'admin','editor')

@@ -550,6 +550,47 @@ class MaterialAIContext(Versioned):
     block_ids: list[str] = Field(min_length=1,max_length=40)
 
 
+class PublishProjectSource(Versioned):
+    display_name: Name
+    accept_reference_risks: bool = False
+
+
+class GitPushTargetSave(Input):
+    name: Name
+    repository_url: Annotated[str, Field(min_length=1, max_length=2048)]
+    username: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] = 'oauth2'
+    token: Annotated[str, Field(max_length=512, repr=False)] = ''
+    default_branch_prefix: Annotated[str, Field(max_length=100)] = 'manual/'
+    preserve_paths: Annotated[list[Annotated[str, Field(min_length=1, max_length=200)]], Field(max_length=50)] = ['.gitlab-ci.yml', 'helm', 'k8s', 'deploy', 'charts']
+    is_default: bool = False
+    enabled: bool = True
+    expected_version: Annotated[int, Field(ge=0)] = 0
+
+
+class GitPushTargetDelete(Input):
+    expected_version: Annotated[int, Field(ge=1)]
+    confirmation: Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class GitPushPersonalCredential(Input):
+    repository_url: Annotated[str, Field(min_length=1, max_length=2048)]
+    username: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] = 'oauth2'
+    token: Annotated[str, Field(min_length=8, max_length=512, repr=False)]
+
+
+class GitPushPreflight(Input):
+    target_id: Annotated[str, StringConstraints(pattern=r'^gpt_[0-9a-f]{32}$')] | None = None
+    repository_url: Annotated[str, Field(max_length=2048)] = ''
+    branch: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class GitPushCreate(GitPushPreflight):
+    commit_message: Annotated[str, Field(max_length=500)] = ''
+    allow_existing_branch: bool = False
+    confirm_branch_name: Annotated[str, Field(max_length=200)] = ''
+    preserve_paths: Annotated[list[Annotated[str, Field(min_length=1, max_length=200)]], Field(max_length=50)] | None = None
+
+
 class MaterialAIGenerate(MaterialAIContext):
     title: str = Field(min_length=1,max_length=200)
     prompt: str = Field(min_length=1,max_length=8000)

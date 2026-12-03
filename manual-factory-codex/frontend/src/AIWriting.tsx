@@ -24,20 +24,22 @@ export default function AIWriting(p:Props){
     const [liveText,setLiveText]=useState(''),[progress,setProgress]=useState(''),[failures,setFailures]=useState<string[]>([]),[drafts,setDrafts]=useState<Draft[]>([]),[draftMeta,setDraftMeta]=useState<{draft_id:string;draft_version:number}|null>(null);
     const liveParts=useRef<Record<number,string>>({});
     const livePreviewRef=useRef<HTMLPreElement|null>(null),followLive=useRef(true);
-    useEffect(()=>{const element=livePreviewRef.current;if(element&&followLive.current){element.scrollIntoView({block:'nearest'});element.scrollTop=element.scrollHeight;}},[liveText]);
+    useEffect(()=>{const element=livePreviewRef.current;if(element&&followLive.current){element.scrollTop=element.scrollHeight;}},[liveText]);
     const [previewState,setPreviewState]=useState('idle');
+    const [generating,setGenerating]=useState(false),[stopping,setStopping]=useState(false);
     const controller=useRef<AbortController|null>(null),config=p.kind==='ai-config';
+    function stopGeneration(){if(!controller.current||stopping)return;setStopping(true);setProgress('正在停止生成…');controller.current.abort();}
     const prefix=`/projects/${p.projectId}/ai`;
     async function listDrafts(){setDrafts(await p.api.get<Draft[]>(prefix+'/drafts'));}
     useEffect(()=>{let live=true;p.api.get<AIStatus>('/ai/config').then(s=>{if(live)p.onStatus(s);}).catch(e=>{if(live)setError(e.message);});if(!config)void listDrafts().catch(e=>setError(e.message));return()=>{live=false;controller.current?.abort();};},[p.api,p.projectId]);
-    async function run(task:()=>Promise<void>){setBusy(true);setError('');setNotice('');try{await task();}catch(e){if((e as Error).name==='AbortError')setNotice('已停止生成。已完成的候选仍保留，文章未修改。');else setError((e as Error).message);}finally{setBusy(false);controller.current=null;}}
+    async function run(task:()=>Promise<void>){setBusy(true);setError('');setNotice('');try{await task();}catch(e){if((e as Error).name==='AbortError')setNotice('已停止生成。已完成的候选仍保留，文章未修改。');else setError((e as Error).message);}finally{setBusy(false);setGenerating(false);setStopping(false);controller.current=null;}}
     function changeMode(value:Mode){setMode(value);setResults([]);setActive(0);setDraftMeta(null);setDocId(p.docId||'');setTitle(value==='rewrite'?p.title:'');setLiveText('');setPreviewState('idle');liveParts.current={};}
     async function generate(){await run(async()=>{
         if(!selectionReady||!connection||!model)throw new Error('请选择有效的共享AI服务和模型。');
         if(shotsLoading)throw new Error('请等待读取截图完成后再生成。');
         const ids=mode==='batch'?targets:[mode==='rewrite'?docId:''];
         if(!ids.length)throw new Error('请先选择要改写的文章。');
-        controller.current=new AbortController();const signal=controller.current.signal;const generated:AIResult[]=[],failed:string[]=[];
+        controller.current=new AbortController();const signal=controller.current.signal;setGenerating(true);setStopping(false);const generated:AIResult[]=[],failed:string[]=[];
         setResults([]);setFailures([]);setActive(0);setChosen(new Set());
         for(let i=0;i<ids.length;i++){
             if(signal.aborted)throw new DOMException('Stopped','AbortError');
@@ -54,7 +56,7 @@ export default function AIWriting(p:Props){
                         const labels:Record<string,string>={waiting:'正在等待模型响应',generating:'正在生成，正文尚未检查',checking:'正在检查正文',repair:'正在修正正文，临时内容将更新',checked:'本段检查通过，正在确认完整候选'};
                         setProgress(`${label} · 分段 ${segment}/${event.segments||1} · ${labels[stage]||'正在生成'}`);
                     }
-                },signal):await p.api.send<AIResult>(prefix+'/generate','POST',body);
+                },signal):await p.api.send<AIResult>(prefix+'/generate','POST',body,signal);
                 setLiveText('');liveParts.current={};setPreviewState('complete');
                 generated.push(result);setResults([...generated]);setChosen(new Set(generated.map((r,n)=>r.doc_id||String(n))));
             }catch(e){setPreviewState(signal.aborted?'stopped':'failed');if(signal.aborted||mode!=='batch'||['AI_AUTH','AI_BALANCE','AI_NOT_CONFIGURED','REVISION_CONFLICT','FORBIDDEN','AI_ENDPOINT_DENIED'].includes((e as ApiError).code))throw e;failed.push(`${article?.title||ids[i]}：${(e as Error).message}`);setFailures([...failed]);}
@@ -82,7 +84,7 @@ export default function AIWriting(p:Props){
                 <details><summary>参考文章（{refs.length}/5）</summary><div className="ai-article-choices">{p.chapters.map(c=><label className="check-line" key={c.id}><input type="checkbox" checked={refs.includes(c.id)} disabled={busy||(!refs.includes(c.id)&&refs.length>=5)} onChange={e=>setRefs(v=>e.target.checked?[...v,c.id]:v.filter(id=>id!==c.id))}/>{c.title}</label>)}</div></details>
                 <Field label="写作要求" hint="说明目标读者、已有事实、结构和语气；缺少信息应标注待补充。"><textarea required rows={5} maxLength={8000} disabled={busy} value={prompt} onChange={e=>setPrompt(e.target.value)}/></Field>
                 <label className="check-line"><input type="checkbox" checked={streaming} disabled={busy} onChange={e=>setStreaming(e.target.checked)}/>实时显示生成正文</label>
-                <div className="form-footer"><Button kind="primary" disabled={busy||!selectionReady||!p.status?.configured||!prompt.trim()||(mode==='batch'?!targets.length:!title.trim())}>{results.length?'重新生成':'生成候选文章'}</Button><Button type="button" disabled={busy||(!prompt.trim()&&!results.length)} onClick={()=>void saveDraft()}>保存候选草稿</Button>{busy&&controller.current&&<Button type="button" onClick={()=>controller.current?.abort()}>停止生成</Button>}</div>
+                <div className="form-footer"><Button kind="primary" disabled={busy||!selectionReady||!p.status?.configured||!prompt.trim()||(mode==='batch'?!targets.length:!title.trim())}>{results.length?'重新生成':'生成候选文章'}</Button><Button type="button" disabled={busy||(!prompt.trim()&&!results.length)} onClick={()=>void saveDraft()}>保存候选草稿</Button>{generating&&<Button type="button" disabled={stopping} onClick={stopGeneration}>{stopping?'正在停止…':'停止生成'}</Button>}</div>
             </form>
             {busy&&progress&&<p role="status">{progress}</p>}{liveText&&<section className="ai-live-preview"><p role="status">{previewState==='failed'?'未通过检查或生成失败，仅保留临时内容，不可采用。':previewState==='stopped'?'生成已停止，临时内容不可采用。':'临时正文（尚未完成检查，不可采用）'}</p><pre ref={livePreviewRef} className="ai-live" aria-label="生成中的文字" onScroll={e=>{const el=e.currentTarget;followLive.current=el.scrollHeight-el.scrollTop-el.clientHeight<32;}}>{liveText}</pre></section>}
             {failures.map((failure,i)=><ErrorBox key={i} error={failure}/>)}

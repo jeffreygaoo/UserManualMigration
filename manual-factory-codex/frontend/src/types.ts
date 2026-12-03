@@ -67,9 +67,73 @@ export type Baseline = {
     id: string;
     source_id: string;
     display_name?: string;
+    source_kind?: string;
+    origin?: {
+        type?: string;
+        project_id?: string;
+        project_name?: string;
+        project_edit_version?: number;
+        repository_url?: string;
+    };
+    last_push?: {
+        repository_url: string;
+        target_name?: string;
+        branch: string;
+        commit_sha?: string | null;
+        finished_at?: string | null;
+    } | null;
     documents?: number;
     project_count?: number;
     created_at: string;
+};
+export type GitPushTarget = {
+    id: string;
+    name: string;
+    repository_url: string;
+    username: string;
+    token_configured: boolean;
+    default_branch_prefix: string;
+    preserve_paths: string[];
+    is_default: boolean;
+    enabled: boolean;
+    version: number;
+    created_at: string;
+    updated_at: string;
+};
+export type GitPushPreflightResult = {
+    repository_url: string;
+    target_id: string | null;
+    target_name: string;
+    credential_mode: 'shared' | 'personal';
+    credential_ready: boolean;
+    branch: string;
+    branch_exists: boolean;
+    remote_sha: string | null;
+    default_branch: string | null;
+    is_protected_name: boolean;
+    same_as_origin_source: boolean;
+    requires_branch_confirmation: boolean;
+    preserve_paths: string[];
+};
+export type GitPushJob = {
+    id: string;
+    baseline_id: string;
+    target_id: string | null;
+    target_name?: string | null;
+    repository_url: string;
+    credential_mode: 'shared' | 'personal';
+    branch: string;
+    commit_message: string;
+    preserve_paths: string[];
+    state: 'queued' | 'running' | 'succeeded' | 'failed';
+    commit_sha: string | null;
+    changed_files: number | null;
+    error: { code: string; message: string } | null;
+    created_by: string;
+    creator_name?: string;
+    created_at: string;
+    started_at: string | null;
+    finished_at: string | null;
 };
 export type Manifest = {
     id: string;
