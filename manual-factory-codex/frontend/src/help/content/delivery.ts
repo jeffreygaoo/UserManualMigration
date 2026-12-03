@@ -1,0 +1,87 @@
+import type { HelpArticle } from '../helpTypes';
+
+export const deliveryArticles: HelpArticle[] = [
+    {
+        id: 'precheck',
+        title: '交付前检查与引用风险确认',
+        summary: '生成交付前平台执行内容检查；存在引用风险时需要人工确认后才能继续。',
+        category: 'delivery',
+        roles: ['editor', 'admin', 'viewer'],
+        keywords: ['检查', '预检', '引用风险', '确认', '交付前', '诊断'],
+        related: ['exports', 'source-diagnostics'],
+        contexts: [],
+        updatedAt: '2026-11-19',
+        content: [
+            { type: 'paragraph', text: '点击编辑器顶部的“检查与导出”后，平台先对当前项目内容做整册检查。' },
+            { type: 'heading', text: '检查内容' },
+            { type: 'list', items: [
+                '章节结构完整性：标题、地址和目录关系是否可构建。',
+                '表格和扩展语法：是否存在影响导出的结构问题。',
+                '引用风险：列出受影响的文章和链接，评估重新生成时可能失效的引用。',
+            ] },
+            { type: 'heading', text: '引用风险确认' },
+            { type: 'steps', items: [
+                '检查结果中列出风险明细和受影响的引用。',
+                '选择“返回处理”先修复内容，或勾选确认“仍然生成”。',
+                '确认记录会冻结到本批次的质量报告中，供交付留档。',
+            ] },
+            { type: 'note', text: 'BLOCKER 级问题会阻止导出，需先修复；警告级别可结合业务判断继续。' },
+        ],
+    },
+    {
+        id: 'exports',
+        title: '生成任务、快照与下载',
+        summary: '有写权限的用户可基于冻结快照发起后台生成；所有有项目访问权的用户可查看并下载已有产物。',
+        category: 'delivery',
+        roles: ['editor', 'admin', 'viewer'],
+        keywords: ['导出', '生成', 'ZIP', 'DOCX', 'Word', '快照', '下载', '历史交付'],
+        related: ['precheck', 'project-config', 'concepts'],
+        contexts: ['editor.exports'],
+        updatedAt: '2026-11-19',
+        content: [
+            { type: 'paragraph', text: '“检查与导出”弹窗展示生成前检查和历史任务。有项目写权限且项目未归档时，才可发起生成；只读用户可以查看状态并下载已生成文件。' },
+            { type: 'heading', text: '生成和下载' },
+            { type: 'steps', items: [
+                '有写权限的用户先完成生成前检查；如存在失效章节引用，选择返回处理或确认仍然生成。',
+                '选择需要的格式并提交生成，任务进入队列，页面显示排队、生成、成功、部分成功或失败等状态。',
+                '生成完成后，所有能访问该项目的用户都可在任务列表下载“源码 ZIP”或“Word DOCX”。',
+                '下载按钮提供即时状态和进度，失败可重试。',
+                '历史交付保留在项目名下；删除历史交付仅对有项目写权限的用户开放。',
+            ] },
+            { type: 'heading', text: '两种产物的区别' },
+            { type: 'list', items: [
+                '源码 ZIP：完整、可独立构建的 Docusaurus 项目，附构建说明（Node.js、包管理器、构建命令）。',
+                'Word DOCX：与该项目内容一致的 Word 用户手册，按项目所选 Word 模板渲染。',
+                '两者来自同一份冻结快照，内容一致。',
+            ] },
+            { type: 'note', text: '生成期间项目可继续查看和编辑；任务使用提交时冻结的快照。存在排队或生成中的任务时，项目删除会被阻止。' },
+        ],
+    },
+    {
+        id: 'export-issues',
+        title: '构建失败、Word 转换降级与报告查看',
+        summary: '生成失败时查看任务错误与批次报告，按提示修复内容后重新生成。',
+        category: 'delivery',
+        roles: ['editor', 'admin', 'viewer'],
+        keywords: ['失败', '构建失败', '降级', '报告', '错误', '重试'],
+        related: ['exports', 'precheck', 'faq-failures'],
+        contexts: [],
+        updatedAt: '2026-11-19',
+        content: [
+            { type: 'paragraph', text: '生成任务失败或部分成功时，任务列表会显示错误码和信息，批次报告记录检查与确认明细。' },
+            { type: 'heading', text: '处理步骤' },
+            { type: 'steps', items: [
+                '在“检查与导出”中打开失败任务，查看错误信息和相关章节提示。',
+                '打开该批次的质量报告，核对检查结果、引用风险确认和单项产物错误。',
+                '按提示修复章节内容或链接，必要时联系管理员检查服务端构建环境。',
+                '重新发起生成任务。',
+            ] },
+            { type: 'heading', text: '常见情形' },
+            { type: 'list', items: [
+                'Word 转换遇到不支持的结构时可能整体失败或部分降级，报告中会说明。',
+                '源码 ZIP 生成失败通常与章节结构或资源引用有关；按任务错误修复后重新生成。平台生成 ZIP 不等于已经在目标环境完成 Docusaurus 构建验证。',
+                '删除历史交付后，对应文件由后台清理，期间显示清理中状态。',
+            ] },
+        ],
+    },
+];

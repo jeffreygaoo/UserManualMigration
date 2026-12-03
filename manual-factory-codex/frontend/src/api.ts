@@ -45,6 +45,16 @@ const messages: Record<string, string> = {
     GIT_HOST_DENIED: '该 Git 主机尚未获得管理员授权。', GIT_URL_DENIED: '请使用不含凭据的 HTTPS Git 地址。',
     GIT_FETCH_FAILED: 'Git 访问失败，请检查仓库地址、分支或提交、网络，以及令牌的有效期和读取权限。',
     GIT_CREDENTIAL_INVALID:'Git 凭据格式不正确，用户名不能含冒号，凭据不能含换行。',
+    GIT_BRANCH_INVALID:'分支名不合法，请使用字母、数字、/、-、_、. 组合且不要包含空格或特殊字符。',
+    GIT_PUSH_CONFLICT:'远端分支存在更新提交，发生冲突，请切换新分支名或重试。',
+    GIT_PUSH_CONFIRMATION_REQUIRED:'请先完成远端分支状态确认后再推送。',
+    GIT_PUSH_FORBIDDEN:'当前凭证没有该仓库或目标分支的推送权限（可能为受保护分支）。',
+    GIT_AUTH_FAILED:'Git 认证失败，请检查访问令牌是否有效、未过期且具备写入权限。',
+    GIT_PUSH_TIMEOUT:'连接或推送远程仓库超时，请检查网络后重试。',
+    GIT_TARGET_NOT_FOUND:'所选共享推送仓库不存在或已停用，请刷新后重试。',
+    GIT_TARGET_CHANGED:'共享推送仓库配置在排队期间已变更，请重新检查远端分支后再提交推送。',
+    JOB_LEASE_LOST:'推送任务租约已失效，系统已中止重复执行，请查看推送记录。',
+    GIT_PUSH_FAILED:'Git 推送失败，请检查仓库地址、网络或服务证书配置。',
     VALIDATION_BLOCKED: '项目存在阻断问题，请先查看内容检查。', INPUT_INVALID: '填写内容不符合要求，请检查必填项和字段格式。',
     ASSET_INVALID: '图片无效或已损坏，请选择有效的 PNG、JPEG、GIF 或 WebP。', ASSET_LIMIT: '图片超过允许的大小。',
     PROJECT_ARCHIVED: '项目已归档，请先恢复项目。', SECRET_DETECTED: '内容疑似包含凭据，已停止保存。',
@@ -120,12 +130,22 @@ export class Api {
         const response=await this.raw(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
         if(!response.body)throw new ApiError('AI_NETWORK',0,'无法读取生成结果。');
         const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',result:T|undefined;
-        try{while(true){const {value,done}=await reader.read();buffer+=decoder.decode(value,{stream:!done});buffer=buffer.replace(/\r\n/g,'\n');
+        const onAbort=()=>{void reader.cancel().catch(()=>{});};
+        if(signal.aborted){onAbort();throw new DOMException('Generation stopped','AbortError');}
+        signal.addEventListener('abort',onAbort,{once:true});
+        try{while(true){
+            let readResult:ReadableStreamReadResult<Uint8Array>;
+            try{readResult=await reader.read();}
+            catch(e){if(signal.aborted)throw new DOMException('Generation stopped','AbortError');throw e;}
+            if(signal.aborted)throw new DOMException('Generation stopped','AbortError');
+            const {value,done}=readResult;
+            buffer+=decoder.decode(value,{stream:!done});buffer=buffer.replace(/\r\n/g,'\n');
             let end:number;while((end=buffer.indexOf('\n\n'))>=0){const frame=buffer.slice(0,end);buffer=buffer.slice(end+2);const data=frame.split('\n').filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trimStart()).join('\n');if(!data)continue;
                 const event=JSON.parse(data);if(event.type==='error')throw new ApiError(event.error.code,400,event.error.message);if(event.type==='complete')result=event.result as T;else onEvent(event);
             }if(done)break;
-        }if(!result)throw new ApiError('AI_OUTPUT_INVALID',0,'生成中断，未返回完整候选文章。');return result;
-        }finally{await reader.cancel().catch(()=>{});}
+        }if(signal.aborted)throw new DOMException('Generation stopped','AbortError');
+        if(!result)throw new ApiError('AI_OUTPUT_INVALID',0,'生成中断，未返回完整候选文章。');return result;
+        }finally{signal.removeEventListener('abort',onAbort);void reader.cancel().catch(()=>{});}
     }
     async image(project: string, id: string, standard = false, checksum = '', retry = false, full = false, thumbnail = false, interactive = false): Promise<Blob> {
         const key=JSON.stringify([project,id,standard,checksum,full,thumbnail]);

@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify';
-import { marked } from 'marked';
+import { renderMdxPreviewHtml, type MdxPreviewOptions } from './mdxPreview';
 export function splitContent(text: string) { const m = text.match(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/); return { header: m?.[0] || '', body: m ? text.slice(m[0].length) : text }; }
 export function isComplex(text: string) { const body = splitContent(text).body.replace(/```[\s\S]*?```|`[^`\n]*`/g, '').replace(/\{\{[A-Za-z_][A-Za-z0-9_]*\}\}/g, ''); return /^(?:import|export)\s|<[A-Za-z][\w.]*\b|^\s*:::|\{[^\n]*\}|!\[[^\]]*\]\[|^\s*\[[^\]]+\]:/m.test(body); }
 export function resourceFor(file: string, url: string, base = '/') {
@@ -27,8 +27,8 @@ export function resourceFor(file: string, url: string, base = '/') {
     }
     return parts.join('/');
 }
-export function safeHtml(text: string, file: string, images: Record<string, string>, base = '/') {
-    const html = marked.parse(splitContent(text).body, { async: false }) as string;
+export function safeHtml(text: string, file: string, images: Record<string, string>, base = '/', options?: MdxPreviewOptions) {
+    const html = renderMdxPreviewHtml(splitContent(text).body, options);
     const purifier = DOMPurify(window);
     purifier.addHook('afterSanitizeAttributes', node => {
         if (node.tagName === 'IMG') {

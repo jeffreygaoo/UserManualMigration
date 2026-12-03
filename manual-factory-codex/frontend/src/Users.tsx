@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {Api} from './api';
 import {Button,Field,ErrorBox,Busy,Modal,Empty,Badge} from './ui';
+import HelpButton from './help/HelpButton';
 import './users.css';
 import {loadMemberProjects} from './memberProjects';
 
@@ -10,7 +11,7 @@ type Member={actor:string;username:string;access:string};
 type Deletion={confirmation:string;plan_token:string;owned_projects:{id:string;name:string}[];membership_count:number};
 type Dialog=''|'create'|'reset'|'delete'|'add'|'remove';
 const roleNames:Record<string,string>={admin:'管理员',editor:'编辑者',viewer:'只读用户'};
-export default function Users({api,actorId,onResetSelf,initialProjectId,materialEnabled=false}:{api:Api;actorId:string;onResetSelf:()=>void;initialProjectId?:string;materialEnabled?:boolean}){
+export default function Users({api,actorId,onResetSelf,initialProjectId,materialEnabled=false,onHelp}:{api:Api;actorId:string;onResetSelf:()=>void;initialProjectId?:string;materialEnabled?:boolean;onHelp?:()=>void}){
  const [projectWarning,setProjectWarning]=useState('');
  const [tab,setTab]=useState<'users'|'projects'>(initialProjectId?'projects':'users');
  const [users,setUsers]=useState<User[]>([]),[projects,setProjects]=useState<Project[]>([]);
@@ -32,7 +33,7 @@ export default function Users({api,actorId,onResetSelf,initialProjectId,material
  const candidates=users.filter(u=>u.active&&!u.protected&&u.id!==project?.owner&&!members.some(m=>m.actor===u.id));
  const visibleCandidates=candidates.filter(u=>u.username.toLowerCase().includes(candidateQuery.toLowerCase()));
  const visibleUsers=users.filter(u=>u.username.toLowerCase().includes(query.toLowerCase()));
- return <div className="page users-page"><header className="page-heading"><div><h1>用户与项目成员</h1><p>维护独立账户，以及各项目的协作成员。</p></div></header>
+ return <div className="page users-page"><header className="page-heading"><div><h1>用户与项目成员</h1><p>维护独立账户，以及各项目的协作成员。</p></div><span style={{display:'flex',gap:8}}>{onHelp&&<HelpButton onClick={onHelp}/>}</span></header>
   <div className="users-tabs" role="tablist" aria-label="用户管理模块">
    <button role="tab" aria-selected={tab==='users'} aria-controls="users-panel" id="users-tab" disabled={busy} onClick={()=>{setTab('users');setProject(null);setError('');setNotice('');}}>用户管理</button>
    <button role="tab" aria-selected={tab==='projects'} aria-controls="members-panel" id="members-tab" disabled={busy} onClick={()=>{setTab('projects');setProject(null);setError('');setNotice('');}}>项目成员</button>

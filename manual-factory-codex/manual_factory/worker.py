@@ -98,6 +98,8 @@ class Worker:
         if os.environ.get('MF_COMPAT_READONLY')=='1':return False
         job=self.claim()
         if job is None:
+            push_job=self.service.git_push.run_once(lease_seconds=self.lease_seconds)
+            if push_job: return push_job
             from .material_worker import MaterialWorker
             return MaterialWorker(self.service).run_once()
         job['_deadline']=time.monotonic()+self.settings.export_timeout_seconds
