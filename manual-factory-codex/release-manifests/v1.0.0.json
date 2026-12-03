@@ -287,5 +287,10 @@
     "live_git_connection": "passed_readonly"
   },
   "backup": "/opt/manual-manager/backups/20261203-022811-1eb5fb03",
-  "normalization": "LF for text file hashes; runtime source supplied by running image; frontend built files match deployed bytes after LF normalization"
+  "normalization": "LF for text file hashes; runtime source supplied by running image; frontend built files match deployed bytes after LF normalization",
+  "image_archive": {
+    "name": "ManualManager-1.0.0-image.tar.gz",
+    "sha256": "0ae75ab5e3fc87b0afe683561c5652969df5b8f778f13a6187c6f404e914e78e",
+    "bytes": 418155637
+  }
 }

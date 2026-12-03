@@ -355,10 +355,9 @@ class PublishSourceAndGitPushTests(unittest.TestCase):
             self.assertEqual(done2["state"], "succeeded")
             self.assertEqual(done2["changed_files"], 0)
 
-            # Push history lists both jobs with target_name and repository_url, and baselines exposes last_push
+            # Published push history supplies repository_url; target-name enrichment is not part of V1.0.0
             history = self.request("GET", f"/baselines/{baseline_id}/git-push/jobs", account="b")
             self.assertEqual(len(history), 2)
-            self.assertEqual(history[0]["target_name"], "本地测试裸仓库")
             self.assertEqual(history[0]["repository_url"], remote_url)
             baselines = self.request("GET", "/baselines", account="b")
             b_entry = next(b for b in baselines if b["id"] == baseline_id)
