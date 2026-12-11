@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
-  title: Manual Factory Project Container Decoupling API (V1.2.1)
-  version: 1.2.1
+  title: Manual Factory PRD Workflow Simplification API (V1.2.3)
+  version: 1.2.3
   description: |
-    项目容器解耦增量接口协议（Schema 5 → 6，100% 向后兼容既有 `/api/v1/projects` 与 `/api/v1/prd/projects` 接口）。
-    所有接口挂载于 FastAPI `/api/v1` 前缀，复用 Cookie Session / Bearer Token 鉴权与 `{"error": {"code", "message"}}` 错误格式。
+    需求规格导入与标准库编辑流程简化增量接口协议（Schema 6 → 7，100% 向后兼容既有导入与版本接口）。
+    所有接口挂载于 FastAPI `/api/v1` 前缀，复用 `manual_factory_session` Cookie / Bearer Token 鉴权与 `{"error": {"code", "message", "details?"}}` 错误格式。
 servers:
   - url: /api/v1
     description: FastAPI v1 API prefix
@@ -13,64 +13,54 @@ security:
   - bearerAuth: []
 
 paths:
-  /projects:
+  /prd/imports/{batch_id}:
     get:
-      summary: 查询项目列表（默认兼容旧版返回标准手册项目；view=unified 返回全部统一客户项目）
-      operationId: listProjectsUnified
-      tags: [Project Container]
+      summary: 获取导入批次详情（候选列表新增 import_readiness 就绪态与默认勾选判定）
+      operationId: prdGetImportBatchWithReadiness
+      tags: [PRD Import]
       parameters:
-        - name: view
-          in: query
-          required: false
-          description: 缺省为 legacy（向后兼容，仅返回含手册工作区的项目）；传 unified 返回所有可访问客户项目（standard/prd/container）并附带 workspaces 状态
-          schema:
-            type: string
-            enum: [legacy, unified]
-            default: legacy
-        - name: workspace_filter
-          in: query
-          required: false
-          description: 仅在 view=unified 时生效
-          schema:
-            type: string
-            enum: [all, manual, prd]
-            default: all
+        - $ref: '#/components/parameters/BatchId'
       responses:
         '200':
-          description: 项目列表（view=legacy 返回 LegacyProjectSummary[]；view=unified 返回 UnifiedProjectSummary[]）
+          description: 批次详情与带就绪态的候选列表
           content:
             application/json:
               schema:
-                oneOf:
-                  - type: array
+                type: object
+                properties:
+                  id:
+                    type: string
+                  candidates:
+                    type: array
                     items:
-                      $ref: '#/components/schemas/LegacyProjectSummary'
-                  - type: array
-                    items:
-                      $ref: '#/components/schemas/UnifiedProjectSummary'
+                      $ref: '#/components/schemas/ImportCandidateReadinessItem'
         '401':
           $ref: '#/components/responses/ErrorResponse'
-        '422':
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
           $ref: '#/components/responses/ErrorResponse'
 
-  /projects/container:
+  /prd/imports/{batch_id}/publish:
     post:
-      summary: 创建统一客户项目容器（可选同时开启用户手册和/或需求规格工作区）
-      operationId: createProjectContainer
-      tags: [Project Container]
+      summary: 确认导入并发布所选候选（支持幂等键、正文强校验、重名冲突与目标版本并发检测）
+      operationId: prdPublishImportCandidatesV2
+      tags: [PRD Import]
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ProjectContainerCreateRequest'
+              $ref: '#/components/schemas/CandidatePublishRequest'
       responses:
-        '201':
-          description: 新建的统一项目容器概览
+        '200':
+          description: 导入发布成功（含幂等重放命中标志）
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UnifiedProjectOverview'
+                $ref: '#/components/schemas/CandidatePublishResponse'
         '400':
           $ref: '#/components/responses/ErrorResponse'
         '401':
@@ -79,126 +69,80 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
+        '409':
+          description: 存在未解决重名冲突（PRD_IMPORT_CONFLICT）或更新目标版本并发变更（PRD_IMPORT_TARGET_CHANGED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: 存在关键正文缺失等阻断项（PRD_IMPORT_VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /prd/requirements/{req_id}/save-and-publish:
+    post:
+      summary: 原子保存并发布标准需求新版本（带预期版本号乐观并发控制）
+      operationId: prdRequirementSaveAndPublish
+      tags: [PRD Library]
+      parameters:
+        - $ref: '#/components/parameters/ReqId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequirementSavePublishRequest'
+      responses:
+        '200':
+          description: 新版本已发布，返回最新标准需求完整详情
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          description: 并发发布版本冲突（PRD_VERSION_CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '422':
           $ref: '#/components/responses/ErrorResponse'
         '503':
           $ref: '#/components/responses/ErrorResponse'
 
-  /projects/{project_id}/overview:
-    get:
-      summary: 获取统一项目容器详情及各工作区开启状态
-      operationId: getProjectOverview
-      tags: [Project Container]
-      parameters:
-        - $ref: '#/components/parameters/ProjectId'
-      responses:
-        '200':
-          description: 项目概览与工作区状态
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnifiedProjectOverview'
-        '400':
-          $ref: '#/components/responses/ErrorResponse'
-        '401':
-          $ref: '#/components/responses/ErrorResponse'
-        '403':
-          $ref: '#/components/responses/ErrorResponse'
-        '404':
-          $ref: '#/components/responses/ErrorResponse'
-        '422':
-          $ref: '#/components/responses/ErrorResponse'
-
-  /projects/{project_id}/metadata:
+  /prd/requirements/{req_id}/draft:
     put:
-      summary: 更新项目容器共享元数据（项目名、客户名、平台名）
-      operationId: updateProjectMetadata
-      tags: [Project Container]
+      summary: 创建或更新标准需求暂存草稿（供中途退出后从「编辑」继续处理）
+      operationId: prdRequirementUpsertDraft
+      tags: [PRD Library]
       parameters:
-        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/ReqId'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ProjectMetadataUpdateRequest'
+              $ref: '#/components/schemas/RequirementSavePublishRequest'
       responses:
         '200':
-          description: 更新后的项目概览
+          description: 暂存草稿保存成功，返回草稿版本与最新需求详情
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UnifiedProjectOverview'
-        '400':
-          $ref: '#/components/responses/ErrorResponse'
-        '401':
-          $ref: '#/components/responses/ErrorResponse'
-        '403':
-          $ref: '#/components/responses/ErrorResponse'
-        '404':
-          $ref: '#/components/responses/ErrorResponse'
-        '409':
-          $ref: '#/components/responses/ErrorResponse'
-        '422':
-          $ref: '#/components/responses/ErrorResponse'
-        '503':
-          $ref: '#/components/responses/ErrorResponse'
-
-  /projects/{project_id}/workspaces/manual:
-    post:
-      summary: 为已有项目按需开启「用户手册」工作区（绑定标准手册基线并双写兼容）
-      operationId: enableManualWorkspace
-      tags: [Project Workspaces]
-      parameters:
-        - $ref: '#/components/parameters/ProjectId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/EnableManualWorkspaceRequest'
-      responses:
-        '201':
-          description: 用户手册工作区已开启，返回最新项目概览
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnifiedProjectOverview'
-        '400':
-          $ref: '#/components/responses/ErrorResponse'
-        '401':
-          $ref: '#/components/responses/ErrorResponse'
-        '403':
-          $ref: '#/components/responses/ErrorResponse'
-        '404':
-          $ref: '#/components/responses/ErrorResponse'
-        '409':
-          $ref: '#/components/responses/ErrorResponse'
-        '422':
-          $ref: '#/components/responses/ErrorResponse'
-        '503':
-          $ref: '#/components/responses/ErrorResponse'
-
-  /projects/{project_id}/workspaces/prd:
-    post:
-      summary: 为已有项目按需开启「需求规格」工作区（受 MF_ENABLE_PRD 开关控制）
-      operationId: enablePrdWorkspace
-      tags: [Project Workspaces]
-      parameters:
-        - $ref: '#/components/parameters/ProjectId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/EnablePrdWorkspaceRequest'
-      responses:
-        '201':
-          description: 需求规格工作区已开启，返回最新项目概览
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnifiedProjectOverview'
+                type: object
         '400':
           $ref: '#/components/responses/ErrorResponse'
         '401':
@@ -220,19 +164,26 @@ components:
       type: apiKey
       in: cookie
       name: manual_factory_session
-      description: 浏览器端 HttpOnly Session Cookie；所有写请求须满足同源校验并附带请求头 `X-Requested-With: ManualFactory`
+      description: 浏览器端 HttpOnly Session Cookie；写请求须满足同源校验并附带 `X-Requested-With: ManualFactory`
     bearerAuth:
       type: http
       scheme: bearer
 
   parameters:
-    ProjectId:
-      name: project_id
+    BatchId:
+      name: batch_id
       in: path
       required: true
       schema:
         type: string
-        pattern: '^prj_[0-9a-f]{32}$'
+        pattern: '^pimp_[0-9a-f]{32}$'
+    ReqId:
+      name: req_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^req_[0-9a-f]{32}$'
 
   responses:
     ErrorResponse:
@@ -250,17 +201,16 @@ components:
         code:
           type: string
           examples:
-            - INPUT_INVALID
+            - PRD_IMPORT_VALIDATION_FAILED
+            - PRD_IMPORT_CONFLICT
+            - PRD_IMPORT_TARGET_CHANGED
+            - PRD_VERSION_CONFLICT
             - FEATURE_DISABLED
-            - FORBIDDEN
-            - NOT_FOUND
-            - PROJECT_ARCHIVED
-            - PROJECT_KIND_UNSUPPORTED
-            - WORKSPACE_ALREADY_ENABLED
             - COMPAT_READONLY
-            - MAINTENANCE
         message:
           type: string
+        details:
+          type: [object, 'null']
 
     ErrorEnvelope:
       type: object
@@ -269,196 +219,134 @@ components:
         error:
           $ref: '#/components/schemas/ErrorDetail'
 
-    LegacyProjectSummary:
+    ImportCandidateReadinessItem:
       type: object
-      description: 兼容旧版 view=legacy 的项目列表项（含 config，无 workspaces 字段）
-      required: [id, owner, creator_name, name, customer, platform_name, status, project_kind, baseline_id, config, edit_version, can_write, created_at, updated_at]
+      required: [id, title, status, readiness_state, default_selected, blocking_reasons]
       properties:
         id:
           type: string
-        owner:
-          type: string
-        creator_name:
-          type: string
-        name:
-          type: string
-        customer:
-          type: string
-        platform_name:
+        title:
           type: string
         status:
           type: string
-          enum: [draft, archived]
-        project_kind:
+          enum: [pending, published, ignored]
+        readiness_state:
           type: string
-        baseline_id:
-          type: [string, 'null']
-        config:
-          type: object
-        edit_version:
-          type: integer
-        can_write:
+          enum: [ready, ready_with_pending, conflict, blocked, published]
+        default_selected:
           type: boolean
-        created_at:
-          type: string
-        updated_at:
-          type: string
-
-    ManualWorkspaceSummary:
-      type: object
-      required: [enabled, baseline_id, edit_version]
-      properties:
-        enabled:
-          type: boolean
-        baseline_id:
+        blocking_reasons:
+          type: array
+          items:
+            type: string
+        published_req_code:
           type: [string, 'null']
-        edit_version:
+        published_version_no:
           type: [integer, 'null']
 
-    PrdWorkspaceSummary:
-      type: object
-      required: [enabled, document_title, draft_revision, item_count, delivery_count]
-      properties:
-        enabled:
-          type: boolean
-        document_title:
-          type: string
-        draft_revision:
-          type: [integer, 'null']
-        item_count:
-          type: integer
-        delivery_count:
-          type: integer
-
-    ProjectWorkspacesStatus:
-      type: object
-      required: [manual, prd]
-      properties:
-        manual:
-          $ref: '#/components/schemas/ManualWorkspaceSummary'
-        prd:
-          $ref: '#/components/schemas/PrdWorkspaceSummary'
-
-    UnifiedProjectSummary:
-      type: object
-      required: [id, owner, creator_name, name, customer, platform_name, status, project_kind, baseline_id, edit_version, can_write, created_at, updated_at, workspaces]
-      properties:
-        id:
-          type: string
-        owner:
-          type: string
-        creator_name:
-          type: string
-        name:
-          type: string
-        customer:
-          type: string
-        platform_name:
-          type: string
-        status:
-          type: string
-          enum: [draft, archived]
-        project_kind:
-          type: string
-          enum: [standard, prd, container, material]
-        baseline_id:
-          type: [string, 'null']
-        edit_version:
-          type: integer
-        can_write:
-          type: boolean
-        created_at:
-          type: string
-        updated_at:
-          type: string
-        workspaces:
-          $ref: '#/components/schemas/ProjectWorkspacesStatus'
-
-    UnifiedProjectOverview:
-      allOf:
-        - $ref: '#/components/schemas/UnifiedProjectSummary'
-        - type: object
-          required: [can_manage_members, can_delete, member_count]
-          properties:
-            can_manage_members:
-              type: boolean
-            can_delete:
-              type: boolean
-            member_count:
-              type: integer
-
-    ProjectContainerCreateRequest:
+    ExpectedTargetEntry:
       type: object
       additionalProperties: false
-      required: [name]
       properties:
-        name:
+        target_req_id:
+          type: [string, 'null']
+        expected_version_no:
+          type: [integer, 'null']
+
+    CandidatePublishRequest:
+      type: object
+      additionalProperties: false
+      required: [candidate_ids]
+      properties:
+        candidate_ids:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: string
+        publish_immediately:
+          type: boolean
+          default: true
+        idempotency_key:
+          type: [string, 'null']
+          maxLength: 64
+        expected_targets:
+          type: [object, 'null']
+          additionalProperties:
+            $ref: '#/components/schemas/ExpectedTargetEntry'
+
+    CandidatePublishResponse:
+      type: object
+      required: [batch_id, published, idempotent_replay]
+      properties:
+        batch_id:
+          type: string
+        idempotent_replay:
+          type: boolean
+        published:
+          type: array
+          items:
+            type: object
+            required: [candidate_id, requirement_id, req_code, version_id, version_no, action]
+            properties:
+              candidate_id:
+                type: string
+              requirement_id:
+                type: string
+              req_code:
+                type: string
+              version_id:
+                type: string
+              version_no:
+                type: integer
+              action:
+                type: string
+                enum: [created, updated]
+
+    RequirementSavePublishRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_latest_version_no, title, module_name]
+      properties:
+        expected_latest_version_no:
+          type: integer
+          minimum: 0
+        draft_version_id:
+          type: [string, 'null']
+        title:
           type: string
           minLength: 1
           maxLength: 200
-        customer:
+        module_name:
           type: string
-          maxLength: 200
-          default: ''
-        platform_name:
-          type: string
-          maxLength: 200
-          default: ''
-        enable_manual:
-          type: boolean
-          default: false
-        baseline_id:
-          type: [string, 'null']
-          description: enable_manual=true 时必填
-        enable_prd:
-          type: boolean
-          default: false
-        document_title:
-          type: string
-          maxLength: 200
-          default: ''
-        requirement_ids:
-          type: array
-          maxItems: 500
-          items:
-            type: string
-          default: []
-
-    ProjectMetadataUpdateRequest:
-      type: object
-      additionalProperties: false
-      properties:
-        name:
-          type: [string, 'null']
           minLength: 1
-          maxLength: 200
-        customer:
-          type: [string, 'null']
-          maxLength: 200
-        platform_name:
-          type: [string, 'null']
-          maxLength: 200
-
-    EnableManualWorkspaceRequest:
-      type: object
-      additionalProperties: false
-      required: [baseline_id]
-      properties:
-        baseline_id:
+          maxLength: 120
+        submodule_name:
           type: string
-          pattern: '^base_[0-9a-f]{32}$'
-
-    EnablePrdWorkspaceRequest:
-      type: object
-      additionalProperties: false
-      properties:
-        document_title:
-          type: string
-          maxLength: 200
+          maxLength: 120
           default: ''
-        requirement_ids:
+        preconditions:
+          type: [object, string, 'null']
+        description:
+          type: [object, string, 'null']
+        constraints:
+          type: [object, string, 'null']
+        applicable_versions:
           type: array
-          maxItems: 500
           items:
             type: string
           default: []
+        dependencies:
+          type: array
+          items:
+            type: string
+          default: []
+        pending_items:
+          type: array
+          items:
+            type: string
+          default: []
+        implementation_status:
+          type: string
+          enum: [implemented, pending_confirmation, not_developed]
+          default: implemented

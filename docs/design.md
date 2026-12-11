@@ -1,61 +1,92 @@
-# V1.2.2 「Word 导入与审核」体验升级（Backlog #8–#9）技术设计方案
+# V1.2.3 需求规格导入与标准库编辑流程简化方案
 
-> 范围：覆盖 `BACKLOG.md` 剩余未解决的 **#8** 与 **#9** 项（#1–#7 均已实现并验收通过）  
-> 影响范围：纯前端改造（`manual-factory-codex/frontend/src/prd/PrdImportReview.tsx`、`prd.css` 及前端单测），**无后端 API 或数据库 Schema 变更**  
-> 基线分支：`codex/prd-ai-split-complete`（`4191b6b`）  
+> 需求来源：[V1_1_0_PRD_WORKFLOW_SIMPLIFICATION.md](file:///D:/Codex/UserManual/manual-factory-codex/docs/V1_1_0_PRD_WORKFLOW_SIMPLIFICATION.md)  
+> 基线分支：`codex/prd-ai-split-complete`（`2261268`）  
+> 目标：将 Word 导入收敛为「上传 Word → 核对候选列表并确认导入」，将标准需求维护收敛为「编辑 → 保存并发布新版」，全面向后兼容既有接口与数据。  
 > 状态：待确认（阶段一方案设计）
 
 ---
 
-## 一、待解决问题分析
+## 一、核心流程改造设计
 
-### Backlog #8：工具栏排版与排队空态细节优化（中优先级）
-1. **标签折行与按钮掉行**：常规屏幕宽度下，「产品线」「导入规则」标签文字出现折行；批次下拉框与「下载原件」「重试解析」被挤压折成三行。
-2. **排队/解析中误显空态**：批次处于 `queued` 或 `running` 状态时，右侧仍显示「当前筛选条件下没有候选需求」，造成用户误以为解析无结果。
-3. **双栏空态卡片不齐**：左右两栏卡片在无内容或排队状态下高度不一、底部不齐平。
+### 1.1 Word 导入与发布收敛（导入审核页）
 
-### Backlog #9：候选编辑交互升级——全高列表 + 右侧抽屉按需编辑（高优先级）
-1. **视野被压扁**：当前右侧采用「上方矮列表（max-height: 220px）+ 下方常驻大表单」上下堆叠，单屏仅可见 2–3 条候选，存在多层嵌套滚动，列表滚动后与下方表单脱节。
-2. **审校效率低**：批量审核 30–80 条候选时，绝大多数条目无需编辑即可勾选发布，但常驻大表单占据了 70% 纵深；对需要微调的条目，缺乏「上一条 / 下一条」「保存并下一条」连续审校能力。
+#### 五类候选状态判定（后端统一计算 `import_readiness`）
+后端在 `GET /api/v1/prd/imports/{batch_id}` 为每条候选补充结构化字段：
+- `readiness_state`: `'ready' | 'ready_with_pending' | 'conflict' | 'blocked' | 'published'`
+- `default_selected`: `boolean`
+- `blocking_reasons`: `string[]`（仅 `blocked` 时非空，例如「关键正文（需求说明）缺失，请补齐后再发布」）
+- `published_req_code`: `string | null`、`published_version_no`: `int | null`（已发布条目展示用）
 
----
+判定规则：
+| 候选情况 | `readiness_state` | `default_selected` | 处理行为 |
+| --- | --- | --- | --- |
+| 解析正常且无冲突 | `ready` | `true` | 批量入库并发布首版 |
+| 结构完整，部分内容待确认（有 `pending_items` / 正文待确认标记 / `implementation_status='pending_confirmation'`） | `ready_with_pending` | `true` | 带「待确认」标记发布，供项目选用（项目正式版继续阻断直至解决） |
+| 检测到重名冲突（存在 `matched_requirement` 且未显式确认 `target_req_id`） | `conflict` | `false` | 抽屉中展示现有条目与当前版本，默认推荐「更新为新版本」（确认目标后变为可勾选），也可改名后新建 |
+| 关键正文解析失败或缺失（`description` 无实质文本/表格/图片） | `blocked` | `false` | 列表与抽屉展示阻断原因及原文位置，补齐保存后才可勾选发布 |
+| 已从本批次发布（`status='published'`） | `published` | `false` | 禁用勾选，显示对应标准条目编号与版本，防止重复发布 |
 
-## 二、前端技术方案
+#### 交互与主操作收敛
+- 主页面保持全高候选列表 + 右侧宽抽屉（复用 V1.2.2 抽屉架构），在抽屉内增加**原文对照区块**（展示该候选对应原文章节路径与大纲正文摘要），关闭抽屉后保留列表勾选状态与滚动位置。
+- 顶部主按钮统一为 **「确认导入并发布」**，按钮旁实时显示 **「新建 X · 更新 Y · 跳过 Z」**。
+- **移除**「存为标准草稿」按钮与「审核状态（`pending`/`ignored`）下拉框」；未勾选仅表示本次跳过，候选保留在批次中可继续处理。
+- **入库去向（更新已有需求选择器）仅在检测到重名冲突或已绑定 `target_req_id` 时在抽屉中展示**。
 
-### 2.1 工具栏两行分组与防折行（Backlog #8）
-- 将 `.prd-import-toolbar` 重构为清晰的两行分组布局（`.prd-import-toolbar-rows`）：
-  - **第一行（上传新文档）**：`产品线` 下拉 + `导入规则` 下拉 + `上传本地 DOCX` 主按钮 + `下载标准导入模板` 按钮；
-  - **第二行（当前批次）**：`当前批次` 标签 + 批次 `<select>`（`flex: 1; min-width: 240px` 撑满）+ 同行右对齐 `下载原件` + `重试解析`（仅 `failed`/`partial` 显示）。
-- 所有 `.prd-toolbar-field > span` 与行内按钮添加 `white-space: nowrap; flex-shrink: 0;` 彻底杜绝中文标签折行。
-
-### 2.2 排队/解析中加载态与双栏等高（Backlog #8）
-- 当 `batch.state === 'queued' || batch.state === 'running'` 时：
-  - 右侧候选区直接展示明确的加载态卡片（含 `<Busy text={batch.state === 'queued' ? '正在排队等待后台解析，请稍候…' : '正在解析 Word 文档与提取候选需求，请稍候…'} />` 及自动轮询提示），**不再显示**「当前筛选条件下没有候选需求」。
-- `.prd-import-grid` 使用 `align-items: stretch; min-height: 560px;`，确保左右两栏卡片在空态、排队态和常规态下底部自然齐平。
-
-### 2.3 全高紧凑候选列表 + 右侧宽抽屉按需编辑（Backlog #9）
-1. **默认双栏视图（无下方常驻大表单）**：
-   - **左栏（320px）**：Word 原文章节预览（全高滚动，选中或编辑右侧候选行时继续联动高亮并滚动定位）。
-   - **右栏（1fr 全高）**：紧凑候选需求列表（移除 `max-height: 220px` 限制，单屏可见 10–15 条），每行包含：
-     - 复选框（pending 可勾选）
-     - 标题 + 模块/子模块路径副标
-     - 状态徽标（待审核/已发布/已忽略、实现状态、待确认事项数、疑似重复提示）
-     - 行内快捷操作按钮：**`编辑`**（打开右侧编辑抽屉）、**`AI 拆分`**（pending 且正文块数 >= 2 可用，保留未保存草稿保护）、**`忽略` / `恢复待审`**（pending ↔ ignored 一键切换，无需进抽屉）。
-2. **右侧宽抽屉按需编辑（`drawerOpen: boolean`）**：
-   - 点击某行「编辑」后，从右侧滑出宽抽屉（`width: clamp(640px, 60vw, 960px)`，支持 `Esc` 或遮罩点击关闭，关闭前若 `hasUnsavedChanges` 则弹出确认提示防误丢草稿）。
-   - **抽屉吸顶头部**：
-     - 展示当前条目序号与标题（如 `第 3 / 18 条 · 图形化桌面`）与状态徽标；
-     - 提供 **「上一条」**、**「下一条」** 快捷切换（切换前如有未保存修改则提示保存或放弃）；
-     - 提供 **「AI 补写」**、**「AI 智能拆分」**、**「保存修改」**、**「保存并下一条」** 按钮（`保存并下一条` 成功落库后自动定位并加载下一条候选，连续审校零中断）。
-   - **抽屉主体**：完整属性字段（标题、模块、子模块、来源路径、实现状态、更新目标需求、处理状态、待确认事项）、手工拆分条、以及三节 `PrdRichEditor`（前提条件 / 需求说明 / 约束及异常管理），并保留 `PrdRichEditor` 的 `key`/切换保护与 `PrdAiCompleteDrawer` / `PrdAiSplitModal` 联动。
+#### 提交强校验、并发目标变更检测与幂等防重
+- 扩展 `POST /api/v1/prd/imports/{batch_id}/publish`（100% 兼容原有入参）：
+  - 新增可选 `idempotency_key: str | None`（64 字符内）：写入轻量表 `prd_import_publish_receipts`，重复点击或网络重试同一次提交直接返回原成功结果，**绝不重复创建标准条目或新版本**。
+  - 新增可选 `expected_targets: dict[str, { target_req_id, expected_version_no }]`：
+    - 校验期间若关键正文缺失 → 返回 `422 PRD_IMPORT_VALIDATION_FAILED`，在 `error.details.issues` 返回精确 `candidate_id` 与原因；
+    - 若未确认 `target_req_id` 但存在重名冲突 → 返回 `409 PRD_IMPORT_CONFLICT`，返回受影响的 `candidate_id` 与冲突目标条目；
+    - 若指定了 `target_req_id` 且目标标准需求的 `latest_version_no` 与 `expected_version_no` 不一致 → 返回 `409 PRD_IMPORT_TARGET_CHANGED`，返回受影响的 `candidate_id`、期望版本与当前最新版本；
+    - 前端收到上述 409/422 后，**保留用户当前勾选**，高亮并定位到首个受影响条目供重新确认。
 
 ---
 
-## 三、兼容既有测试与新增回归测试
+### 1.2 标准需求库编辑收敛（「编辑 → 保存并发布新版」）
 
-- 同步调整 `prdAi.test.tsx` 与 `prdV12.test.tsx` 中依赖直接渲染表单的用例（改为先点击「编辑」打开抽屉，同时确保列表行内 `AI 拆分` 与抽屉内 `AI 补写`/`未保存草稿保护` 均覆盖完整）。
-- 新增 `prdImportUx.test.tsx` 覆盖：
-  1. 工具栏两行分组与标签防折行结构；
-  2. `queued` / `running` 状态显示解析加载态而非空态；
-  3. 全高列表行内快捷操作（`编辑`、`AI 拆分`、`忽略`/`恢复`）；
-  4. 右侧编辑抽屉的「上一条 / 下一条」「保存并下一条」连续审校流及未保存修改拦截保护。
+#### 后端原子接口（保留旧接口向后兼容）
+1. **`POST /api/v1/prd/requirements/{req_id}/save-and-publish`**：
+   - 入参：`expected_latest_version_no: int`、可选 `draft_version_id: str | None` + 全量需求字段（`title`, `module_name`, `submodule_name`, `preconditions`, `description`, `constraints`, `applicable_versions`, `dependencies`, `pending_items`, `implementation_status`）。
+   - 单事务执行：
+     - 校验 `req.latest_version_no == expected_latest_version_no`，若已被他人发布新版则返回 `409 PRD_VERSION_CONFLICT`（带 `latest_version_no`、`latest_version_id`、`published_by`、`published_at`），不覆盖数据；
+     - 若存在暂存草稿（`status='draft'`）则就地更新并发布为新不可变版本（版本号调整为 `latest_version_no + 1`），否则直接新建并发布 `v(latest_version_no + 1)`；
+     - 更新 `prd_requirements` 指向新版本，旧已发布版本严格保持只读，旧项目仍引用采用时固定的版本。
+2. **`PUT /api/v1/prd/requirements/{req_id}/draft`**（暂存草稿）：
+   - 入参同上（含 `expected_latest_version_no`）。
+   - 若已有草稿则更新之，否则基于当前发布版新建一条 `status='draft'` 暂存草稿；用于中途退出后下次点「编辑」自动恢复继续编辑。
+
+#### 前端 `PrdLibrary.tsx` 交互改造
+- 打开已发布条目默认只读浏览，顶部提供单一入口 **「编辑」**（若有未发布暂存草稿则显示「有暂存草稿」徽标，点击「编辑」自动载入该草稿继续编辑，否则以当前发布版作为初始表单）。
+- 编辑态操作栏：
+  - 主按钮：**「保存并发布新版（v{latest_version_no + 1}）」**，一次点击完成保存与发布，成功后切换展示新发布版本；
+  - 次按钮：**「暂存草稿」**，保存草稿不发布，退出后下次点「编辑」可继续；
+  - 遇到 `409 PRD_VERSION_CONFLICT` 时，**保留当前表单全部输入**，展示明确版本冲突提示条，允许用户查看最新已发布版本后再决定如何发布。
+- 已发布历史版本保持只读；编辑态继续支持「AI 补写」。
+
+---
+
+### 1.3 数据库增量迁移（Schema 6 → 7）
+- 新增 `prd_import_publish_receipts` 表：
+  ```sql
+  CREATE TABLE IF NOT EXISTS prd_import_publish_receipts(
+      idempotency_key TEXT PRIMARY KEY,
+      batch_id TEXT NOT NULL REFERENCES prd_import_batches(id) ON DELETE CASCADE,
+      actor_id TEXT NOT NULL,
+      response_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS prd_publish_receipts_batch ON prd_import_publish_receipts(batch_id, created_at);
+  ```
+- 首次从 `< 7` 升级至 Schema 7 时自动生成 `before-prd-workflow-schema-<uuid>.sqlite3` 热备，不修改任何旧表。
+- 更新 `database.py`（`SCHEMA_VERSION = 7`）、`deployment.py` 及 [PROJECT_DECOUPLE_UPGRADE_GUIDE.md](file:///C:/Users/leinao/.t3/worktrees/UserManual/codex-prd-ai-split-comp-526a740f753eeea2/manual-factory-codex/docs/PROJECT_DECOUPLE_UPGRADE_GUIDE.md) 变更记录。
+
+---
+
+### 1.4 待确认事项与项目交付回归核验
+- 确认带待确认事项或 `implementation_status='pending_confirmation'` 的标准需求发布后：
+  - 在标准需求库与项目三态树选配中清晰可见；
+  - 可纳入项目并生成草稿 Word；
+  - 正式 Word 交付校验准确阻断并定位到具体条目；
+  - 解决待确认事项后可顺利正式交付，历史文件 SHA-256 保持不变。
