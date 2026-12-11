@@ -140,7 +140,7 @@ def identifier(prefix):
     return prefix + "_" + uuid.uuid4().hex
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 class Database:
@@ -158,6 +158,12 @@ class Database:
                 backup_path=storage/('before-material-schema-'+uuid.uuid4().hex+'.sqlite3')
                 with closing(sqlite3.connect(backup_path)) as backup:
                     connection.backup(backup)
+            if (version or 0) < 6 and connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='projects'"
+            ).fetchone():
+                backup_path = storage / f'before-project-decouple-schema-{uuid.uuid4().hex}.sqlite3'
+                with closing(sqlite3.connect(backup_path)) as backup:
+                    connection.backup(backup)
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
             # Prune expired save idempotency receipts so the table stays bounded.
@@ -166,10 +172,11 @@ class Database:
             connection.commit()
             from .material_schema import migrate
             migrate(connection)
-            from .prd_schema import migrate as migrate_prd, migrate_ai as migrate_prd_ai, migrate_v12
+            from .prd_schema import migrate as migrate_prd, migrate_ai as migrate_prd_ai, migrate_v12, migrate_v6
             migrate_prd(connection, storage)
             migrate_prd_ai(connection, self.path, backup_existing=version is not None)
             migrate_v12(connection, self.path, backup_existing=version is not None)
+            migrate_v6(connection)
             connection.execute('BEGIN IMMEDIATE')
             try:
                 if 'project_name_snapshot' not in {r['name'] for r in connection.execute('PRAGMA table_info(ai_call_records)')}:

@@ -60,7 +60,7 @@ class PrdV12MigrationTests(unittest.TestCase):
                     'SELECT id,is_builtin,enabled FROM prd_import_rule_templates'
                 )], [(DEFAULT_IMPORT_RULE_ID, 1, 1)])
             self.assertEqual(list(storage.glob('before-prd-v12-schema-*.sqlite3')), backups)
-            self.assertEqual(deployment_status({'storage': storage})['schema'], 5)
+            self.assertEqual(deployment_status({'storage': storage})['schema'], 6)
 
 
 class PrdV12ApiTests(unittest.TestCase):

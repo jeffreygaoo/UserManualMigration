@@ -37,7 +37,8 @@ def status(config):
             result['schema']=version
             export_pending=con.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
             push_pending=con.execute("SELECT count(*) FROM git_push_jobs WHERE state IN ('queued','running')").fetchone()[0] if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='git_push_jobs'").fetchone() else 0
-            result['pending_jobs']=export_pending+push_pending
+            prd_pending=con.execute("SELECT count(*) FROM prd_deliveries WHERE state IN ('queued','running')").fetchone()[0] if version>=3 else 0
+            result['pending_jobs']=export_pending+push_pending+prd_pending
             result['pending_git_push_jobs']=push_pending
             if 'is_system' in {r[1] for r in con.execute('PRAGMA table_info(users)')}:
                 result['initialized']=bool(con.execute("SELECT 1 FROM users WHERE username='systemuser' AND password_hash IS NOT NULL AND is_system=1").fetchone())

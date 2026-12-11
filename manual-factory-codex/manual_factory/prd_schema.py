@@ -368,3 +368,53 @@ def migrate_v12(con: sqlite3.Connection, path: Path, *, backup_existing: bool) -
     except Exception:
         con.rollback()
         raise
+
+
+PROJECTS_V6 = """CREATE TABLE projects_v6(
+ id TEXT PRIMARY KEY, owner TEXT NOT NULL, baseline_id TEXT REFERENCES baselines(id),
+ name TEXT NOT NULL, customer TEXT NOT NULL, platform_name TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'draft', config TEXT NOT NULL,
+ edit_version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ project_kind TEXT NOT NULL DEFAULT 'standard' CHECK(project_kind IN ('standard','material','prd','container')),
+ CHECK(project_kind!='material' OR baseline_id IS NULL))"""
+
+
+def migrate_v6(con: sqlite3.Connection) -> None:
+    """Keep the legacy project columns and backfill independent manual workspaces."""
+    con.execute('PRAGMA foreign_keys=OFF')
+    try:
+        con.execute('BEGIN IMMEDIATE')
+        if con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0] < 6:
+            ddl = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='projects'").fetchone()[0]
+            if "'container'" not in ddl:
+                dependent_ddl = con.execute(
+                    "SELECT sql FROM sqlite_master WHERE tbl_name='projects' AND type IN ('index','trigger') AND sql IS NOT NULL"
+                ).fetchall()
+                columns = 'id,owner,baseline_id,name,customer,platform_name,status,config,edit_version,created_at,updated_at,project_kind'
+                con.execute(PROJECTS_V6)
+                con.execute(f'INSERT INTO projects_v6({columns}) SELECT {columns} FROM projects')
+                con.execute('DROP TABLE projects')
+                con.execute('ALTER TABLE projects_v6 RENAME TO projects')
+                for statement in dependent_ddl:
+                    con.execute(statement[0])
+            con.execute("""CREATE TABLE IF NOT EXISTS manual_workspaces(
+                project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+                baseline_id TEXT NOT NULL REFERENCES baselines(id),
+                config TEXT NOT NULL,
+                edit_version INTEGER NOT NULL DEFAULT 1 CHECK(edit_version > 0),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )""")
+            con.execute('CREATE INDEX IF NOT EXISTS manual_workspaces_baseline ON manual_workspaces(baseline_id)')
+            con.execute("""INSERT OR IGNORE INTO manual_workspaces
+                SELECT id,baseline_id,config,edit_version,created_at,updated_at
+                FROM projects WHERE baseline_id IS NOT NULL AND status!='deleted'""")
+            if con.execute('PRAGMA foreign_key_check').fetchone():
+                raise ValueError('Foreign key validation failed during project workspace migration')
+            con.execute('INSERT INTO schema_version VALUES(6)')
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.execute('PRAGMA foreign_keys=ON')

@@ -97,6 +97,13 @@ class SourceDeletionTests(unittest.TestCase):
         SourceDeletion(self.service).cleanup_pending()
 
     def test_entry_page_always_refreshes_despite_matching_static_metadata(self):
+        # A backend-only checkout may not have a prebuilt frontend.
+        if not any(getattr(route, 'name', None) == 'workbench' for route in self.app.routes):
+            from fastapi.staticfiles import StaticFiles
+            frontend = self.root / 'frontend-fixture'
+            frontend.mkdir()
+            (frontend / 'index.html').write_text('<!doctype html><title>Workbench</title>', encoding='utf-8')
+            self.app.mount('/', StaticFiles(directory=frontend, html=True), name='workbench')
         for route in ('/','/index.html'):
             first=self.client.get(route)
             self.assertEqual(first.status_code,200)

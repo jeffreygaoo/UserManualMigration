@@ -308,7 +308,7 @@ class PrdAiMigrationTests(unittest.TestCase):
                 self.assertEqual(set(schema4_tables) - set(old_tables), {'prd_ai_generations'})
                 self.assertEqual({name: schema4_tables[name] for name in old_tables}, old_tables)
             with upgraded.read() as con:
-                self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 5)
+                self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 6)
                 self.assertIsNone(con.execute('PRAGMA foreign_key_check').fetchone())
 
 

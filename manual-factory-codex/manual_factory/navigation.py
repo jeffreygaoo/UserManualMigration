@@ -357,6 +357,7 @@ class Navigation:
             if moved!=nav:
                 config=copy.deepcopy(before);config['navigation']=moved
                 con.execute('UPDATE projects SET config=?,edit_version=?,updated_at=? WHERE id=? AND edit_version=?',(canonical(config).decode(),expected+1,now(),pid,expected))
+                service._sync_manual_workspace(con,pid)
                 audit(con,actor.id,pid,'project.navigation.move',values['node_id'])
             result=service._project(con,pid,fresh_actor)
         return dict(response(result,docs,moved),move=details)

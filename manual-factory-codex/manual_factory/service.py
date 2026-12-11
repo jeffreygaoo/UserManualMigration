@@ -99,7 +99,7 @@ class Service:
             raise FactoryError("FORBIDDEN", "This role cannot perform this operation")
 
     @timed('project_access')
-    def _project(self, con, project_id, actor, write=False, allow_material=False, allow_prd=False):
+    def _project(self, con, project_id, actor, write=False, allow_material=False, allow_prd=False, allow_container=False):
         row = con.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
         if not row or row["status"]=="deleted": raise FactoryError("NOT_FOUND", "Project not found")
         access = con.execute("SELECT access FROM memberships WHERE project_id=? AND actor=?", (project_id, actor.id)).fetchone()
@@ -109,12 +109,18 @@ class Service:
         if write and (actor.role == 'viewer' or (actor.role != 'admin' and not owner and access['access'] != 'write')):
             raise FactoryError("FORBIDDEN", "Project is read-only for this account")
         kind = row['project_kind']
-        if kind != 'standard' and not (allow_material or (allow_prd and kind == 'prd')):
-            raise FactoryError('PROJECT_KIND_UNSUPPORTED','This operation is only available for standard manual projects')
+        has_manual = row['baseline_id'] is not None and kind != 'material'
+        if not (has_manual or (kind == 'material' and allow_material)
+                or (kind != 'material' and allow_container)
+                or (allow_prd and kind in ('prd','container'))):
+            raise FactoryError('PROJECT_KIND_UNSUPPORTED','This operation requires a manual workspace')
         result=decode(row,'config')
+        if not has_manual and kind != 'material':
+            result['config'] = {**dict(name=row['name'], baseline_id=None, remove_modules=[], variables={}, operations=[]),
+                                **result['config']}
         # Older projects inherited the former default without storing its ID.
         # Keep that effective binding; new projects always pin their edition.
-        if not result['config'].get('word_template'):
+        if (has_manual or kind == 'material') and not result['config'].get('word_template'):
             from .template_manager import load_template_id
             result['config']['word_template']=load_template_id('manual-zh-v3')
         creator=con.execute('SELECT username FROM users WHERE id=?',(row['owner'],)).fetchone()
@@ -304,37 +310,182 @@ class Service:
                          documents=len(json.loads(r['manifest'])['documents']),project_count=r['project_count'])
                 for r in con.execute("SELECT b.*,s.name,s.kind,s.reference,(SELECT COUNT(*) FROM projects p WHERE p.baseline_id=b.id AND p.status!='deleted') AS project_count FROM baselines b JOIN sources s ON s.id=b.source_id WHERE NOT EXISTS(SELECT 1 FROM source_deletions d WHERE d.baseline_id=b.id) ORDER BY b.created_at DESC")]
 
-    def create_project(self, actor, values):
-        self.require_role(actor, 'admin','editor')
-        check_secret(values)
-        self.baselines(actor,values['baseline_id'])
-        config = dict(name=values['name'], baseline_id=values['baseline_id'],
+    @staticmethod
+    def _sync_manual_workspace(con, project_id):
+        con.execute("""INSERT INTO manual_workspaces(project_id,baseline_id,config,edit_version,created_at,updated_at)
+            SELECT id,baseline_id,config,edit_version,updated_at,updated_at FROM projects
+            WHERE id=? AND baseline_id IS NOT NULL AND status!='deleted'
+            ON CONFLICT(project_id) DO UPDATE SET baseline_id=excluded.baseline_id,config=excluded.config,
+                edit_version=excluded.edit_version,updated_at=excluded.updated_at""", (project_id,))
+
+    def _manual_config(self, actor, values):
+        baseline_id = values['baseline_id']
+        self.baselines(actor, baseline_id)
+        config = dict(name=values['name'], baseline_id=baseline_id,
                       remove_modules=values.get('remove_modules',[]), excluded_document_ids=values.get('excluded_document_ids',[]), variables={}, operations=[])
         from .word_templates import current_template
-        config['word_template']=current_template()
-        project_id = identifier('prj')
+        config['word_template'] = current_template()
         try:
-            baseline, files = read_snapshot(self.settings.storage,config['baseline_id'])
+            baseline, files = read_snapshot(self.settings.storage,baseline_id)
         except FileNotFoundError:
             raise FactoryError('SOURCE_CHANGED','标准源已变更或删除，请刷新后重试') from None
         merge(baseline,files,config)
+        return config
+
+    @staticmethod
+    def _check_baseline(con, baseline_id):
+        if con.execute('SELECT 1 FROM source_deletions WHERE baseline_id=?',(baseline_id,)).fetchone():
+            raise FactoryError('NOT_FOUND','标准手册源已删除，请重新选择')
+
+    def _insert_project(self, con, actor, project_id, values, kind, config):
+        baseline_id = config.get('baseline_id')
+        if baseline_id:
+            self._check_baseline(con, baseline_id)
+        timestamp = now()
+        con.execute("""INSERT INTO projects(id,owner,baseline_id,name,customer,platform_name,config,created_at,updated_at,project_kind)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (project_id, actor.id, baseline_id, values['name'], values.get('customer',''),
+             values.get('platform_name',''), encode(config), timestamp, timestamp, kind))
+        if baseline_id:
+            self._sync_manual_workspace(con, project_id)
+        audit(con,actor.id,project_id,'project.create',project_id)
+
+    def create_project(self, actor, values):
+        self.require_role(actor, 'admin','editor')
+        check_secret(values)
+        config = self._manual_config(actor, values)
+        project_id = identifier('prj')
         with self.db.transaction() as con:
-            if con.execute('SELECT 1 FROM source_deletions WHERE baseline_id=?',(config['baseline_id'],)).fetchone():
-                raise FactoryError('NOT_FOUND','标准手册源已删除，请重新选择')
-            con.execute('INSERT INTO projects(id,owner,baseline_id,name,customer,platform_name,config,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',
-                (project_id,actor.id,config['baseline_id'],values['name'],values.get('customer',''),values.get('platform_name',''),encode(config),now(),now()))
-            audit(con,actor.id,project_id,'project.create',project_id)
+            self._insert_project(con, actor, project_id, values, 'standard', config)
         return self.project(actor,project_id)
 
     def project(self, actor, project_id):
         with self.db.read(snapshot=True) as con:
-            return self._project(con,project_id,actor,allow_material=True)
+            return self._project(con,project_id,actor,allow_material=True,allow_container=True)
 
-    def projects(self, actor, project_kind="standard"):
+    def projects(self, actor, project_kind="standard", *, view="legacy", workspace_filter="all"):
         with self.db.read(snapshot=True) as con:
-            rows = con.execute("SELECT p.id FROM projects p WHERE p.status!='deleted' AND p.project_kind=? AND (? OR p.owner=? OR EXISTS(SELECT 1 FROM memberships m WHERE m.project_id=p.id AND m.actor=?)) ORDER BY updated_at DESC",
-                               (project_kind,actor.role=='admin',actor.id,actor.id))
-            return [self._project(con,r['id'],actor,allow_material=True) for r in rows]
+            rows = con.execute("""SELECT p.id FROM projects p WHERE p.status!='deleted'
+                AND (? OR p.owner=? OR EXISTS(SELECT 1 FROM memberships m WHERE m.project_id=p.id AND m.actor=?))
+                AND ((?='material' AND p.project_kind='material') OR
+                     (?!='material' AND p.project_kind!='material' AND (?='unified' OR p.baseline_id IS NOT NULL)))
+                ORDER BY p.updated_at DESC""",
+                (actor.role=='admin',actor.id,actor.id,project_kind,project_kind,view))
+            projects = [self._project(con,r['id'],actor,allow_material=True,allow_container=True) for r in rows]
+            if view == 'legacy':
+                return projects
+            summaries = [self._project_summary(con, project) for project in projects]
+            return [summary for summary in summaries
+                    if workspace_filter == 'all' or summary['workspaces'][workspace_filter]['enabled']]
+
+    def _project_summary(self, con, project):
+        project_id = project['id']
+        manual = con.execute('SELECT baseline_id,edit_version FROM manual_workspaces WHERE project_id=?', (project_id,)).fetchone()
+        prd = con.execute("""SELECT w.document_title,w.draft_revision,
+                (SELECT count(*) FROM prd_project_items i WHERE i.project_id=w.project_id) AS item_count,
+                (SELECT count(*) FROM prd_deliveries d WHERE d.project_id=w.project_id AND d.state='succeeded') AS delivery_count
+            FROM prd_projects w WHERE w.project_id=?""", (project_id,)).fetchone()
+        return {**project, 'workspaces': {
+            'manual': {'enabled': bool(manual), **(dict(manual) if manual else dict(baseline_id=None, edit_version=None))},
+            'prd': {'enabled': bool(prd), **(dict(prd) if prd else
+                                           dict(document_title='', draft_revision=None, item_count=0, delivery_count=0))},
+        }}
+
+    def _project_overview(self, con, actor, project):
+        count = con.execute('SELECT count(*) FROM memberships WHERE project_id=?', (project['id'],)).fetchone()[0]
+        return {**self._project_summary(con, project), 'member_count': count,
+                'can_manage_members': actor.role == 'admin' and project['can_write'],
+                'can_delete': project['can_write'] and (actor.role == 'admin' or project['owner'] == actor.id)}
+
+    def project_overview(self, actor, project_id):
+        with self.db.read(snapshot=True) as con:
+            project = self._project(con, project_id, actor, allow_container=True)
+            return self._project_overview(con, actor, project)
+
+    def _editable_container(self, con, actor, project_id):
+        project = self._project(con, project_id, actor, write=True, allow_container=True)
+        if project['status'] == 'archived':
+            raise FactoryError('PROJECT_ARCHIVED', 'Restore the project before editing')
+        return project
+
+    def update_project_metadata(self, actor, project_id, values):
+        updates = {key: value.strip() for key, value in values.items() if value is not None}
+        if updates.get('name') == '':
+            raise FactoryError('INPUT_INVALID', 'Project name must contain 1-200 characters')
+        check_secret(updates)
+        with self.db.transaction() as con:
+            project = self._editable_container(con, actor, project_id)
+            if any(project[key] != value for key, value in updates.items()):
+                fields = {key: updates.get(key, project[key]) for key in ('name', 'customer', 'platform_name')}
+                config = project['config']
+                if project['baseline_id']:
+                    config = {**config, **fields}
+                    if config.get('platform_settings'):
+                        config['platform_settings'] = {**config['platform_settings'], 'platform_name': fields['platform_name']}
+                con.execute("""UPDATE projects SET name=?,customer=?,platform_name=?,config=?,
+                    edit_version=edit_version+1,updated_at=? WHERE id=?""",
+                    (*fields.values(), encode(config), now(), project_id))
+                self._sync_manual_workspace(con, project_id)
+                audit(con, actor.id, project_id, 'project.metadata', project_id)
+                project = self._project(con, project_id, actor, allow_container=True)
+            return self._project_overview(con, actor, project)
+
+    def create_container(self, actor, values):
+        self.require_role(actor, 'admin', 'editor')
+        values = {**values, **{key: values[key].strip() for key in ('name', 'customer', 'platform_name')}}
+        check_secret(values)
+        if not values['name'] or (values['enable_manual'] and not values['baseline_id']):
+            raise FactoryError('INPUT_INVALID', 'A project name and, when enabling the manual workspace, a baseline are required')
+        config = self._manual_config(actor, values) if values['enable_manual'] else {}
+        if values['enable_manual']:
+            config.update({key: values[key] for key in ('customer', 'platform_name')})
+        project_id = identifier('prj')
+        with self.db.transaction() as con:
+            self._insert_project(con, actor, project_id, values, 'container', config)
+            project = self._project(con, project_id, actor, allow_container=True)
+            if values['enable_prd']:
+                self._enable_prd_workspace(con, actor, project, values)
+            return self._project_overview(con, actor, project)
+
+    def enable_manual_workspace(self, actor, project_id, baseline_id):
+        with self.db.read() as con:
+            project = self._editable_container(con, actor, project_id)
+            if project['baseline_id']:
+                raise FactoryError('WORKSPACE_ALREADY_ENABLED', 'The manual workspace is already enabled')
+        config = self._manual_config(actor, {'name': project['name'], 'baseline_id': baseline_id})
+        with self.db.transaction() as con:
+            project = self._editable_container(con, actor, project_id)
+            if project['baseline_id']:
+                raise FactoryError('WORKSPACE_ALREADY_ENABLED', 'The manual workspace is already enabled')
+            self._check_baseline(con, baseline_id)
+            config.update({key: project[key] for key in ('name', 'customer', 'platform_name')})
+            con.execute("""UPDATE projects SET baseline_id=?,config=?,edit_version=edit_version+1,updated_at=? WHERE id=?""",
+                        (baseline_id, encode(config), now(), project_id))
+            self._sync_manual_workspace(con, project_id)
+            audit(con, actor.id, project_id, 'project.workspace.manual.enable', baseline_id)
+            project = self._project(con, project_id, actor, allow_container=True)
+            return self._project_overview(con, actor, project)
+
+    def _enable_prd_workspace(self, con, actor, project, values):
+        from .prd_project import PrdProjectService
+        project_id = project['id']
+        if con.execute('SELECT 1 FROM prd_projects WHERE project_id=?', (project_id,)).fetchone():
+            raise FactoryError('WORKSPACE_ALREADY_ENABLED', 'The PRD workspace is already enabled')
+        prd = PrdProjectService(self)
+        prd._ensure_workspace(con, actor, project, values['document_title'])
+        if values['requirement_ids']:
+            prd._adopt(con, actor, project, values['requirement_ids'])
+        audit(con, actor.id, project_id, 'project.workspace.prd.enable', project_id)
+
+    def enable_prd_workspace(self, actor, project_id, values):
+        check_secret(values)
+        with self.db.transaction() as con:
+            project = self._editable_container(con, actor, project_id)
+            self._enable_prd_workspace(con, actor, project, values)
+            con.execute('UPDATE projects SET updated_at=? WHERE id=?', (now(), project_id))
+            self._sync_manual_workspace(con, project_id)
+            project = self._project(con, project_id, actor, allow_container=True)
+            return self._project_overview(con, actor, project)
 
     @timed('save_service')
     def mutate(self, actor, project_id, expected, kind, value, receipt=None):
@@ -393,6 +544,8 @@ class Service:
             elif kind == 'platform_settings':
                 from .platform_settings import validate
                 config['platform_settings']=validate(value)
+                if 'platform_name' in config:
+                    config['platform_name']=value['platform_name']
                 con.execute('UPDATE projects SET platform_name=? WHERE id=?',(value['platform_name'],project_id))
                 project['platform_name']=value['platform_name']
             elif kind == 'delivery':
@@ -426,6 +579,7 @@ class Service:
             version = expected+1
             saved_at = now()
             con.execute('UPDATE projects SET config=?,edit_version=?,updated_at=? WHERE id=?', (encode(config),version,saved_at,project_id))
+            self._sync_manual_workspace(con,project_id)
             if receipt:
                 # Idempotency record committed atomically with the save itself.
                 con.execute('INSERT OR REPLACE INTO save_mutations VALUES(?,?,?,?,?,?,?)',
@@ -479,7 +633,7 @@ class Service:
         with self.db.read() as con:
             if not con.execute('SELECT 1 FROM users WHERE id=? AND active=1',(target,)).fetchone():raise FactoryError('ACTOR_UNKNOWN','Account not configured or disabled')
         with self.db.transaction() as con:
-            self._project(con,project_id,actor,True,allow_material=True)
+            self._project(con,project_id,actor,True,allow_material=True,allow_container=True)
             con.execute('INSERT INTO memberships VALUES(?,?,?) ON CONFLICT(project_id,actor) DO UPDATE SET access=excluded.access', (project_id,target,access))
             audit(con,actor.id,project_id,'project.grant',target)
         return {'actor_id':target,'access':access}
@@ -587,20 +741,22 @@ class Service:
         if not name or len(name)>200:raise FactoryError('INPUT_INVALID','Project name must contain 1-200 characters')
         check_secret(name)
         with self.db.transaction() as con:
-            project=self._project(con,project_id,actor,True,allow_material=True)
+            project=self._project(con,project_id,actor,True,allow_material=True,allow_container=True)
             if project['status']=='archived':raise FactoryError('PROJECT_ARCHIVED','Restore the project before editing')
             if project['edit_version']!=expected:raise FactoryError('REVISION_CONFLICT','Project changed; reload before saving')
             if name!=project['name']:
                 config={**project['config'],'name':name}
                 con.execute('UPDATE projects SET name=?,config=?,edit_version=edit_version+1,updated_at=? WHERE id=?',(name,encode(config),now(),project_id))
+                self._sync_manual_workspace(con,project_id)
                 audit(con,actor.id,project_id,'project.rename',project_id)
         return self.project(actor,project_id)
 
     def archive(self,actor,project_id,expected,archived):
         with self.db.transaction() as con:
-            project=self._project(con,project_id,actor,True,allow_material=True)
+            project=self._project(con,project_id,actor,True,allow_material=True,allow_container=True)
             if project['edit_version']!=expected: raise FactoryError('REVISION_CONFLICT','Project changed; reload before saving')
             con.execute('UPDATE projects SET status=?,edit_version=edit_version+1,updated_at=? WHERE id=?',('archived' if archived else 'draft',now(),project_id))
+            self._sync_manual_workspace(con,project_id)
             audit(con,actor.id,project_id,'project.archive' if archived else 'project.unarchive',project_id)
         return self.project(actor,project_id)
 
@@ -651,6 +807,7 @@ class Service:
             for resource in chosen: con.execute('DELETE FROM asset_overrides WHERE project_id=? AND resource=?',(project_id,resource))
             project['config']=config;self._merge(con,project)
             con.execute('UPDATE projects SET config=?,edit_version=edit_version+1,updated_at=? WHERE id=?',(encode(config),now(),project_id))
+            self._sync_manual_workspace(con,project_id)
             audit(con,actor.id,project_id,'images.cleanup',project_id)
         return dict(removed_count=len(chosen),history_preserved=True,physical_bytes_reclaimed=0,edit_version=expected+1)
 
@@ -777,6 +934,7 @@ class Service:
                 con.execute('INSERT INTO assets VALUES(?,?,?,?,?,?,?)',(asset_id,project_id,resource,checksum,image['mime'],data,now()))
                 con.execute('INSERT INTO asset_overrides VALUES(?,?,?)',(project_id,resource,asset_id))
                 con.execute('UPDATE projects SET config=?,edit_version=edit_version+1,updated_at=? WHERE id=?',(encode(config),now(),project_id))
+                self._sync_manual_workspace(con,project_id)
                 audit(con,actor.id,project_id,'asset.upload',asset_id)
             return dict(asset_id=asset_id,resource=resource,url='/'+resource[len('static/'):],
                         checksum=checksum,edit_version=expected+1)
@@ -807,6 +965,7 @@ class Service:
             con.execute('INSERT INTO assets VALUES(?,?,?,?,?,?,?)',(asset_id,project_id,resource,digest(data),mime,data,now()))
             con.execute('INSERT INTO asset_overrides VALUES(?,?,?) ON CONFLICT(project_id,resource) DO UPDATE SET asset_id=excluded.asset_id',(project_id,resource,asset_id))
             con.execute('UPDATE projects SET edit_version=edit_version+1,updated_at=? WHERE id=?',(now(),project_id))
+            self._sync_manual_workspace(con,project_id)
             audit(con,actor.id,project_id,'asset.replace',asset_id)
         return dict(asset_id=asset_id,resource=resource,checksum=digest(data),edit_version=expected+1)
 
@@ -826,6 +985,7 @@ class Service:
             changed=con.execute('DELETE FROM asset_overrides WHERE project_id=? AND asset_id=?',(project_id,asset_id)).rowcount
             if not changed: raise FactoryError('NOT_FOUND','Current asset override not found')
             con.execute('UPDATE projects SET edit_version=edit_version+1,updated_at=? WHERE id=?',(now(),project_id))
+            self._sync_manual_workspace(con,project_id)
             audit(con,actor.id,project_id,'asset.restore',asset_id)
         return {'edit_version':expected+1,'restored':True}
 

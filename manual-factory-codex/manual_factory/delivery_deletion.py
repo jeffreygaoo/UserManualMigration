@@ -13,7 +13,7 @@ class DeliveryDeletion:
     def __init__(self,service):self.service=service;self.db=service.db;self.root=service.settings.storage
 
     def path(self,relative):
-        if not re.fullmatch(r'(exports/job_|revisions/snapshot_)[0-9a-f]{32}',relative):
+        if not re.fullmatch(r'(exports/job_|revisions/snapshot_|prd/(?:snapshots|deliveries)/pdl_|prd/assets/project/prj_)[0-9a-f]{32}',relative):
             raise FactoryError('INVALID_ID','Invalid stored delivery directory')
         return safe_directory(self.root,relative)
 

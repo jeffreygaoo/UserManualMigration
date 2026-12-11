@@ -20,7 +20,7 @@ class SourceDeletion:
         row = con.execute('SELECT b.id,b.manifest,b.created_at,s.name FROM baselines b JOIN sources s ON s.id=b.source_id WHERE b.id=? AND NOT EXISTS(SELECT 1 FROM source_deletions d WHERE d.baseline_id=b.id)', (baseline_id,)).fetchone()
         if not row:
             raise FactoryError('NOT_FOUND', '标准手册源不存在或已删除')
-        projects = [dict(r) for r in con.execute("SELECT id,name,status FROM projects WHERE baseline_id=? AND status!='deleted' ORDER BY name,id", (baseline_id,))]
+        projects = [dict(r) for r in con.execute("SELECT id,name,status FROM projects WHERE (baseline_id=? OR id IN (SELECT project_id FROM manual_workspaces WHERE baseline_id=?)) AND status!='deleted' ORDER BY name,id", (baseline_id, baseline_id))]
         identity = dict(id=baseline_id, name=row['name'], created_at=row['created_at'], manifest=digest(row['manifest'].encode()))
         return dict(baseline_id=baseline_id, name=row['name'], projects=projects,
                     can_delete=not projects, confirmation='删除标准源'+''.join(row['name'].split()),
@@ -54,7 +54,7 @@ class SourceDeletion:
                     return True
                 if not re.fullmatch(r'base_[0-9a-f]{32}', baseline_id):
                     raise FactoryError('INVALID_ID', 'Invalid baseline identifier')
-                if con.execute("SELECT 1 FROM projects WHERE baseline_id=? AND status!='deleted'", (baseline_id,)).fetchone():
+                if con.execute("SELECT 1 FROM projects WHERE (baseline_id=? OR id IN (SELECT project_id FROM manual_workspaces WHERE baseline_id=?)) AND status!='deleted'", (baseline_id, baseline_id)).fetchone():
                     raise FactoryError('SOURCE_IN_USE', 'Snapshot still in use')
                 path = safe_directory(self.service.settings.storage, 'baseline/'+baseline_id)
                 if path.exists():

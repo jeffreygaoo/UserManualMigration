@@ -76,11 +76,13 @@ class MaterialProjectTests(unittest.TestCase):
         p=self.create()
         with self.assertRaises(sqlite3.IntegrityError):
             with self.service.db.transaction() as con:con.execute('UPDATE projects SET baseline_id=? WHERE id=?',(self.baseline,p['id']))
-        with self.assertRaises(sqlite3.IntegrityError):
-            with self.service.db.transaction() as con:con.execute('UPDATE projects SET baseline_id=NULL WHERE id=?',(self.pid,))
+        with self.service.db.transaction() as con:
+            con.execute("INSERT INTO projects SELECT 'empty_standard',owner,NULL,name,customer,platform_name,"
+                        "status,config,edit_version,created_at,updated_at,project_kind FROM projects WHERE id=?", (self.pid,))
         Database(self.settings.storage)
         with self.service.db.read() as con:
-            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],2)
+            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],6)
+            self.assertIsNone(con.execute("SELECT baseline_id FROM projects WHERE id='empty_standard'").fetchone()[0])
             self.assertEqual(con.execute('PRAGMA foreign_keys').fetchone()[0],1)
             self.assertEqual(con.execute('PRAGMA foreign_key_check').fetchall(),[])
 

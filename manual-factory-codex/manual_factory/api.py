@@ -71,7 +71,7 @@ def create_app(settings=None):
     @app.exception_handler(FactoryError)
     async def domain_error(request,exc):
         status={'UNAUTHORIZED':401,'FORBIDDEN':403,'IMPORT_METHOD_DISABLED':403,'NOT_FOUND':404,'REVISION_CONFLICT':409,
-                'JOB_BUSY':409,'SOURCE_IN_USE':409,'SOURCE_CLEANUP_PENDING':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
+                'FEATURE_DISABLED':403,'WORKSPACE_ALREADY_ENABLED':409,'JOB_BUSY':409,'SOURCE_IN_USE':409,'SOURCE_CLEANUP_PENDING':409,'ARTIFACT_NOT_READY':409,'ARTIFACT_CHANGED':409,
                 'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,
                 'GIT_TARGET_NOT_FOUND':404,'GIT_TARGET_CHANGED':409,'JOB_LEASE_LOST':409,'GIT_PUSH_CONFLICT':409,'GIT_PUSH_CONFIRMATION_REQUIRED':409,'GIT_PUSH_FORBIDDEN':403,
                 'GIT_AUTH_FAILED':401,'GIT_PUSH_TIMEOUT':504,
@@ -79,6 +79,11 @@ def create_app(settings=None):
                 'PRD_VERSION_IMMUTABLE':409,'PRD_CANDIDATE_PUBLISHED':409,
                 'PRD_PRODUCT_LINE_EXISTS':409,'PRD_PRODUCT_LINE_IN_USE':409,
                 'PRD_RULE_EXISTS':409,'PRD_RULE_BUILTIN':409,'PRD_RULE_IN_USE':409}.get(exc.code,400)
+        if exc.code == 'PROJECT_ARCHIVED' and (
+            request.url.path.endswith(('/metadata', '/workspaces/manual', '/workspaces/prd'))
+            or request.url.path.startswith('/api/v1/prd/projects/')
+        ):
+            status = 409
         if '/prd/ai/' in request.url.path or '/ai-split/' in request.url.path:
             status={'PRD_AI_SPLIT_STALE':409,'PROJECT_ARCHIVED':409,
                     'AI_OUTPUT_INVALID':422,'AI_STRUCTURE_CHANGED':422,'SECRET_DETECTED':422,
@@ -210,7 +215,7 @@ def create_app(settings=None):
     def project_members(project_id:ProjectId,actor:Actor)->list[dict[str,Any]]:
         service.require_role(actor,'admin')
         with service.db.read() as con:
-            service._project(con,project_id,actor,allow_material=True)
+            service._project(con,project_id,actor,allow_material=True,allow_container=True)
             return [dict(r) for r in con.execute('SELECT m.actor,m.access,u.username FROM memberships m LEFT JOIN users u ON u.id=m.actor WHERE m.project_id=?',(project_id,))]
 
     @router.delete('/projects/{project_id}/members/{user_id}')
@@ -218,7 +223,7 @@ def create_app(settings=None):
         service.require_role(actor,'admin')
         from .database import audit
         with service.db.transaction() as con:
-            service._project(con,project_id,actor,allow_material=True)
+            service._project(con,project_id,actor,allow_material=True,allow_container=True)
             con.execute('DELETE FROM memberships WHERE project_id=? AND actor=?',(project_id,user_id))
             audit(con,actor.id,project_id,'project.member.remove',user_id)
         return {'removed':True}
@@ -527,8 +532,40 @@ def create_app(settings=None):
     @router.post('/projects',status_code=201)
     def create_project(body:s.CreateProject,actor:Actor)->s.ProjectResponse: return service.create_project(actor,body.model_dump())
 
-    @router.get('/projects')
-    def projects(actor:Actor)->list[s.ProjectResponse]: return service.projects(actor)
+    @router.get('/projects', operation_id='listProjectsUnified')
+    def projects(actor: Actor, view: Literal['legacy','unified']='legacy',
+                 workspace_filter: Literal['all','manual','prd']='all') -> list[s.UnifiedProjectSummary] | list[s.ProjectResponse]:
+        items = service.projects(actor, view=view, workspace_filter=workspace_filter)
+        if view == 'unified':
+            return [s.UnifiedProjectSummary.model_validate(item) for item in items]
+        return [s.ProjectResponse.model_validate(item) for item in items]
+
+    def require_prd_enabled():
+        if not prd_enabled:
+            raise FactoryError('FEATURE_DISABLED', 'The PRD feature is disabled')
+
+    @router.post('/projects/container', status_code=201, operation_id='createProjectContainer')
+    def create_container(body: s.ProjectContainerCreateRequest, actor: Actor) -> s.UnifiedProjectOverview:
+        if body.enable_prd:
+            require_prd_enabled()
+        return service.create_container(actor, body.model_dump())
+
+    @router.get('/projects/{project_id}/overview', operation_id='getProjectOverview')
+    def project_overview(project_id: ProjectId, actor: Actor) -> s.UnifiedProjectOverview:
+        return service.project_overview(actor, project_id)
+
+    @router.put('/projects/{project_id}/metadata', operation_id='updateProjectMetadata')
+    def update_project_metadata(project_id: ProjectId, body: s.ProjectMetadataUpdateRequest, actor: Actor) -> s.UnifiedProjectOverview:
+        return service.update_project_metadata(actor, project_id, body.model_dump())
+
+    @router.post('/projects/{project_id}/workspaces/manual', status_code=201, operation_id='enableManualWorkspace')
+    def enable_manual_workspace(project_id: ProjectId, body: s.EnableManualWorkspaceRequest, actor: Actor) -> s.UnifiedProjectOverview:
+        return service.enable_manual_workspace(actor, project_id, body.baseline_id)
+
+    @router.post('/projects/{project_id}/workspaces/prd', status_code=201, operation_id='enablePrdWorkspace')
+    def enable_prd_workspace(project_id: ProjectId, body: s.EnablePrdWorkspaceRequest, actor: Actor) -> s.UnifiedProjectOverview:
+        require_prd_enabled()
+        return service.enable_prd_workspace(actor, project_id, body.model_dump())
 
     @router.get('/projects/{project_id}')
     def project(project_id:ProjectId,actor:Actor)->s.ProjectResponse: return service.project(actor,project_id)

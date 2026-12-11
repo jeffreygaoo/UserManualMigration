@@ -87,10 +87,14 @@ class PrdLibrary:
 
     def require_project_read(self, con, actor, project_id: str) -> dict[str, Any]:
         row = con.execute('SELECT * FROM projects WHERE id=?', (project_id,)).fetchone()
-        if not row:
+        if not row or row['status'] == 'deleted':
             raise FactoryError('NOT_FOUND', '项目不存在')
         if con.execute('SELECT 1 FROM project_deletions WHERE project_id=?', (project_id,)).fetchone():
             raise FactoryError('NOT_FOUND', '项目已删除')
+        if row['project_kind'] == 'container' and not con.execute(
+            'SELECT 1 FROM prd_projects WHERE project_id=?', (project_id,)
+        ).fetchone():
+            raise FactoryError('NOT_FOUND', 'PRD workspace is not enabled')
         if actor.role == 'admin' or row['owner'] == actor.id:
             return dict(row)
         mem = con.execute('SELECT access FROM memberships WHERE project_id=? AND actor=?', (project_id, actor.id)).fetchone()
@@ -100,10 +104,14 @@ class PrdLibrary:
 
     def require_project_edit(self, con, actor, project_id: str) -> dict[str, Any]:
         proj = self.require_project_read(con, actor, project_id)
+        if actor.role == 'viewer':
+            raise FactoryError('FORBIDDEN', 'Project is read-only for this account')
+        if proj['project_kind'] == 'container' and proj['status'] == 'archived':
+            raise FactoryError('PROJECT_ARCHIVED', 'Restore the project before editing')
         if actor.role == 'admin' or proj['owner'] == actor.id:
             return proj
         mem = con.execute('SELECT access FROM memberships WHERE project_id=? AND actor=?', (project_id, actor.id)).fetchone()
-        if not mem or mem['access'] != 'edit':
+        if not mem or mem['access'] not in ('write', 'edit'):
             raise FactoryError('FORBIDDEN', '需要项目编写权限')
         return proj
 

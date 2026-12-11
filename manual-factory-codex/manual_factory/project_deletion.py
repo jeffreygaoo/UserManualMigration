@@ -11,13 +11,18 @@ class ProjectDeletion:
     def __init__(self,service):self.service=service;self.db=service.db
 
     def plan(self,actor,pid,con):
-        project=self.service._project(con,pid,actor,True,allow_material=True)
+        project=self.service._project(con,pid,actor,True,allow_material=True,allow_container=True)
         if actor.role!='admin' and project['owner']!=actor.id:
             raise FactoryError('FORBIDDEN','Only the project owner or administrator can delete this project')
         jobs=[dict(r) for r in con.execute('SELECT * FROM jobs WHERE project_id=? ORDER BY id',(pid,))]
         if any(j['state'] in ('queued','running') for j in jobs):
             raise FactoryError('JOB_BUSY','Wait until all queued and running deliveries finish')
-        paths=set()
+        prd_jobs=[dict(r) for r in con.execute('SELECT * FROM prd_deliveries WHERE project_id=? ORDER BY id',(pid,))]
+        if any(job['state'] in ('queued','running') for job in prd_jobs):
+            raise FactoryError('JOB_BUSY','Wait until all queued and running PRD deliveries finish')
+        paths={path for job in prd_jobs for path in (f"prd/snapshots/{job['id']}", f"prd/deliveries/{job['id']}")}
+        if con.execute("SELECT 1 FROM prd_assets WHERE scope_kind='project' AND scope_id=?", (pid,)).fetchone():
+            paths.add(f'prd/assets/project/{pid}')
         for j in jobs:
             paths.add('revisions/'+j['revision_id'])
             result=json.loads(j['result']) if j['result'] else {}
@@ -36,7 +41,10 @@ class ProjectDeletion:
         material_inventory=[dict(r) for r in con.execute('SELECT v.id,v.material_id,v.sha256,v.bytes FROM material_versions v JOIN materials m ON m.id=v.material_id WHERE m.project_id=? AND m.deleted_at IS NULL ORDER BY v.id',(pid,))]
         if project['project_kind']=='material':counts['materials']=len({r['material_id'] for r in material_inventory})
         identity=dict(project=project,jobs=jobs,counts=counts,directories=directories,material_inventory=material_inventory)
-        return dict(project_id=pid,name=project['name'],counts=counts,delivery_count=len(jobs),bytes=sum(d['bytes'] for d in directories),
+        prd_workspace=con.execute('SELECT * FROM prd_projects WHERE project_id=?', (pid,)).fetchone()
+        if prd_workspace or prd_jobs:
+            identity.update(prd_workspace=dict(prd_workspace) if prd_workspace else None, prd_jobs=prd_jobs)
+        return dict(project_id=pid,name=project['name'],counts=counts,delivery_count=len(jobs)+len(prd_jobs),bytes=sum(d['bytes'] for d in directories),
                     confirmation='删除项目'+''.join(project['name'].split()),plan_token=digest(canonical(identity)),directories=directories)
 
     def preview(self,actor,pid):
@@ -59,6 +67,10 @@ class ProjectDeletion:
             for table in ('material_ai_candidates','material_adoption_batches','material_generation_sources','project_materials','material_chapters','asset_overrides','assets','overrides','variables','ai_drafts','ai_screenshots','memberships'):
                 con.execute('DELETE FROM '+table+' WHERE project_id=?',(pid,))
             con.execute("UPDATE revisions SET manifest='{}',config='{}' WHERE project_id=?",(pid,))
+            for table in ('manual_workspaces','prd_project_toc','prd_project_items','prd_reviews',
+                          'prd_deliveries','prd_ai_generations','prd_projects'):
+                con.execute('DELETE FROM '+table+' WHERE project_id=?',(pid,))
+            con.execute("DELETE FROM prd_assets WHERE scope_kind='project' AND scope_id=?", (pid,))
             con.execute("UPDATE projects SET status='deleted',config='{}',edit_version=edit_version+1,updated_at=? WHERE id=?",(now(),pid))
             audit(con,actor.id,pid,'project.delete',pid)
         pending=self.cleanup(pid)

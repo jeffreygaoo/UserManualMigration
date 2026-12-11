@@ -555,12 +555,12 @@ class ApiTests(unittest.TestCase):
         # persisted project. No document-read endpoint is called before export.
         self.client.close()
         with self.service.db.transaction() as con:
-            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],5)
+            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],6)
             con.execute('DROP TABLE save_mutations')
         self.app=create_app(self.settings);self.client=TestClient(self.app,headers={"X-Requested-With":"ManualFactory"});self.service=self.app.state.service
         with self.service.db.read() as con:
             self.assertIsNotNone(con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='save_mutations'").fetchone())
-            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],5)
+            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],6)
         job=self.request('POST',self.base+'/exports',{'expected_revision':1,'outputs':['zip','docx']},status=202)
         self.assertEqual(Worker(self.settings).run_once(),job['id'])
         finished=self.request('GET','/exports/'+job['id'])

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+from contextlib import contextmanager
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -53,7 +55,7 @@ class PrdProjectService:
                    LEFT JOIN prd_projects w ON w.project_id=p.id
                    WHERE p.status!='deleted'
                      AND p.id NOT IN (SELECT project_id FROM project_deletions)
-                     AND (p.project_kind='prd' OR p.project_kind='standard')
+                     AND (p.project_kind IN ('prd','standard') OR (p.project_kind='container' AND w.project_id IS NOT NULL))
                      AND (? OR p.owner=? OR EXISTS(SELECT 1 FROM memberships m WHERE m.project_id=p.id AND m.actor=?))
                    ORDER BY COALESCE(w.updated_at, p.updated_at) DESC""",
                 (actor.role == 'admin', actor.id, actor.id),
@@ -61,9 +63,9 @@ class PrdProjectService:
             out = []
             for r in rows:
                 d = dict(r)
-                d['can_edit'] = actor.role == 'admin' or d['owner'] == actor.id or bool(
-                    con.execute("SELECT 1 FROM memberships WHERE project_id=? AND actor=? AND access='edit'", (d['id'], actor.id)).fetchone()
-                )
+                d['can_edit'] = os.environ.get('MF_COMPAT_READONLY') != '1' and actor.role != 'viewer' and (actor.role == 'admin' or d['owner'] == actor.id or bool(
+                    con.execute("SELECT 1 FROM memberships WHERE project_id=? AND actor=? AND access IN ('write','edit')", (d['id'], actor.id)).fetchone()
+                ))
                 out.append(d)
             return out
 
@@ -90,27 +92,19 @@ class PrdProjectService:
                 "VALUES(?,?,NULL,?,?,?,'draft','{}',1,?,?, 'prd')",
                 (pid, actor.id, clean_name, clean_cust, clean_plat, ts, ts),
             )
-            con.execute(
-                'INSERT INTO prd_projects VALUES(?,?,?,?,?,?,?)',
-                (pid, clean_doc_title, PRD_BUILTIN_TEMPLATE_ID, 1, 1, actor.id, ts),
-            )
-            for pos, (pkey, title, enabled) in enumerate(PRESET_TOC_SECTIONS):
-                con.execute(
-                    'INSERT INTO prd_project_toc VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                    (identifier('ptn'), pid, None, pos, 'section', title, None, _encode(empty_doc()), int(enabled), pkey, ts),
-                )
+            self._ensure_workspace(con, actor, {'id': pid, 'name': clean_name}, clean_doc_title)
             audit(con, actor.id, pid, 'prd.project.create', pid)
         if requirement_ids:
             self.commit_adopt(actor, pid, requirement_ids)
         return self.get_workspace(actor, pid)
 
     # ---------- Workspace Initialization ----------
-    def _ensure_workspace(self, con, actor, project: dict[str, Any]) -> dict[str, Any]:
+    def _ensure_workspace(self, con, actor, project: dict[str, Any], document_title: str = '') -> dict[str, Any]:
         pid = project['id']
         ws = con.execute('SELECT * FROM prd_projects WHERE project_id=?', (pid,)).fetchone()
         if ws is None:
             ts = now()
-            doc_title = f"{project['name']}需求规格说明书"
+            doc_title = document_title.strip() or f"{project['name']}需求规格说明书"
             con.execute(
                 'INSERT INTO prd_projects VALUES(?,?,?,?,?,?,?)',
                 (pid, doc_title, PRD_BUILTIN_TEMPLATE_ID, 1, 1, actor.id, ts),
@@ -179,10 +173,23 @@ class PrdProjectService:
             'updated_at': d['updated_at'],
         }
 
-    def get_workspace(self, actor, project_id: str) -> dict[str, Any]:
-        with self.db.transaction() as con:
+    @contextmanager
+    def _read_workspace(self, actor, project_id):
+        readonly = os.environ.get('MF_COMPAT_READONLY') == '1'
+        connection = self.db.read(snapshot=True) if readonly else self.db.transaction()
+        with connection as con:
             project = self.lib.require_project_read(con, actor, project_id)
-            ws = self._ensure_workspace(con, actor, project)
+            if readonly:
+                row = con.execute('SELECT * FROM prd_projects WHERE project_id=?', (project_id,)).fetchone()
+                if row is None:
+                    raise FactoryError('NOT_FOUND', 'PRD workspace is not enabled')
+                workspace = dict(row)
+            else:
+                workspace = self._ensure_workspace(con, actor, project)
+            yield con, project, workspace
+
+    def get_workspace(self, actor, project_id: str) -> dict[str, Any]:
+        with self._read_workspace(actor, project_id) as (con, project, ws):
             items = [
                 self._public_item(r)
                 for r in con.execute('SELECT * FROM prd_project_items WHERE project_id=? ORDER BY created_at, id', (project_id,)).fetchall()
@@ -205,9 +212,9 @@ class PrdProjectService:
                 'SELECT * FROM prd_reviews WHERE project_id=? ORDER BY created_at DESC LIMIT 1',
                 (project_id,),
             ).fetchone()
-            can_edit = actor.role == 'admin' or project['owner'] == actor.id or bool(
-                con.execute("SELECT 1 FROM memberships WHERE project_id=? AND actor=? AND access='edit'", (project_id, actor.id)).fetchone()
-            )
+            can_edit = os.environ.get('MF_COMPAT_READONLY') != '1' and actor.role != 'viewer' and (actor.role == 'admin' or project['owner'] == actor.id or bool(
+                con.execute("SELECT 1 FROM memberships WHERE project_id=? AND actor=? AND access IN ('write','edit')", (project_id, actor.id)).fetchone()
+            ))
             return {
                 'project': {
                     'id': project['id'],
@@ -337,79 +344,87 @@ class PrdProjectService:
         confirmed_dependency_ids: list[str] | None = None,
         parent_toc_id: str | None = None,
     ) -> dict[str, Any]:
+        with self.db.transaction() as con:
+            project = self.lib.require_project_edit(con, actor, project_id)
+            return self._adopt(con, actor, project, requirement_ids, confirmed_dependency_ids, parent_toc_id)
+
+    def _adopt(self, con, actor, project, requirement_ids, confirmed_dependency_ids=None, parent_toc_id=None):
+        project_id = project['id']
         combined = list(dict.fromkeys([*(requirement_ids or []), *(confirmed_dependency_ids or [])]))
         if not combined:
             raise FactoryError('INPUT_INVALID', '请至少选择 1 条标准需求')
         adopted: list[dict[str, Any]] = []
         skipped_duplicates: list[str] = []
-        with self.db.transaction() as con:
-            project = self.lib.require_project_edit(con, actor, project_id)
-            self._ensure_workspace(con, actor, project)
-            existing = {
-                r['source_requirement_id']
-                for r in con.execute('SELECT source_requirement_id FROM prd_project_items WHERE project_id=? AND source_requirement_id IS NOT NULL', (project_id,)).fetchall()
-            }
-            if parent_toc_id:
-                parent_row = con.execute('SELECT id FROM prd_project_toc WHERE id=? AND project_id=?', (parent_toc_id, project_id)).fetchone()
-                if not parent_row:
-                    raise FactoryError('NOT_FOUND', '目标目录节点不存在')
-                target_parent = parent_toc_id
-            else:
-                func_row = con.execute(
-                    "SELECT id FROM prd_project_toc WHERE project_id=? AND preset_key='functional' LIMIT 1",
-                    (project_id,),
-                ).fetchone()
-                target_parent = func_row['id'] if func_row else None
+        self._ensure_workspace(con, actor, project)
+        existing = {
+            r['source_requirement_id']
+            for r in con.execute('SELECT source_requirement_id FROM prd_project_items WHERE project_id=? AND source_requirement_id IS NOT NULL', (project_id,)).fetchall()
+        }
+        if parent_toc_id:
+            parent_row = con.execute('SELECT id FROM prd_project_toc WHERE id=? AND project_id=?', (parent_toc_id, project_id)).fetchone()
+            if not parent_row:
+                raise FactoryError('NOT_FOUND', '目标目录节点不存在')
+            target_parent = parent_toc_id
+        else:
+            func_row = con.execute(
+                "SELECT id FROM prd_project_toc WHERE project_id=? AND preset_key='functional' LIMIT 1",
+                (project_id,),
+            ).fetchone()
+            target_parent = func_row['id'] if func_row else None
 
-            ts = now()
-            for rid in combined:
-                if rid in existing:
-                    skipped_duplicates.append(rid)
-                    continue
-                req = con.execute('SELECT * FROM prd_requirements WHERE id=?', (rid,)).fetchone()
-                if not req or not req['latest_version_id']:
-                    raise FactoryError('PRD_NOT_PUBLISHED', f'标准需求不可选配或尚未发布: {rid}')
-                ver = con.execute('SELECT * FROM prd_requirement_versions WHERE id=?', (req['latest_version_id'],)).fetchone()
-                pre = json.loads(ver['preconditions_json'])
-                desc = json.loads(ver['description_json'])
-                cons = json.loads(ver['constraints_json'])
-                # Copy standard assets into project-scoped assets for isolation
-                aids = list(dict.fromkeys(extract_asset_ids(pre) + extract_asset_ids(desc) + extract_asset_ids(cons)))
-                mapping = self.lib.copy_assets_to_scope(con, actor.id, aids, 'project', project_id)
-                if mapping:
-                    pre = remap_asset_ids(pre, mapping)
-                    desc = remap_asset_ids(desc, mapping)
-                    cons = remap_asset_ids(cons, mapping)
+        requirements = []
+        for rid in combined:
+            if rid in existing:
+                skipped_duplicates.append(rid)
+                continue
+            req = con.execute('SELECT * FROM prd_requirements WHERE id=?', (rid,)).fetchone()
+            if not req or not req['latest_version_id']:
+                raise FactoryError('PRD_NOT_PUBLISHED', f'标准需求不可选配或尚未发布: {rid}')
+            ver = con.execute('SELECT * FROM prd_requirement_versions WHERE id=?', (req['latest_version_id'],)).fetchone()
+            requirements.append((req, ver))
 
-                item_id = identifier('pri')
-                con.execute(
-                    'INSERT INTO prd_project_items VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                    (
-                        item_id, project_id, req['id'], ver['id'], ver['version_no'],
-                        req['product_line_id'], req['req_code'],
-                        ver['title'], ver['module_name'], ver['submodule_name'],
-                        _encode(pre), _encode(desc), _encode(cons),
-                        ver['pending_items_json'], ver['implementation_status'],
-                        '[]', 1, actor.id, ts, ts,
-                    ),
-                )
-                toc_parent = target_parent
-                if not parent_toc_id:
-                    line = con.execute('SELECT name FROM prd_product_lines WHERE id=?', (req['product_line_id'],)).fetchone()
-                    for label in (line['name'], ver['module_name'], ver['submodule_name'], '需求说明'):
-                        if label:
-                            toc_parent = self._adoption_section(con, project_id, toc_parent, label, ts)
-                pos = self._next_toc_position(con, project_id, toc_parent)
-                toc_id = identifier('ptn')
-                con.execute(
-                    'INSERT INTO prd_project_toc VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                    (toc_id, project_id, toc_parent, pos, 'requirement', ver['title'], item_id, '', 1, '', ts),
-                )
-                existing.add(rid)
-                adopted.append({'item_id': item_id, 'toc_id': toc_id, 'requirement_id': rid, 'version_no': ver['version_no'], 'title': ver['title']})
+        ts = now()
+        for req, ver in requirements:
+            rid = req['id']
+            pre = json.loads(ver['preconditions_json'])
+            desc = json.loads(ver['description_json'])
+            cons = json.loads(ver['constraints_json'])
+            # Copy standard assets into project-scoped assets for isolation
+            aids = list(dict.fromkeys(extract_asset_ids(pre) + extract_asset_ids(desc) + extract_asset_ids(cons)))
+            mapping = self.lib.copy_assets_to_scope(con, actor.id, aids, 'project', project_id)
+            if mapping:
+                pre = remap_asset_ids(pre, mapping)
+                desc = remap_asset_ids(desc, mapping)
+                cons = remap_asset_ids(cons, mapping)
 
-            rev = self._bump_revision(con, project_id, actor.id) if adopted else con.execute('SELECT draft_revision FROM prd_projects WHERE project_id=?', (project_id,)).fetchone()[0]
-            audit(con, actor.id, project_id, 'prd.project.adopt', f'{len(adopted)} items')
+            item_id = identifier('pri')
+            con.execute(
+                'INSERT INTO prd_project_items VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (
+                    item_id, project_id, req['id'], ver['id'], ver['version_no'],
+                    req['product_line_id'], req['req_code'],
+                    ver['title'], ver['module_name'], ver['submodule_name'],
+                    _encode(pre), _encode(desc), _encode(cons),
+                    ver['pending_items_json'], ver['implementation_status'],
+                    '[]', 1, actor.id, ts, ts,
+                ),
+            )
+            toc_parent = target_parent
+            if not parent_toc_id:
+                line = con.execute('SELECT name FROM prd_product_lines WHERE id=?', (req['product_line_id'],)).fetchone()
+                for label in (line['name'], ver['module_name'], ver['submodule_name'], '需求说明'):
+                    if label:
+                        toc_parent = self._adoption_section(con, project_id, toc_parent, label, ts)
+            pos = self._next_toc_position(con, project_id, toc_parent)
+            toc_id = identifier('ptn')
+            con.execute(
+                'INSERT INTO prd_project_toc VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                (toc_id, project_id, toc_parent, pos, 'requirement', ver['title'], item_id, '', 1, '', ts),
+            )
+            adopted.append({'item_id': item_id, 'toc_id': toc_id, 'requirement_id': rid, 'version_no': ver['version_no'], 'title': ver['title']})
+
+        rev = self._bump_revision(con, project_id, actor.id) if adopted else con.execute('SELECT draft_revision FROM prd_projects WHERE project_id=?', (project_id,)).fetchone()[0]
+        audit(con, actor.id, project_id, 'prd.project.adopt', f'{len(adopted)} items')
         return {'adopted': adopted, 'skipped_duplicates': skipped_duplicates, 'draft_revision': rev}
 
     def create_custom_item(self, actor, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -757,9 +772,7 @@ class PrdProjectService:
         return ordered
 
     def validate_project(self, actor, project_id: str) -> dict[str, Any]:
-        with self.db.transaction() as con:
-            project = self.lib.require_project_read(con, actor, project_id)
-            ws = self._ensure_workspace(con, actor, project)
+        with self._read_workspace(actor, project_id) as (con, project, ws):
             toc_rows = [dict(r) for r in con.execute('SELECT * FROM prd_project_toc WHERE project_id=? ORDER BY position, id', (project_id,)).fetchall()]
             items_by_id = {
                 r['id']: self._public_item(r)

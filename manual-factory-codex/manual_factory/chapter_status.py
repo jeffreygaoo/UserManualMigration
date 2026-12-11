@@ -76,5 +76,6 @@ def save(service,actor,pid,expected,operations):
         if changed.rowcount!=1:raise FactoryError('REVISION_CONFLICT','Project changed; retry')
         for encoded in encoded_operations:con.execute('INSERT INTO overrides VALUES(?,?,?,?,?)',(identifier('ovr'),pid,expected+1,encoded,now()))
         audit(con,actor.id,pid,'project.operations',pid)
+        service._sync_manual_workspace(con,pid)
         result=service._project(con,pid,Principal(actor.id,user['role']))
     return result

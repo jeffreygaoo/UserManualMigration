@@ -7,8 +7,12 @@ DocId = Annotated[str, StringConstraints(pattern=r"^(doc|new)_[0-9a-f]{32}$")]
 BaselineId = Annotated[str, StringConstraints(pattern=r"^base_[0-9a-f]{32}$")]
 
 
-class Input(BaseModel):
+class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Input(StrictModel):
+    pass
 
 
 class LocalImport(Input):
@@ -403,8 +407,79 @@ class SaveReceipt(BaseModel):
     saved_at: str
 
 
+ProjectKind = Literal["standard", "material", "prd", "container"]
+MetadataText = Annotated[str, StringConstraints(max_length=200)]
+ProjectName = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+
+
+class EnablePrdWorkspaceRequest(StrictModel):
+    document_title: MetadataText = ''
+    requirement_ids: list[str] = Field(default_factory=list, max_length=500)
+
+
+class ProjectContainerCreateRequest(EnablePrdWorkspaceRequest):
+    name: ProjectName
+    customer: MetadataText = ''
+    platform_name: MetadataText = ''
+    enable_manual: bool = False
+    baseline_id: str | None = None
+    enable_prd: bool = False
+
+
+class ProjectMetadataUpdateRequest(StrictModel):
+    name: ProjectName | None = None
+    customer: MetadataText | None = None
+    platform_name: MetadataText | None = None
+
+
+class EnableManualWorkspaceRequest(StrictModel):
+    baseline_id: BaselineId
+
+
+class ManualWorkspaceSummary(BaseModel):
+    enabled: bool
+    baseline_id: str | None
+    edit_version: int | None
+
+
+class PrdWorkspaceSummary(BaseModel):
+    enabled: bool
+    document_title: str
+    draft_revision: int | None
+    item_count: int
+    delivery_count: int
+
+
+class ProjectWorkspacesStatus(BaseModel):
+    manual: ManualWorkspaceSummary
+    prd: PrdWorkspaceSummary
+
+
+class UnifiedProjectSummary(BaseModel):
+    id: str
+    owner: str
+    creator_name: str
+    name: str
+    customer: str
+    platform_name: str
+    status: Literal['draft', 'archived']
+    project_kind: ProjectKind
+    baseline_id: str | None
+    edit_version: int
+    can_write: bool
+    created_at: str
+    updated_at: str
+    workspaces: ProjectWorkspacesStatus
+
+
+class UnifiedProjectOverview(UnifiedProjectSummary):
+    can_manage_members: bool
+    can_delete: bool
+    member_count: int
+
+
 class ProjectResponse(BaseModel):
-    project_kind: Literal["standard","material"] = "standard"
+    project_kind: ProjectKind = "standard"
     id: str
     owner: str
     creator_name: str
