@@ -323,12 +323,12 @@ export type AiSplitBlockPreview = {
 
 export type AiSplitSegment = {
     title: string;
-    module_name?: string;
-    submodule_name?: string;
+    module_name: string;
+    submodule_name: string;
     start_block: number;
     end_block: number;
-    reason?: string;
-    block_preview?: AiSplitBlockPreview[];
+    reason: string;
+    block_preview: AiSplitBlockPreview[];
 };
 
 export type AiSplitPreviewRequest = {

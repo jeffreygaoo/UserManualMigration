@@ -6,6 +6,7 @@ import PrdAiServicePicker from './PrdAiServicePicker';
 import type {
     AiSplitApplyRequest,
     AiSplitApplyResponse,
+    AiSplitApplySegment,
     AiSplitBlockPreview,
     AiSplitPreviewRequest,
     AiSplitPreviewResponse,
@@ -14,7 +15,7 @@ import type {
     PrdImportCandidate,
 } from './types';
 
-export function validateSplitSegments(segments: AiSplitSegment[], totalBlocks: number): string {
+export function validateSplitSegments(segments: AiSplitApplySegment[], totalBlocks: number): string {
     if (totalBlocks < 2) {
         return '当前候选正文块数不足 2 块，无法拆分。';
     }
@@ -193,6 +194,7 @@ export default function PrdAiSplitModal({
                 start_block: nextStart,
                 end_block: preview.total_blocks - 1,
                 reason: '',
+                block_preview: [],
             },
         ]);
     }

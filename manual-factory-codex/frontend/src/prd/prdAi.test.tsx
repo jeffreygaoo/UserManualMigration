@@ -431,11 +431,27 @@ describe('PRD AI Split & Completion frontend', () => {
                             total_blocks: 2,
                             blocks_sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
                             segments: [
-                                { title: '段 1', start_block: 0, end_block: 0 },
-                                { title: '段 2', start_block: 1, end_block: 1 },
+                                {
+                                    title: '段 1',
+                                    module_name: '超算门户',
+                                    submodule_name: '桌面服务',
+                                    start_block: 0,
+                                    end_block: 0,
+                                    reason: '第一块',
+                                    block_preview: [{ index: 0, type: 'paragraph', summary: '第 0 块正文内容' }],
+                                },
+                                {
+                                    title: '段 2',
+                                    module_name: '超算门户',
+                                    submodule_name: '桌面服务',
+                                    start_block: 1,
+                                    end_block: 1,
+                                    reason: '第二块',
+                                    block_preview: [{ index: 1, type: 'paragraph', summary: '第 1 块正文内容' }],
+                                },
                             ],
                             usage: { service_name: '企业内网模型', model: 'gpt-4o-mini', duration_ms: 100 },
-                        };
+                        } satisfies AiSplitPreviewResponse;
                     }
                     throw new ApiError('PRD_AI_SPLIT_STALE', 409, 'stale');
                 },
@@ -799,6 +815,248 @@ describe('PRD AI Split & Completion frontend', () => {
                 'PUT',
                 expect.anything(),
             );
+        });
+
+        it('blocks AI split while candidate has unsaved AI-completed draft, preserves draft, and allows split after saving', async () => {
+            const batchId = 'pimp_00000000000000000000000000000001';
+            const candId = 'pcnd_00000000000000000000000000000001';
+            const splitCandId = 'pcnd_00000000000000000000000000000002';
+            let currentBatch: PrdImportBatch = {
+                id: batchId,
+                product_line_id: 'hpc',
+                filename: 'hpc.docx',
+                sha256: 'abc',
+                bytes: 1024,
+                parser_version: '1.0',
+                state: 'succeeded',
+                attempts: 1,
+                error_code: null,
+                error_message: null,
+                created_by: 'u1',
+                created_at: '2026-12-11T00:00:00Z',
+                updated_at: '2026-12-11T00:00:00Z',
+                candidate_count: 1,
+                published_count: 0,
+                candidates: [makeCandidate(candId, 3)],
+                outline: [],
+                diagnostics: [],
+            };
+
+            const previewRes: AiSplitPreviewResponse = {
+                generation_id: 'pai_00000000000000000000000000000020',
+                candidate_id: candId,
+                total_blocks: 3,
+                blocks_sha256: '0123456789abcdef0123456789abcdef',
+                segments: [
+                    {
+                        title: '图形化桌面创建',
+                        module_name: '超算门户',
+                        submodule_name: '桌面服务',
+                        start_block: 0,
+                        end_block: 0,
+                        reason: '第一块描述创建',
+                        block_preview: [{ index: 0, type: 'paragraph', summary: '第 0 块正文内容' }],
+                    },
+                    {
+                        title: '图形化桌面连接',
+                        module_name: '超算门户',
+                        submodule_name: '桌面服务',
+                        start_block: 1,
+                        end_block: 2,
+                        reason: '后两块描述连接',
+                        block_preview: [
+                            { index: 1, type: 'paragraph', summary: '第 1 块正文内容' },
+                            { index: 2, type: 'paragraph', summary: '第 2 块正文内容' },
+                        ],
+                    },
+                ],
+                usage: { service_name: '企业内网模型', model: 'gpt-4o-mini', duration_ms: 210 },
+            };
+
+            const { api, sendSpy } = makeMockApi({
+                get: async (path) => {
+                    if (path === '/prd/imports') return [currentBatch];
+                    if (path === `/prd/imports/${batchId}`) return currentBatch;
+                    if (path === '/prd/ai/services') return SAMPLE_SERVICES;
+                    throw new Error(`Unexpected GET ${path}`);
+                },
+                send: async (path, method, data) => {
+                    if (path === '/prd/ai/complete') {
+                        return {
+                            generation_id: 'pai_00000000000000000000000000000021',
+                            scope_kind: 'candidate',
+                            scope_id: candId,
+                            mode: 'fill_missing',
+                            sections: { constraints: docWithText('补齐的约束说明') },
+                            plain_preview: { constraints: '补齐的约束说明' },
+                            original_plain: { constraints: '' },
+                            pending_items: ['新增待确认项'],
+                            warnings: [],
+                            usage: { service_name: '企业内网模型', model: 'gpt-4o-mini', duration_ms: 120 },
+                        } satisfies AiCompleteResponse;
+                    }
+                    if (path.endsWith('/feedback')) return {};
+                    if (path === `/prd/imports/${batchId}/candidates/${candId}` && method === 'PUT') {
+                        const body = data as Partial<PrdImportCandidate>;
+                        const savedCand: PrdImportCandidate = {
+                            ...currentBatch.candidates![0],
+                            ...body,
+                            updated_at: '2026-12-11T00:01:00Z',
+                        };
+                        currentBatch = { ...currentBatch, candidates: [savedCand] };
+                        return savedCand;
+                    }
+                    if (path === `/prd/imports/${batchId}/candidates/${candId}/ai-split/preview`) {
+                        return previewRes;
+                    }
+                    if (path === `/prd/imports/${batchId}/candidates/${candId}/ai-split/apply`) {
+                        const primaryAfterSplit: PrdImportCandidate = {
+                            ...currentBatch.candidates![0],
+                            title: '图形化桌面创建',
+                            description: {
+                                type: 'doc',
+                                content: [currentBatch.candidates![0].description.content![0]],
+                            },
+                            updated_at: '2026-12-11T00:02:00Z',
+                        };
+                        const createdCand: PrdImportCandidate = {
+                            ...makeCandidate(splitCandId, 2),
+                            title: '图形化桌面连接',
+                            updated_at: '2026-12-11T00:02:00Z',
+                        };
+                        currentBatch = {
+                            ...currentBatch,
+                            candidate_count: 2,
+                            candidates: [primaryAfterSplit, createdCand],
+                        };
+                        return {
+                            generation_id: previewRes.generation_id,
+                            primary_candidate_id: primaryAfterSplit.id,
+                            created_candidate_ids: [createdCand.id],
+                            candidates: [primaryAfterSplit, createdCand],
+                        } satisfies AiSplitApplyResponse;
+                    }
+                    throw new Error(`Unexpected ${method} ${path}`);
+                },
+            });
+
+            await act(async () => {
+                root.render(
+                    <PrdImportReview
+                        api={api}
+                        productLines={[{ id: 'hpc', name: '超算', code_prefix: 'HPC', position: 0, requirement_count: 0 }]}
+                        selectedLine="hpc"
+                    />,
+                );
+            });
+            await flush();
+
+            // 1. Run AI complete and adopt into editor WITHOUT saving
+            const aiCompleteBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('AI 补写'),
+            ) as HTMLButtonElement;
+            await act(async () => {
+                aiCompleteBtn.click();
+            });
+            await flush();
+
+            const genCompleteBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('生成 AI 补写建议'),
+            ) as HTMLButtonElement;
+            await act(async () => {
+                genCompleteBtn.click();
+            });
+            await flush();
+
+            const adoptBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('采纳到编辑器'),
+            ) as HTMLButtonElement;
+            await act(async () => {
+                adoptBtn.click();
+            });
+            await flush();
+
+            const consEditor = () => container.querySelector('[data-testid="mock-rich-约束及异常管理"]') as HTMLElement;
+            const pendingTextarea = () => container.querySelector('textarea') as HTMLTextAreaElement;
+            expect(consEditor().textContent).toContain('补齐的约束说明');
+            expect(pendingTextarea().value).toContain('新增待确认项');
+
+            // 2. Click AI 智能拆分 -> must be blocked, show error, NOT open modal, and keep unsaved draft intact
+            const aiSplitBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('AI 智能拆分'),
+            ) as HTMLButtonElement;
+            await act(async () => {
+                aiSplitBtn.click();
+            });
+            await flush();
+
+            expect(container.textContent).toContain('当前候选存在未保存修改');
+            expect(
+                Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('生成拆分方案')),
+            ).toBeUndefined();
+            expect(consEditor().textContent).toContain('补齐的约束说明');
+            expect(pendingTextarea().value).toContain('新增待确认项');
+            expect(sendSpy).not.toHaveBeenCalledWith(
+                `/prd/imports/${batchId}/candidates/${candId}/ai-split/preview`,
+                'POST',
+                expect.anything(),
+            );
+
+            // 3. Save candidate changes
+            const saveBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('保存候选修改'),
+            ) as HTMLButtonElement;
+            await act(async () => {
+                saveBtn.click();
+            });
+            await flush();
+
+            expect(sendSpy).toHaveBeenCalledWith(
+                `/prd/imports/${batchId}/candidates/${candId}`,
+                'PUT',
+                expect.objectContaining({
+                    constraints: docWithText('补齐的约束说明'),
+                    pending_items: ['已有待确认项', '新增待确认项'],
+                }),
+            );
+            expect(container.textContent).not.toContain('当前候选存在未保存修改');
+
+            // 4. Click AI 智能拆分 again -> opens modal and completes split successfully
+            await act(async () => {
+                aiSplitBtn.click();
+            });
+            await flush();
+
+            const genSplitBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('生成拆分方案'),
+            ) as HTMLButtonElement;
+            expect(genSplitBtn).toBeTruthy();
+            await act(async () => {
+                genSplitBtn.click();
+            });
+            await flush();
+
+            const applySplitBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('确认应用拆分'),
+            ) as HTMLButtonElement;
+            expect(applySplitBtn).toBeTruthy();
+            expect(applySplitBtn.disabled).toBe(false);
+            await act(async () => {
+                applySplitBtn.click();
+            });
+            await flush();
+
+            expect(sendSpy).toHaveBeenCalledWith(
+                `/prd/imports/${batchId}/candidates/${candId}/ai-split/apply`,
+                'POST',
+                expect.objectContaining({
+                    generation_id: previewRes.generation_id,
+                    blocks_sha256: previewRes.blocks_sha256,
+                }),
+            );
+            expect(container.textContent).toContain('已完成 AI 智能拆分，共生成 2 条候选需求。');
+            expect(consEditor().textContent).toContain('补齐的约束说明');
+            expect(pendingTextarea().value).toContain('新增待确认项');
         });
 
         it('shows AI complete in PrdLibrary only for draft versions when canMaintain', async () => {

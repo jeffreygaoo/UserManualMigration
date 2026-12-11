@@ -111,6 +111,32 @@ export default function PrdImportReview({
 
     const activeCand: PrdImportCandidate | undefined = (batch?.candidates || []).find((c) => c.id === activeCandId);
 
+    const hasUnsavedChanges = Boolean(
+        activeCand &&
+            (editTitle !== activeCand.title ||
+                editMod !== activeCand.module_name ||
+                editSub !== activeCand.submodule_name ||
+                editPath !== activeCand.source_path ||
+                editImpl !== activeCand.implementation_status ||
+                editTargetReqId !== (activeCand.target_req_id || '') ||
+                editStatus !== (activeCand.status === 'ignored' ? 'ignored' : 'pending') ||
+                editPending !== (activeCand.pending_items || []).join('\n') ||
+                JSON.stringify(editPre) !== JSON.stringify(activeCand.preconditions) ||
+                JSON.stringify(editDesc) !== JSON.stringify(activeCand.description) ||
+                JSON.stringify(editCons) !== JSON.stringify(activeCand.constraints)),
+    );
+
+    function handleOpenAiSplit() {
+        if (!activeCand || activeCand.status !== 'pending') return;
+        if (hasUnsavedChanges) {
+            setError('当前候选存在未保存修改，请先点击「保存候选修改」后再执行 AI 拆分，以免未保存草稿丢失。');
+            setShowAiSplit(false);
+            return;
+        }
+        setError('');
+        setShowAiSplit(true);
+    }
+
     useEffect(() => {
         if (!activeCand) return;
         setEditTitle(activeCand.title);
@@ -490,8 +516,14 @@ export default function PrdImportReview({
                                                 <Button
                                                     type="button"
                                                     disabled={busy || (activeCand.description.content?.length ?? 0) < 2}
-                                                    title={(activeCand.description.content?.length ?? 0) < 2 ? '正文块数需不少于 2 块才可使用 AI 拆分' : '使用 AI 智能识别并拆分多个子功能'}
-                                                    onClick={() => setShowAiSplit(true)}
+                                                    title={
+                                                        (activeCand.description.content?.length ?? 0) < 2
+                                                            ? '正文块数需不少于 2 块才可使用 AI 拆分'
+                                                            : hasUnsavedChanges
+                                                              ? '当前候选存在未保存修改，请先点击「保存候选修改」后再执行 AI 拆分'
+                                                              : '使用 AI 智能识别并拆分多个子功能'
+                                                    }
+                                                    onClick={handleOpenAiSplit}
                                                 >
                                                     <Sparkles size={14} />AI 智能拆分
                                                 </Button>
@@ -512,7 +544,7 @@ export default function PrdImportReview({
                 </div>
             )}
 
-            {showAiSplit && batch && activeCand && activeCand.status === 'pending' && (
+            {showAiSplit && !hasUnsavedChanges && batch && activeCand && activeCand.status === 'pending' && (
                 <PrdAiSplitModal
                     api={api}
                     batchId={batch.id}
