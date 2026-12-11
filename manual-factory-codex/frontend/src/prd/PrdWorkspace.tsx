@@ -712,6 +712,7 @@ export default function PrdWorkspace({
                                     <section className="prd-doc-section">
                                         <h4 className="prd-doc-section-title">章节正文</h4>
                                         <PrdRichEditor
+                                            key={`sec-${activeToc.id}`}
                                             identity={`sec-${activeToc.id}`}
                                             value={secContent}
                                             onChange={setSecContent}
@@ -857,6 +858,7 @@ export default function PrdWorkspace({
                                     <section className="prd-doc-section">
                                         <h4 className="prd-doc-section-title">三、约束及异常管理（无请明确填写「无」）</h4>
                                         <PrdRichEditor
+                                            key={`item-${itemDetail.item.id}-cons`}
                                             identity={`item-${itemDetail.item.id}-cons`}
                                             value={edCons}
                                             onChange={setEdCons}

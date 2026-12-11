@@ -33,7 +33,7 @@ export default function Users({api,actorId,onResetSelf,initialProjectId,material
  const candidates=users.filter(u=>u.active&&!u.protected&&u.id!==project?.owner&&!members.some(m=>m.actor===u.id));
  const visibleCandidates=candidates.filter(u=>u.username.toLowerCase().includes(candidateQuery.toLowerCase()));
  const visibleUsers=users.filter(u=>u.username.toLowerCase().includes(query.toLowerCase()));
- return <div className="page users-page"><header className="page-heading"><div><h1>用户与项目成员</h1><p>维护独立账户，以及各项目的协作成员。</p></div><span style={{display:'flex',gap:8}}>{onHelp&&<HelpButton onClick={onHelp}/>}</span></header>
+ return <div className="page users-page"><header className="page-heading"><div><span className="eyebrow">USER MANAGEMENT</span><h1>用户与项目成员</h1><p>维护独立账户，以及各项目的协作成员。</p></div><span style={{display:'flex',gap:8}}>{onHelp&&<HelpButton onClick={onHelp}/>}</span></header>
   <div className="users-tabs" role="tablist" aria-label="用户管理模块">
    <button role="tab" aria-selected={tab==='users'} aria-controls="users-panel" id="users-tab" disabled={busy} onClick={()=>{setTab('users');setProject(null);setError('');setNotice('');}}>用户管理</button>
    <button role="tab" aria-selected={tab==='projects'} aria-controls="members-panel" id="members-tab" disabled={busy} onClick={()=>{setTab('projects');setProject(null);setError('');setNotice('');}}>项目成员</button>

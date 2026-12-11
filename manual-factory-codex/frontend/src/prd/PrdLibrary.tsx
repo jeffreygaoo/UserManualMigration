@@ -336,13 +336,13 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                     <textarea rows={2} value={vPending} onChange={(e) => setVPending(e.target.value)} disabled={!canMaintain || activeVer.status !== 'draft'} />
                                 </Field>
                                 <Field label="前提条件">
-                                    <PrdRichEditor identity={`${activeVer.id}-pre`} value={vPre} onChange={setVPre} editable={canMaintain && activeVer.status === 'draft'} uploadScope={{ kind: 'standard', id: detail.id }} label="前提条件" />
+                                    <PrdRichEditor key={`${activeVer.id}-pre`} identity={`${activeVer.id}-pre`} value={vPre} onChange={setVPre} editable={canMaintain && activeVer.status === 'draft'} uploadScope={{ kind: 'standard', id: detail.id }} label="前提条件" />
                                 </Field>
                                 <Field label="需求说明">
-                                    <PrdRichEditor identity={`${activeVer.id}-desc`} value={vDesc} onChange={setVDesc} editable={canMaintain && activeVer.status === 'draft'} uploadScope={{ kind: 'standard', id: detail.id }} label="需求说明" />
+                                    <PrdRichEditor key={`${activeVer.id}-desc`} identity={`${activeVer.id}-desc`} value={vDesc} onChange={setVDesc} editable={canMaintain && activeVer.status === 'draft'} uploadScope={{ kind: 'standard', id: detail.id }} label="需求说明" />
                                 </Field>
                                 <Field label="约束及异常管理">
-                                    <PrdRichEditor identity={`${activeVer.id}-cons`} value={vCons} onChange={setVCons} editable={canMaintain && activeVer.status === 'draft'} uploadScope={{ kind: 'standard', id: detail.id }} label="约束及异常管理" />
+                                    <PrdRichEditor key={`${activeVer.id}-cons`} identity={`${activeVer.id}-cons`} value={vCons} onChange={setVCons} editable={canMaintain && activeVer.status === 'draft'} uploadScope={{ kind: 'standard', id: detail.id }} label="约束及异常管理" />
                                 </Field>
                             </div>
                         )}

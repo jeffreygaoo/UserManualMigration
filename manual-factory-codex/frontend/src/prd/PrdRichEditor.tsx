@@ -114,11 +114,12 @@ export default function PrdRichEditor({
     );
 
     useEffect(() => {
-        if (editor) editor.setEditable(editable && !uploading, false);
+        if (!editor || editor.isDestroyed) return;
+        editor.setEditable(editable && !uploading, false);
     }, [editor, editable, uploading]);
 
     useEffect(() => {
-        if (!editor) return;
+        if (!editor || editor.isDestroyed) return;
         const incoming = value && value.type === 'doc' ? value : EMPTY_RICH_DOC;
         const serialized = JSON.stringify(incoming);
         if (syncedRef.current.identity === identity && syncedRef.current.serialized === serialized) return;

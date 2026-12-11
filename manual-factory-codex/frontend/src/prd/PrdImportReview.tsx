@@ -670,13 +670,13 @@ export default function PrdImportReview({
                                 <Field label="待确认事项（每行一条）"><textarea rows={2} value={editPending} onChange={(e) => setEditPending(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
 
                                 <Field label="前提条件">
-                                    <PrdRichEditor identity={`${activeCand.id}-pre`} value={editPre} onChange={setEditPre} editable={activeCand.status !== 'published'} label="前提条件" />
+                                    <PrdRichEditor key={`${activeCand.id}-pre`} identity={`${activeCand.id}-pre`} value={editPre} onChange={setEditPre} editable={activeCand.status !== 'published'} label="前提条件" />
                                 </Field>
                                 <Field label="需求说明">
-                                    <PrdRichEditor identity={`${activeCand.id}-desc`} value={editDesc} onChange={setEditDesc} editable={activeCand.status !== 'published'} label="需求说明" />
+                                    <PrdRichEditor key={`${activeCand.id}-desc`} identity={`${activeCand.id}-desc`} value={editDesc} onChange={setEditDesc} editable={activeCand.status !== 'published'} label="需求说明" />
                                 </Field>
                                 <Field label="约束及异常管理">
-                                    <PrdRichEditor identity={`${activeCand.id}-cons`} value={editCons} onChange={setEditCons} editable={activeCand.status !== 'published'} label="约束及异常管理" />
+                                    <PrdRichEditor key={`${activeCand.id}-cons`} identity={`${activeCand.id}-cons`} value={editCons} onChange={setEditCons} editable={activeCand.status !== 'published'} label="约束及异常管理" />
                                 </Field>
 
                                 {activeCand.status !== 'published' && (
