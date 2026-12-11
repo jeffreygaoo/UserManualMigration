@@ -1,0 +1,585 @@
+openapi: 3.1.0
+info:
+  title: Manual Factory PRD AI Split & Completion API
+  version: 1.1.1
+  description: |
+    需求规格说明书工作区「AI 拆分与补写」功能增量接口协议。
+    所有接口均挂载在现有 FastAPI 应用中，复用现有 Cookie Session 鉴权与 FactoryError 错误响应格式。
+servers:
+  - url: /api
+    description: Local & Production API prefix (or root depending on deployment proxy)
+
+paths:
+  /prd/ai/services:
+    get:
+      summary: 获取可用于 PRD 的共享 AI 服务与模型列表
+      operationId: prdAiListServices
+      tags: [PRD AI]
+      responses:
+        '200':
+          description: 可用的共享 AI 服务列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrdAiServicesResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /prd/imports/{batch_id}/candidates/{cand_id}/ai-split/preview:
+    post:
+      summary: 生成导入候选的 AI 智能拆分预览方案
+      description: |
+        分析指定 pending 候选条目的 description 顶层块结构，返回无损的连续块索引分段方案。
+        该接口仅生成预览并落库至 prd_ai_generations，不修改原候选条目。
+      operationId: prdAiSplitPreview
+      tags: [PRD AI Split]
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+        - $ref: '#/components/parameters/CandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiSplitPreviewRequest'
+      responses:
+        '200':
+          description: 拆分预览方案
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiSplitPreviewResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /prd/imports/{batch_id}/candidates/{cand_id}/ai-split/apply:
+    post:
+      summary: 确认并应用 AI 拆分方案
+      description: |
+        按用户确认/微调后的分段列表，在单事务中将原候选无损拆分为多个候选条目（mapping_mode='ai_split'）。
+        校验 block_count_hash 一致性，若期间正文块被修改则返回 409 PRD_AI_SPLIT_STALE。
+      operationId: prdAiSplitApply
+      tags: [PRD AI Split]
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+        - $ref: '#/components/parameters/CandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiSplitApplyRequest'
+      responses:
+        '201':
+          description: 拆分完成，返回更新后的原候选及新增候选列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiSplitApplyResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /prd/ai/complete:
+    post:
+      summary: 执行需求条目 AI 补写（返回结构化预览）
+      description: |
+        支持对导入候选（candidate）、标准需求草稿版本（standard_draft）或项目需规条目（project_item）
+        执行指定模式与目标小节的 AI 补写。
+        绝不直接修改原业务数据，返回合规 Tiptap JSON、纯文本对照与待确认事项供用户预览采纳。
+      operationId: prdAiComplete
+      tags: [PRD AI Complete]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiCompleteRequest'
+      responses:
+        '200':
+          description: AI 补写预览结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiCompleteResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /prd/ai/generations/{generation_id}/feedback:
+    post:
+      summary: 更新 AI 生成记录的采纳/丢弃状态
+      operationId: prdAiGenerationFeedback
+      tags: [PRD AI]
+      parameters:
+        - $ref: '#/components/parameters/GenerationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [applied, discarded]
+      responses:
+        '200':
+          description: 状态更新成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrdAiGenerationSummary'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /prd/ai/generations:
+    get:
+      summary: 查询指定对象的近期 AI 拆分/补写记录
+      operationId: prdAiListGenerations
+      tags: [PRD AI]
+      parameters:
+        - name: scope_kind
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [candidate, standard_draft, project_item]
+        - name: scope_id
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        '200':
+          description: AI 生成历史记录列表（按创建时间倒序）
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PrdAiGenerationSummary'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+components:
+  parameters:
+    BatchId:
+      name: batch_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^pimp_[0-9a-f]{32}$'
+    CandId:
+      name: cand_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^pcnd_[0-9a-f]{32}$'
+    GenerationId:
+      name: generation_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^pai_[0-9a-f]{32}$'
+
+  responses:
+    ErrorResponse:
+      description: 结构化错误响应
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+
+  schemas:
+    ErrorBody:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          examples: [AI_SELECTION_REQUIRED, AI_BUSY, AI_OUTPUT_INVALID, AI_STRUCTURE_CHANGED, PRD_AI_SPLIT_STALE]
+        message:
+          type: string
+
+    RichDoc:
+      type: object
+      description: Tiptap/ProseMirror 结构化富文本 JSON
+      required: [type]
+      properties:
+        type:
+          type: string
+          const: doc
+        content:
+          type: array
+          items:
+            type: object
+
+    PrdAiServiceItem:
+      type: object
+      required: [id, name, provider, default_model, models]
+      properties:
+        id:
+          type: string
+          example: aisvc_0123456789abcdef0123456789abcdef
+        name:
+          type: string
+        provider:
+          type: string
+        default_model:
+          type: string
+        models:
+          type: array
+          items:
+            type: string
+
+    PrdAiServicesResponse:
+      type: object
+      required: [configured, services]
+      properties:
+        configured:
+          type: boolean
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/PrdAiServiceItem'
+
+    AiSplitPreviewRequest:
+      type: object
+      additionalProperties: false
+      required: [connection_id, model]
+      properties:
+        connection_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        model:
+          type: string
+          minLength: 1
+          maxLength: 120
+        instruction:
+          type: string
+          maxLength: 1000
+          default: ''
+          description: 可选的补充拆分指导，例如“按按钮操作拆分为独立子功能”
+
+    AiSplitSegment:
+      type: object
+      additionalProperties: false
+      required: [title, start_block, end_block]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        module_name:
+          type: string
+          maxLength: 120
+          default: ''
+        submodule_name:
+          type: string
+          maxLength: 120
+          default: ''
+        start_block:
+          type: integer
+          minimum: 0
+        end_block:
+          type: integer
+          minimum: 0
+        reason:
+          type: string
+          maxLength: 500
+          default: ''
+        block_preview:
+          type: array
+          description: 仅预览响应返回，用于展示该段包含的块摘要
+          items:
+            type: object
+            properties:
+              index:
+                type: integer
+              type:
+                type: string
+              summary:
+                type: string
+
+    AiSplitPreviewResponse:
+      type: object
+      required: [generation_id, candidate_id, total_blocks, blocks_sha256, segments, usage]
+      properties:
+        generation_id:
+          type: string
+        candidate_id:
+          type: string
+        total_blocks:
+          type: integer
+        blocks_sha256:
+          type: string
+          description: 原候选正文块序列哈希，用于 apply 时乐观校验
+        segments:
+          type: array
+          minItems: 2
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/AiSplitSegment'
+        usage:
+          $ref: '#/components/schemas/AiUsageMeta'
+
+    AiSplitApplyRequest:
+      type: object
+      additionalProperties: false
+      required: [generation_id, blocks_sha256, segments]
+      properties:
+        generation_id:
+          type: string
+          pattern: '^pai_[0-9a-f]{32}$'
+        blocks_sha256:
+          type: string
+          minLength: 16
+          maxLength: 128
+        segments:
+          type: array
+          minItems: 2
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [title, start_block, end_block]
+            properties:
+              title:
+                type: string
+                minLength: 1
+                maxLength: 200
+              module_name:
+                type: string
+                maxLength: 120
+              submodule_name:
+                type: string
+                maxLength: 120
+              start_block:
+                type: integer
+                minimum: 0
+              end_block:
+                type: integer
+                minimum: 0
+
+    AiSplitApplyResponse:
+      type: object
+      required: [generation_id, primary_candidate_id, created_candidate_ids, candidates]
+      properties:
+        generation_id:
+          type: string
+        primary_candidate_id:
+          type: string
+        created_candidate_ids:
+          type: array
+          items:
+            type: string
+        candidates:
+          type: array
+          description: 拆分后的完整候选对象列表（含原候选与新创建候选）
+          items:
+            type: object
+
+    AiCompleteRequest:
+      type: object
+      additionalProperties: false
+      required: [scope_kind, scope_id, connection_id, model, mode, target_sections]
+      properties:
+        scope_kind:
+          type: string
+          enum: [candidate, standard_draft, project_item]
+        scope_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: candidate 为 pcnd_...；standard_draft 为 rqv_...；project_item 为 pri_...
+        batch_id:
+          type: string
+          nullable: true
+          description: scope_kind=candidate 时必填
+        requirement_id:
+          type: string
+          nullable: true
+          description: scope_kind=standard_draft 时必填
+        project_id:
+          type: string
+          nullable: true
+          description: scope_kind=project_item 时必填
+        connection_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        model:
+          type: string
+          minLength: 1
+          maxLength: 120
+        mode:
+          type: string
+          enum: [fill_missing, expand, rewrite]
+          default: fill_missing
+        target_sections:
+          type: array
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+          items:
+            type: string
+            enum: [preconditions, description, constraints]
+        instruction:
+          type: string
+          maxLength: 2000
+          default: ''
+        draft_overrides:
+          type: object
+          nullable: true
+          additionalProperties: false
+          description: 可选，传入编辑器中尚未保存的最新草稿内容作为补写上下文
+          properties:
+            title:
+              type: string
+              maxLength: 200
+            preconditions:
+              $ref: '#/components/schemas/RichDoc'
+            description:
+              $ref: '#/components/schemas/RichDoc'
+            constraints:
+              $ref: '#/components/schemas/RichDoc'
+
+    AiCompleteResponse:
+      type: object
+      required: [generation_id, scope_kind, scope_id, mode, sections, plain_preview, original_plain, pending_items, warnings, usage]
+      properties:
+        generation_id:
+          type: string
+        scope_kind:
+          type: string
+          enum: [candidate, standard_draft, project_item]
+        scope_id:
+          type: string
+        mode:
+          type: string
+          enum: [fill_missing, expand, rewrite]
+        sections:
+          type: object
+          properties:
+            preconditions:
+              $ref: '#/components/schemas/RichDoc'
+            description:
+              $ref: '#/components/schemas/RichDoc'
+            constraints:
+              $ref: '#/components/schemas/RichDoc'
+        plain_preview:
+          type: object
+          additionalProperties:
+            type: string
+        original_plain:
+          type: object
+          additionalProperties:
+            type: string
+        pending_items:
+          type: array
+          items:
+            type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        usage:
+          $ref: '#/components/schemas/AiUsageMeta'
+
+    AiUsageMeta:
+      type: object
+      required: [service_name, model, duration_ms]
+      properties:
+        service_name:
+          type: string
+        model:
+          type: string
+        duration_ms:
+          type: integer
+        input_tokens:
+          type: integer
+          nullable: true
+        output_tokens:
+          type: integer
+          nullable: true
+
+    PrdAiGenerationSummary:
+      type: object
+      required: [id, kind, scope_kind, scope_id, actor_id, service_name, model, mode, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [split, complete]
+        scope_kind:
+          type: string
+          enum: [candidate, standard_draft, project_item]
+        scope_id:
+          type: string
+        actor_id:
+          type: string
+        service_name:
+          type: string
+        model:
+          type: string
+        mode:
+          type: string
+        status:
+          type: string
+          enum: [previewed, applied, discarded, failed]
+        error_code:
+          type: string
+          nullable: true
+        applied_at:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+        updated_at:
+          type: string
