@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Download, GitMerge, RefreshCw, Scissors, Upload, CheckCircle2 } from 'lucide-react';
+import { Download, GitMerge, RefreshCw, Scissors, Sparkles, Upload, CheckCircle2 } from 'lucide-react';
 import { Api } from '../api';
 import { Badge, Button, Busy, Empty, ErrorBox, Field } from '../ui';
+import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
+import PrdAiSplitModal from './PrdAiSplitModal';
 import PrdRichEditor from './PrdRichEditor';
 import type { ImplementationStatus, PrdImportBatch, PrdImportCandidate, PrdProductLine, RichDoc } from './types';
 import { IMPL_LABELS } from './types';
@@ -37,6 +39,8 @@ export default function PrdImportReview({
     const [notice, setNotice] = useState('');
     const [splitTitle, setSplitTitle] = useState('');
     const [splitAfter, setSplitAfter] = useState('');
+    const [showAiSplit, setShowAiSplit] = useState(false);
+    const [showAiComplete, setShowAiComplete] = useState(false);
 
     // Editable state for active candidate
     const [editTitle, setEditTitle] = useState('');
@@ -482,6 +486,19 @@ export default function PrdImportReview({
                                                 ))}
                                             </select>
                                             <Button disabled={busy || !splitTitle.trim() || !splitAfter || JSON.stringify(editDesc) !== JSON.stringify(activeCand.description)} onClick={() => void splitCandidate()}><Scissors size={14} />移动后续正文到新条目</Button>
+                                            {activeCand.status === 'pending' && (
+                                                <Button
+                                                    type="button"
+                                                    disabled={busy || (activeCand.description.content?.length ?? 0) < 2}
+                                                    title={(activeCand.description.content?.length ?? 0) < 2 ? '正文块数需不少于 2 块才可使用 AI 拆分' : '使用 AI 智能识别并拆分多个子功能'}
+                                                    onClick={() => setShowAiSplit(true)}
+                                                >
+                                                    <Sparkles size={14} />AI 智能拆分
+                                                </Button>
+                                            )}
+                                            <Button type="button" disabled={busy} onClick={() => setShowAiComplete(true)}>
+                                                <Sparkles size={14} />AI 补写
+                                            </Button>
                                         </div>
                                         <div className="prd-inline-actions">
                                             <Button disabled={busy} onClick={() => void saveCandidate()}>保存候选修改</Button>
@@ -493,6 +510,48 @@ export default function PrdImportReview({
                         )}
                     </div>
                 </div>
+            )}
+
+            {showAiSplit && batch && activeCand && activeCand.status === 'pending' && (
+                <PrdAiSplitModal
+                    api={api}
+                    batchId={batch.id}
+                    candidate={activeCand}
+                    onClose={() => setShowAiSplit(false)}
+                    onApplied={(res) => {
+                        setShowAiSplit(false);
+                        setNotice(`已完成 AI 智能拆分，共生成 ${res.candidates.length} 条候选需求。`);
+                        void reloadDetail(batch.id).then(() => {
+                            if (res.primary_candidate_id) setActiveCandId(res.primary_candidate_id);
+                        });
+                    }}
+                />
+            )}
+
+            {showAiComplete && batch && activeCand && activeCand.status !== 'published' && (
+                <PrdAiCompleteDrawer
+                    api={api}
+                    scopeKind="candidate"
+                    scopeId={activeCand.id}
+                    batchId={batch.id}
+                    targetTitle={editTitle || activeCand.title}
+                    draftOverrides={{
+                        title: editTitle,
+                        preconditions: editPre,
+                        description: editDesc,
+                        constraints: editCons,
+                    }}
+                    onClose={() => setShowAiComplete(false)}
+                    onAdopt={(payload) => {
+                        if (payload.sections.preconditions) setEditPre(payload.sections.preconditions);
+                        if (payload.sections.description) setEditDesc(payload.sections.description);
+                        if (payload.sections.constraints) setEditCons(payload.sections.constraints);
+                        if (payload.pendingItems.length) {
+                            setEditPending((prev) => mergePendingLines(prev, payload.pendingItems));
+                        }
+                        setNotice('已将 AI 补写建议写入编辑器草稿，请核对后点击「保存候选修改」。');
+                    }}
+                />
             )}
         </div>
     );

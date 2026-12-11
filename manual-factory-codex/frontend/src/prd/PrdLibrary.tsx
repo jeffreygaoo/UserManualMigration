@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Archive, CheckCircle2, FilePlus2, FolderPlus, Layers, Search, Upload } from 'lucide-react';
+import { Archive, CheckCircle2, FilePlus2, FolderPlus, Layers, Search, Sparkles, Upload } from 'lucide-react';
 import { Api } from '../api';
 import type { Actor } from '../types';
 import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal } from '../ui';
+import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdImportReview from './PrdImportReview';
 import PrdRichEditor from './PrdRichEditor';
 import './prd.css';
@@ -39,6 +40,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
     const [vPre, setVPre] = useState<RichDoc>(EMPTY_RICH_DOC);
     const [vDesc, setVDesc] = useState<RichDoc>(EMPTY_RICH_DOC);
     const [vCons, setVCons] = useState<RichDoc>(EMPTY_RICH_DOC);
+    const [showAiComplete, setShowAiComplete] = useState(false);
 
     // Create modal
     const [showCreate, setShowCreate] = useState(false);
@@ -303,6 +305,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                         )}
                                         {canMaintain && activeVer.status === 'draft' && (
                                             <>
+                                                <Button type="button" disabled={busy} onClick={() => setShowAiComplete(true)}><Sparkles size={14} />AI 补写</Button>
                                                 <Button disabled={busy} onClick={() => void saveDraft()}>保存草稿</Button>
                                                 <Button kind="primary" disabled={busy} onClick={() => void publishVersion()}><CheckCircle2 size={14} />发布版本</Button>
                                             </>
@@ -376,6 +379,32 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                         </div>
                     </form>
                 </Modal>
+            )}
+
+            {showAiComplete && canMaintain && detail && activeVer && activeVer.status === 'draft' && (
+                <PrdAiCompleteDrawer
+                    api={api}
+                    scopeKind="standard_draft"
+                    scopeId={activeVer.id}
+                    requirementId={detail.id}
+                    targetTitle={vTitle || activeVer.title}
+                    draftOverrides={{
+                        title: vTitle,
+                        preconditions: vPre,
+                        description: vDesc,
+                        constraints: vCons,
+                    }}
+                    onClose={() => setShowAiComplete(false)}
+                    onAdopt={(payload) => {
+                        if (payload.sections.preconditions) setVPre(payload.sections.preconditions);
+                        if (payload.sections.description) setVDesc(payload.sections.description);
+                        if (payload.sections.constraints) setVCons(payload.sections.constraints);
+                        if (payload.pendingItems.length) {
+                            setVPending((prev) => mergePendingLines(prev, payload.pendingItems));
+                        }
+                        setNotice('已将 AI 补写建议写入草稿编辑器，请核对后点击「保存草稿」。');
+                    }}
+                />
             )}
         </div>
     );

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowUpCircle, CheckSquare, FilePlus2, FolderPlus, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowUpCircle, CheckSquare, FilePlus2, FolderPlus, Save, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import { Api, ApiError } from '../api';
 import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal } from '../ui';
+import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdDeliveryPanel from './PrdDeliveryPanel';
 import PrdRichEditor from './PrdRichEditor';
 import './prd.css';
@@ -64,6 +65,7 @@ export default function PrdWorkspace({
     const [edDesc, setEdDesc] = useState<RichDoc>(EMPTY_RICH_DOC);
     const [edCons, setEdCons] = useState<RichDoc>(EMPTY_RICH_DOC);
     const [conflictMsg, setConflictMsg] = useState('');
+    const [showAiComplete, setShowAiComplete] = useState(false);
 
     // Editor state for free section
     const [secTitle, setSecTitle] = useState('');
@@ -460,7 +462,10 @@ export default function PrdWorkspace({
                                         </small>
                                     </div>
                                     {data.can_edit && (
-                                        <Button kind="primary" disabled={busy} onClick={() => void saveRequirementItem()}><Save size={14} />保存修改</Button>
+                                        <div className="prd-inline-actions">
+                                            <Button type="button" disabled={busy} onClick={() => setShowAiComplete(true)}><Sparkles size={14} />AI 补写</Button>
+                                            <Button kind="primary" disabled={busy} onClick={() => void saveRequirementItem()}><Save size={14} />保存修改</Button>
+                                        </div>
                                     )}
                                 </div>
                                 {conflictMsg && <ErrorBox error={conflictMsg} onClose={() => setConflictMsg('')} />}
@@ -622,6 +627,32 @@ export default function PrdWorkspace({
                         </div>
                     </form>
                 </Modal>
+            )}
+
+            {showAiComplete && data.can_edit && itemDetail && (
+                <PrdAiCompleteDrawer
+                    api={api}
+                    scopeKind="project_item"
+                    scopeId={itemDetail.item.id}
+                    projectId={projectId}
+                    targetTitle={edTitle || itemDetail.item.title}
+                    draftOverrides={{
+                        title: edTitle,
+                        preconditions: edPre,
+                        description: edDesc,
+                        constraints: edCons,
+                    }}
+                    onClose={() => setShowAiComplete(false)}
+                    onAdopt={(payload) => {
+                        if (payload.sections.preconditions) setEdPre(payload.sections.preconditions);
+                        if (payload.sections.description) setEdDesc(payload.sections.description);
+                        if (payload.sections.constraints) setEdCons(payload.sections.constraints);
+                        if (payload.pendingItems.length) {
+                            setEdPending((prev) => mergePendingLines(prev, payload.pendingItems));
+                        }
+                        setNotice('已将 AI 补写建议写入编辑区，请核对后点击「保存修改」提交。');
+                    }}
+                />
             )}
         </div>
     );

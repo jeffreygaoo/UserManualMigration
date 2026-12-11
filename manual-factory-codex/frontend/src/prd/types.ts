@@ -288,3 +288,149 @@ export const EDIT_LABELS: Record<EditStatus, string> = {
     published: '已发布',
     archived: '已归档',
 };
+
+export type PrdAiServiceItem = {
+    id: string;
+    name: string;
+    provider: string;
+    default_model: string;
+    models: string[];
+};
+
+export type PrdAiServicesResponse = {
+    configured: boolean;
+    services: PrdAiServiceItem[];
+};
+
+export type PrdAiSelection = {
+    connection_id: string;
+    model: string;
+};
+
+export type AiUsageMeta = {
+    service_name: string;
+    model: string;
+    duration_ms: number;
+    input_tokens?: number | null;
+    output_tokens?: number | null;
+};
+
+export type AiSplitBlockPreview = {
+    index: number;
+    type: string;
+    summary: string;
+};
+
+export type AiSplitSegment = {
+    title: string;
+    module_name?: string;
+    submodule_name?: string;
+    start_block: number;
+    end_block: number;
+    reason?: string;
+    block_preview?: AiSplitBlockPreview[];
+};
+
+export type AiSplitPreviewRequest = {
+    connection_id: string;
+    model: string;
+    instruction?: string;
+};
+
+export type AiSplitPreviewResponse = {
+    generation_id: string;
+    candidate_id: string;
+    total_blocks: number;
+    blocks_sha256: string;
+    segments: AiSplitSegment[];
+    usage: AiUsageMeta;
+};
+
+export type AiSplitApplySegment = {
+    title: string;
+    module_name?: string;
+    submodule_name?: string;
+    start_block: number;
+    end_block: number;
+};
+
+export type AiSplitApplyRequest = {
+    generation_id: string;
+    blocks_sha256: string;
+    segments: AiSplitApplySegment[];
+};
+
+export type AiSplitApplyResponse = {
+    generation_id: string;
+    primary_candidate_id: string;
+    created_candidate_ids: string[];
+    candidates: PrdImportCandidate[];
+};
+
+export type PrdAiScopeKind = 'candidate' | 'standard_draft' | 'project_item';
+export type PrdAiCompleteMode = 'fill_missing' | 'expand' | 'rewrite';
+export type PrdAiSectionKey = 'preconditions' | 'description' | 'constraints';
+
+export type AiCompleteDraftOverrides = {
+    title?: string;
+    preconditions?: RichDoc;
+    description?: RichDoc;
+    constraints?: RichDoc;
+};
+
+export type AiCompleteRequest = {
+    scope_kind: PrdAiScopeKind;
+    scope_id: string;
+    batch_id?: string | null;
+    requirement_id?: string | null;
+    project_id?: string | null;
+    connection_id: string;
+    model: string;
+    mode: PrdAiCompleteMode;
+    target_sections: PrdAiSectionKey[];
+    instruction?: string;
+    draft_overrides?: AiCompleteDraftOverrides | null;
+};
+
+export type AiCompleteResponse = {
+    generation_id: string;
+    scope_kind: PrdAiScopeKind;
+    scope_id: string;
+    mode: PrdAiCompleteMode;
+    sections: Partial<Record<PrdAiSectionKey, RichDoc>>;
+    plain_preview: Partial<Record<PrdAiSectionKey, string>>;
+    original_plain: Partial<Record<PrdAiSectionKey, string>>;
+    pending_items: string[];
+    warnings: string[];
+    usage: AiUsageMeta;
+};
+
+export type PrdAiGenerationFeedbackStatus = 'applied' | 'discarded';
+
+export type PrdAiGenerationSummary = {
+    id: string;
+    kind: 'split' | 'complete';
+    scope_kind: PrdAiScopeKind;
+    scope_id: string;
+    actor_id: string;
+    service_name: string;
+    model: string;
+    mode: string;
+    status: 'previewed' | 'applied' | 'discarded' | 'failed';
+    error_code?: string | null;
+    applied_at?: string | null;
+    created_at: string;
+    updated_at: string;
+};
+
+export const AI_COMPLETE_MODE_LABELS: Record<PrdAiCompleteMode, string> = {
+    fill_missing: '仅补缺失',
+    expand: '扩写细化',
+    rewrite: '按指令改写',
+};
+
+export const AI_SECTION_LABELS: Record<PrdAiSectionKey, string> = {
+    preconditions: '前提条件',
+    description: '需求说明',
+    constraints: '约束及异常管理',
+};

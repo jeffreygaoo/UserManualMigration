@@ -66,6 +66,9 @@ const messages: Record<string, string> = {
     ASSET_NO_STANDARD: '这是项目上传图片，没有可恢复的标准版本。',
     SLUG_INVALID: '文章地址须以 / 开头，仅使用英文字母、数字、斜杠、连字符和下划线。',
     SLUG_CONFLICT: '文章地址已被使用，或属于其他文章的历史地址。请选择其他地址。',
+    PRD_CANDIDATE_PUBLISHED: '该候选条目已发布，无法修改。',
+    PRD_VERSION_IMMUTABLE: '已发布版本已锁定，不可直接修改，请先新建草稿版本。',
+    PRD_AI_SPLIT_STALE: '预览后候选正文块已发生变化，请重新生成拆分方案后再确认应用。',
 };
 export class ApiError extends Error {
     constructor(public code: string, public status: number, message: string) { super(messages[code] || message || '操作失败，请稍后重试。'); }
