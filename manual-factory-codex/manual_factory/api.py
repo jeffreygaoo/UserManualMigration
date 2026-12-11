@@ -77,6 +77,11 @@ def create_app(settings=None):
                 'GIT_AUTH_FAILED':401,'GIT_PUSH_TIMEOUT':504,
                 'LOGIN_RATE_LIMIT':429,'USER_EXISTS':409,'USER_PROTECTED':403,'LINK_STALE':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507,
                 'PRD_VERSION_IMMUTABLE':409,'PRD_CANDIDATE_PUBLISHED':409}.get(exc.code,400)
+        if '/prd/ai/' in request.url.path or '/ai-split/' in request.url.path:
+            status={'PRD_AI_SPLIT_STALE':409,'PROJECT_ARCHIVED':409,
+                    'AI_OUTPUT_INVALID':422,'AI_STRUCTURE_CHANGED':422,'SECRET_DETECTED':422,
+                    'AI_BUSY':429,'AI_RATE_LIMIT':429,'AI_TIMEOUT':504,
+                    'AI_NETWORK':502,'AI_PROVIDER_ERROR':502}.get(exc.code,status)
         return JSONResponse({'error':exc.as_dict()},status_code=status)
 
     @app.exception_handler(RequestValidationError)

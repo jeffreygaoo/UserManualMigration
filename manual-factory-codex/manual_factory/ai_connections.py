@@ -94,9 +94,9 @@ class AIConnections:
             if con.execute('SELECT 1 FROM ai_leases WHERE connection_id=? AND expires>?',(cid,time.time())).fetchone():raise FactoryError('AI_BUSY','服务仍有进行中的请求，请等待结束后删除')
             con.execute('UPDATE ai_connections SET deleted=1,version=version+1,updated_at=? WHERE id=?',(now(),cid));audit(con,actor.id,None,'ai_connection.delete',cid)
         self.keys.write(row['key_ref'],None);return {'deleted':True}
-    def preference(self,actor,pid,values=None):
+    def preference(self,actor,pid,values=None,allow_prd=False):
         with (self.db.transaction() if values is not None else self.db.read()) as con:
-            project=self.service._project(con,pid,actor,write=values is not None)
+            project=self.service._project(con,pid,actor,write=values is not None,allow_prd=allow_prd)
             old=con.execute('SELECT * FROM ai_preferences WHERE actor=? AND project_id=?',(actor.id,pid)).fetchone()
             if values is not None:
                 if project['status']=='archived':raise FactoryError('PROJECT_ARCHIVED','Project archived')
@@ -112,17 +112,19 @@ class AIConnections:
         if not row['enabled']:raise FactoryError('AI_SERVICE_UNAVAILABLE','AI服务已停用，请重新选择')
         if model not in json.loads(row['models']):raise FactoryError('AI_MODEL_UNAVAILABLE','所选模型未开放或已移除')
         if not self.keys.read(row['key_ref']):raise FactoryError('AI_NOT_CONFIGURED','服务密钥未配置或不可用，请联系管理员')
-    def execute(self,actor,pid,values,work,admin=False,allow_material=False):
+    def execute(self,actor,pid,values,work,admin=False,allow_material=False,allow_prd=False):
         if admin:self.service.require_role(actor,'admin')
         cid=values.get('connection_id');model=values.get('model')
         if bool(cid)!=bool(model):raise FactoryError('AI_SELECTION_REQUIRED','请同时选择服务和模型')
         if not cid and not model:
             if not pid:raise FactoryError('AI_SELECTION_REQUIRED','请选择服务和模型')
-            pref=self.preference(actor,pid);cid=cid or pref['connection_id'];model=model or pref['model']
+            pref=self.preference(actor,pid,allow_prd=allow_prd);cid=cid or pref['connection_id'];model=model or pref['model']
         if not cid or not model:raise FactoryError('AI_SELECTION_REQUIRED','请先选择AI服务和模型')
         start=time.monotonic();stamp=time.time();token=identifier('aicall')
         with self.db.transaction() as con:
-            project=self.service._project(con,pid,actor,True,allow_material=allow_material) if pid else None
+            project=self.service._project(con,pid,actor,True,allow_material=allow_material,allow_prd=allow_prd) if pid else None
+            if allow_prd and project and project['status']=='archived':
+                raise FactoryError('PROJECT_ARCHIVED','Project archived')
             row=self._row(con,cid)
             if not admin:self._valid(row,model)
             elif model not in json.loads(row['models']):raise FactoryError('AI_MODEL_UNAVAILABLE','请选择已保存模型')

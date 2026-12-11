@@ -2,11 +2,12 @@
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Path as ApiPath, Request
+from fastapi import APIRouter, Path as ApiPath, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .errors import FactoryError
+from .prd_ai import PrdAi
 from .prd_library import PrdLibrary
 from .prd_project import PrdProjectService
 from .prd_word import PRD_BUILTIN_TEMPLATE_ID
@@ -25,6 +26,149 @@ CatId = Annotated[str, ApiPath(pattern=r'^pcat_[0-9a-f]{32}$')]
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra='forbid')
+
+
+GenerationId = Annotated[str, ApiPath(pattern=r'^pai_[0-9a-f]{32}$')]
+AiScope = Literal['candidate', 'standard_draft', 'project_item']
+AiMode = Literal['fill_missing', 'expand', 'rewrite']
+AiSection = Literal['preconditions', 'description', 'constraints']
+AiFeedbackStatus = Literal['applied', 'discarded']
+
+
+class AiSelection(StrictModel):
+    connection_id: str = Field(min_length=1, max_length=64)
+    model: str = Field(min_length=1, max_length=120)
+
+
+class AiSplitPreviewRequest(AiSelection):
+    instruction: str = Field(default='', max_length=1000)
+
+
+class AiSplitSegmentEdit(StrictModel):
+    title: str = Field(min_length=1, max_length=200)
+    module_name: str = Field(default='', max_length=120)
+    submodule_name: str = Field(default='', max_length=120)
+    start_block: int = Field(ge=0, strict=True)
+    end_block: int = Field(ge=0, strict=True)
+
+
+class AiSplitApplyRequest(StrictModel):
+    generation_id: str = Field(pattern=r'^pai_[0-9a-f]{32}$')
+    blocks_sha256: str = Field(min_length=16, max_length=128)
+    segments: list[AiSplitSegmentEdit] = Field(min_length=2, max_length=20)
+
+
+class RichDoc(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    type: Literal['doc']
+    content: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class DraftOverrides(StrictModel):
+    title: str = Field(default='', max_length=200)
+    preconditions: RichDoc = Field(default_factory=lambda: RichDoc(type='doc'))
+    description: RichDoc = Field(default_factory=lambda: RichDoc(type='doc'))
+    constraints: RichDoc = Field(default_factory=lambda: RichDoc(type='doc'))
+
+
+class AiCompleteRequest(AiSelection):
+    scope_kind: AiScope
+    scope_id: str = Field(min_length=1, max_length=64)
+    batch_id: str | None = None
+    requirement_id: str | None = None
+    project_id: str | None = None
+    mode: AiMode
+    target_sections: list[AiSection] = Field(min_length=1, max_length=3, json_schema_extra={'uniqueItems': True})
+    instruction: str = Field(default='', max_length=2000)
+    draft_overrides: DraftOverrides | None = None
+
+    @field_validator('target_sections')
+    @classmethod
+    def unique_sections(cls, value):
+        if len(value) != len(set(value)):
+            raise ValueError('target_sections must be unique')
+        return value
+
+
+class AiFeedbackRequest(StrictModel):
+    status: AiFeedbackStatus
+
+
+class PrdAiServiceItem(StrictModel):
+    id: str
+    name: str
+    provider: str
+    default_model: str
+    models: list[str]
+
+
+class PrdAiServicesResponse(StrictModel):
+    configured: bool
+    services: list[PrdAiServiceItem]
+
+
+class AiUsageMeta(StrictModel):
+    service_name: str
+    model: str
+    duration_ms: int
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+class BlockPreview(StrictModel):
+    index: int
+    type: str
+    summary: str
+
+
+class AiSplitSegment(AiSplitSegmentEdit):
+    reason: str = Field(default='', max_length=500)
+    block_preview: list[BlockPreview]
+
+
+class AiSplitPreviewResponse(StrictModel):
+    generation_id: str
+    candidate_id: str
+    total_blocks: int
+    blocks_sha256: str
+    segments: list[AiSplitSegment] = Field(min_length=2, max_length=20)
+    usage: AiUsageMeta
+
+
+class AiSplitApplyResponse(StrictModel):
+    generation_id: str
+    primary_candidate_id: str
+    created_candidate_ids: list[str]
+    candidates: list[dict[str, Any]]
+
+
+class AiCompleteResponse(StrictModel):
+    generation_id: str
+    scope_kind: AiScope
+    scope_id: str
+    mode: AiMode
+    sections: dict[AiSection, RichDoc]
+    plain_preview: dict[str, str]
+    original_plain: dict[str, str]
+    pending_items: list[str]
+    warnings: list[str]
+    usage: AiUsageMeta
+
+
+class PrdAiGenerationSummary(StrictModel):
+    id: str
+    kind: Literal['split', 'complete']
+    scope_kind: AiScope
+    scope_id: str
+    actor_id: str
+    service_name: str
+    model: str
+    mode: str
+    status: Literal['previewed', 'applied', 'discarded', 'failed']
+    error_code: str | None = None
+    applied_at: str | None = None
+    created_at: str
+    updated_at: str
 
 
 class CatalogCreate(StrictModel):
@@ -174,6 +318,36 @@ class DeliveryEnqueue(StrictModel):
 def mount(router: APIRouter, service, Actor) -> None:
     lib = PrdLibrary(service)
     prj = PrdProjectService(service)
+    ai = PrdAi(service)
+
+    @router.get('/prd/ai/services', operation_id='prdAiListServices', response_model=PrdAiServicesResponse)
+    def prd_ai_services(actor: Actor) -> dict[str, Any]:
+        return ai.list_ai_services(actor)
+
+    @router.post('/prd/imports/{batch_id}/candidates/{cand_id}/ai-split/preview',
+                 operation_id='prdAiSplitPreview', response_model=AiSplitPreviewResponse)
+    def prd_ai_split_preview(batch_id: BatchId, cand_id: CandId, body: AiSplitPreviewRequest, actor: Actor) -> dict[str, Any]:
+        return ai.preview_ai_split(actor, batch_id, cand_id, **body.model_dump())
+
+    @router.post('/prd/imports/{batch_id}/candidates/{cand_id}/ai-split/apply', status_code=201,
+                 operation_id='prdAiSplitApply', response_model=AiSplitApplyResponse)
+    def prd_ai_split_apply(batch_id: BatchId, cand_id: CandId, body: AiSplitApplyRequest, actor: Actor) -> dict[str, Any]:
+        return ai.apply_ai_split(actor, batch_id, cand_id, **body.model_dump(exclude_unset=True))
+
+    @router.post('/prd/ai/complete', operation_id='prdAiComplete', response_model=AiCompleteResponse)
+    def prd_ai_complete(body: AiCompleteRequest, actor: Actor) -> dict[str, Any]:
+        return ai.complete_requirement(actor, **body.model_dump(exclude_unset=True))
+
+    @router.post('/prd/ai/generations/{generation_id}/feedback',
+                 operation_id='prdAiGenerationFeedback', response_model=PrdAiGenerationSummary)
+    def prd_ai_feedback(generation_id: GenerationId, body: AiFeedbackRequest, actor: Actor) -> dict[str, Any]:
+        return ai.record_feedback(actor, generation_id, body.status)
+
+    @router.get('/prd/ai/generations', operation_id='prdAiListGenerations', response_model=list[PrdAiGenerationSummary])
+    def prd_ai_generations(actor: Actor, scope_kind: AiScope,
+                           scope_id: Annotated[str, Query(min_length=1, max_length=64)],
+                           limit: Annotated[int, Query(ge=1, le=50)] = 10) -> list[dict[str, Any]]:
+        return ai.list_generations(actor, scope_kind, scope_id, limit)
 
     # ---------- P1: Product Lines, Catalog & Standard Requirements ----------
     @router.get('/prd/product-lines')

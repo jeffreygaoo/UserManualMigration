@@ -99,7 +99,7 @@ class Service:
             raise FactoryError("FORBIDDEN", "This role cannot perform this operation")
 
     @timed('project_access')
-    def _project(self, con, project_id, actor, write=False, allow_material=False):
+    def _project(self, con, project_id, actor, write=False, allow_material=False, allow_prd=False):
         row = con.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
         if not row or row["status"]=="deleted": raise FactoryError("NOT_FOUND", "Project not found")
         access = con.execute("SELECT access FROM memberships WHERE project_id=? AND actor=?", (project_id, actor.id)).fetchone()
@@ -108,7 +108,8 @@ class Service:
             raise FactoryError("NOT_FOUND", "Project not found")
         if write and (actor.role == 'viewer' or (actor.role != 'admin' and not owner and access['access'] != 'write')):
             raise FactoryError("FORBIDDEN", "Project is read-only for this account")
-        if row['project_kind']!='standard' and not allow_material:
+        kind = row['project_kind']
+        if kind != 'standard' and not (allow_material or (allow_prd and kind == 'prd')):
             raise FactoryError('PROJECT_KIND_UNSUPPORTED','This operation is only available for standard manual projects')
         result=decode(row,'config')
         # Older projects inherited the former default without storing its ID.

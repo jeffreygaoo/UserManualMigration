@@ -37,12 +37,17 @@ class PrdMigrationAndFlagTests(unittest.TestCase):
             self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 2)
             con.close()
 
-            # 2. Upgrade to V1.1.0 (schema 3) -> creates automatic backup & seeds 4 product lines
+            # 2. Upgrade through schema 3 to 4, preserving both backups.
             db = Database(storage)
             backups = list(storage.glob('before-prd-schema-*.sqlite3'))
             self.assertEqual(len(backups), 1)
+            ai_backups = list(storage.glob('before-prd-ai-schema-*.sqlite3'))
+            self.assertEqual(len(ai_backups), 1)
+            with sqlite3.connect(ai_backups[0]) as ai_backup:
+                self.assertEqual(ai_backup.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 3)
+            ai_backup.close()
             with db.read() as rcon:
-                self.assertEqual(rcon.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 3)
+                self.assertEqual(rcon.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 4)
                 self.assertEqual(rcon.execute('SELECT count(*) FROM prd_product_lines').fetchone()[0], 4)
                 legacy = rcon.execute("SELECT name FROM projects WHERE id='prj_00000000000000000000000000000001'").fetchone()
                 self.assertEqual(legacy['name'], 'Legacy Manual')
@@ -50,6 +55,7 @@ class PrdMigrationAndFlagTests(unittest.TestCase):
             # 3. Migration retry/restart is idempotent (no duplicate backup, no errors)
             Database(storage)
             self.assertEqual(len(list(storage.glob('before-prd-schema-*.sqlite3'))), 1)
+            self.assertEqual(len(list(storage.glob('before-prd-ai-schema-*.sqlite3'))), 1)
 
             # 4. Rollback drill: restore pre-upgrade backup and verify schema 2 & legacy project intact
             rollback_db = Path(tmp) / 'rollback.sqlite3'

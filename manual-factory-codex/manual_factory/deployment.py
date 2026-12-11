@@ -8,13 +8,14 @@ import sqlite3
 import time
 import uuid
 from pathlib import Path
+from .database import SCHEMA_VERSION
 from .errors import FactoryError
 from .runtime_config import read,load_environment
 from .runtime_lock import lease
 from .storage import atomic_json
 
 VERSION='0.6.24'
-SCHEMA=2
+SCHEMA=SCHEMA_VERSION
 
 def configure(path,value):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)

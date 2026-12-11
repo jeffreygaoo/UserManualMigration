@@ -242,6 +242,8 @@ PROJECTS_V3 = """CREATE TABLE projects_v3(
 def migrate(con: sqlite3.Connection, storage: Path | None = None) -> None:
     """Idempotently migrate database from schema 2 to schema 3 with automatic backup."""
     current = con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0] or 1
+    if current >= 3:
+        return
     if storage is not None and current < 3 and con.execute("SELECT 1 FROM sqlite_master WHERE name='projects'").fetchone():
         backup_path = storage / f'before-prd-schema-{uuid.uuid4().hex}.sqlite3'
         with closing(sqlite3.connect(backup_path)) as backup:
@@ -273,3 +275,45 @@ def migrate(con: sqlite3.Connection, storage: Path | None = None) -> None:
         raise
     finally:
         con.execute('PRAGMA foreign_keys=ON')
+
+
+def migrate_ai(con: sqlite3.Connection, path: Path, *, backup_existing: bool) -> None:
+    """Apply the additive PRD AI schema and back up the committed v3 database."""
+    con.execute('BEGIN IMMEDIATE')
+    try:
+        if con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0] < 4:
+            if backup_existing:
+                destination = path.parent / f'before-prd-ai-schema-{uuid.uuid4().hex}.sqlite3'
+                # Read the committed snapshot while holding the writer lock.
+                with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(destination)) as backup:
+                    source.backup(backup)
+            con.execute("""CREATE TABLE IF NOT EXISTS prd_ai_generations(
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL CHECK(kind IN ('split','complete')),
+                scope_kind TEXT NOT NULL CHECK(scope_kind IN ('candidate','standard_draft','project_item')),
+                scope_id TEXT NOT NULL,
+                project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+                batch_id TEXT REFERENCES prd_import_batches(id) ON DELETE CASCADE,
+                actor_id TEXT NOT NULL,
+                connection_id TEXT NOT NULL,
+                service_name TEXT NOT NULL DEFAULT '',
+                model TEXT NOT NULL,
+                mode TEXT NOT NULL DEFAULT '',
+                instruction TEXT NOT NULL DEFAULT '',
+                input_summary_json TEXT NOT NULL DEFAULT '{}',
+                result_json TEXT NOT NULL DEFAULT '{}',
+                status TEXT NOT NULL CHECK(status IN ('previewed','applied','discarded','failed')) DEFAULT 'previewed',
+                error_code TEXT,
+                error_message TEXT,
+                applied_by TEXT,
+                applied_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )""")
+            con.execute('CREATE INDEX IF NOT EXISTS prd_ai_gen_scope ON prd_ai_generations(scope_kind, scope_id, created_at)')
+            con.execute('CREATE INDEX IF NOT EXISTS prd_ai_gen_actor ON prd_ai_generations(actor_id, created_at)')
+            con.execute('INSERT INTO schema_version VALUES(4)')
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
