@@ -60,7 +60,7 @@ class ProjectDecoupleMigrationTests(unittest.TestCase):
                     self.assertEqual(backup.execute('SELECT * FROM projects ORDER BY id').fetchall(), original)
                     self.assertIsNone(backup.execute("SELECT 1 FROM sqlite_master WHERE name='manual_workspaces'").fetchone())
                 with db.read() as con:
-                    self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 6)
+                    self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 7)
                     self.assertEqual([row['name'] for row in con.execute('PRAGMA table_info(projects)')], legacy_columns)
                     self.assertEqual([tuple(row) for row in con.execute('SELECT * FROM projects ORDER BY id')], original)
                     self.assertEqual([tuple(row) for row in con.execute('SELECT * FROM manual_workspaces ORDER BY project_id')],
@@ -250,7 +250,8 @@ class ProjectDecoupleApiTests(unittest.TestCase):
                 old.execute('INSERT INTO projects_v3 SELECT * FROM projects')
                 old.execute('DROP TABLE projects')
                 old.execute('ALTER TABLE projects_v3 RENAME TO projects')
-                old.execute('DELETE FROM schema_version WHERE version=6')
+                old.execute('DROP TABLE prd_import_publish_receipts')
+                old.execute('DELETE FROM schema_version WHERE version>=6')
 
         with TestClient(create_app(replace(self.settings, storage=replica))) as upgraded:
             updated = upgraded.get(route, headers=headers)

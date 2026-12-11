@@ -1,10 +1,17 @@
+from typing import Any
+
+
 class FactoryError(Exception):
-    def __init__(self, code, message):
+    def __init__(self, code, message, details: dict[str, Any] | None = None):
         self.code = code
+        self.details = details
         super().__init__(message)
 
     def as_dict(self):
-        return {"code": self.code, "message": str(self)}
+        error = {"code": self.code, "message": str(self)}
+        if self.details is not None:
+            error["details"] = self.details
+        return error
 
 
 def diagnostic(code, message, severity="WARNING", file=None):

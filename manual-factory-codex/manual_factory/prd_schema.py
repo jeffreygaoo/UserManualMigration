@@ -418,3 +418,16 @@ def migrate_v6(con: sqlite3.Connection) -> None:
         raise
     finally:
         con.execute('PRAGMA foreign_keys=ON')
+
+
+def migrate_v7(con: sqlite3.Connection) -> None:
+    con.execute("""CREATE TABLE IF NOT EXISTS prd_import_publish_receipts(
+        idempotency_key TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL REFERENCES prd_import_batches(id) ON DELETE CASCADE,
+        actor_id TEXT NOT NULL,
+        response_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""")
+    con.execute("""CREATE INDEX IF NOT EXISTS prd_publish_receipts_batch
+        ON prd_import_publish_receipts(batch_id, created_at)""")
+    con.execute('INSERT OR IGNORE INTO schema_version VALUES(7)')

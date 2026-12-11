@@ -282,6 +282,21 @@ class RequirementCreate(StrictModel):
     publish: bool = False
 
 
+class RequirementSavePublish(StrictModel):
+    expected_latest_version_no: int = Field(ge=0)
+    draft_version_id: str | None = None
+    title: str = Field(min_length=1, max_length=200)
+    module_name: str = Field(min_length=1, max_length=120)
+    submodule_name: str = Field(default='', max_length=120)
+    preconditions: dict[str, Any] | str | None = None
+    description: dict[str, Any] | str | None = None
+    constraints: dict[str, Any] | str | None = None
+    applicable_versions: list[str] = Field(default_factory=list)
+    dependencies: list[str] = Field(default_factory=list)
+    pending_items: list[str] = Field(default_factory=list)
+    implementation_status: Literal['implemented', 'pending_confirmation', 'not_developed'] = 'implemented'
+
+
 class RequirementDraftUpdate(StrictModel):
     title: str | None = None
     module_name: str | None = None
@@ -319,9 +334,16 @@ class CandidateMerge(StrictModel):
     merged_title: str | None = None
 
 
+class ExpectedImportTarget(StrictModel):
+    target_req_id: str | None = None
+    expected_version_no: int | None = None
+
+
 class CandidatePublish(StrictModel):
     candidate_ids: list[str] = Field(min_length=1, max_length=200)
     publish_immediately: bool = True
+    idempotency_key: str | None = Field(default=None, max_length=64)
+    expected_targets: dict[str, ExpectedImportTarget] | None = None
 
 
 class PrdProjectCreate(StrictModel):
@@ -513,6 +535,24 @@ def mount(router: APIRouter, service, Actor) -> None:
     def prd_requirement_draft(req_id: ReqId, actor: Actor) -> dict[str, Any]:
         return lib.create_draft_version(actor, req_id)
 
+    @router.post('/prd/requirements/{req_id}/save-and-publish')
+    def prd_requirement_save_and_publish(req_id: ReqId, body: RequirementSavePublish, actor: Actor) -> dict[str, Any]:
+        return lib.save_requirement_edit(
+            actor, req_id,
+            body.model_dump(exclude={'expected_latest_version_no', 'draft_version_id'}, exclude_unset=True),
+            expected_latest_version_no=body.expected_latest_version_no, draft_version_id=body.draft_version_id,
+            publish=True,
+        )
+
+    @router.put('/prd/requirements/{req_id}/draft')
+    def prd_requirement_upsert_draft(req_id: ReqId, body: RequirementSavePublish, actor: Actor) -> dict[str, Any]:
+        return lib.save_requirement_edit(
+            actor, req_id,
+            body.model_dump(exclude={'expected_latest_version_no', 'draft_version_id'}, exclude_unset=True),
+            expected_latest_version_no=body.expected_latest_version_no, draft_version_id=body.draft_version_id,
+            publish=False,
+        )
+
     @router.put('/prd/requirements/{req_id}/versions/{version_id}')
     def prd_requirement_update_draft(req_id: ReqId, version_id: ReqVerId, body: RequirementDraftUpdate, actor: Actor) -> dict[str, Any]:
         return lib.update_draft_version(actor, req_id, version_id, body.model_dump(exclude_unset=True))
@@ -589,7 +629,7 @@ def mount(router: APIRouter, service, Actor) -> None:
 
     @router.post('/prd/imports/{batch_id}/publish')
     def prd_candidates_publish(batch_id: BatchId, body: CandidatePublish, actor: Actor) -> dict[str, Any]:
-        return lib.publish_candidates(actor, batch_id, body.candidate_ids, publish_immediately=body.publish_immediately)
+        return lib.publish_candidates(actor, batch_id, **body.model_dump(exclude_unset=True))
 
     # ---------- Protected Assets ----------
     @router.post('/prd/assets/upload', status_code=201)

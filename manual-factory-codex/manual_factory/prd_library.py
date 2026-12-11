@@ -18,9 +18,12 @@ from .prd_parser import DEFAULT_FILE_LIMIT, normalize_import_rules
 from .prd_richtext import (
     empty_doc,
     extract_asset_ids,
+    extract_plain_text,
+    has_substantive_content,
     merge_docs,
     normalize_doc,
     remap_asset_ids,
+    unresolved_markers,
 )
 from .prd_schema import DEFAULT_IMPORT_RULE_ID
 from .storage import digest
@@ -513,20 +516,23 @@ class PrdLibrary:
 
     def get_requirement(self, actor, req_id: str) -> dict[str, Any]:
         with self.db.read() as con:
-            row = con.execute(
-                'SELECT r.*, pl.name AS product_line_name FROM prd_requirements r JOIN prd_product_lines pl ON pl.id=r.product_line_id WHERE r.id=?',
-                (req_id,),
-            ).fetchone()
-            if not row:
-                raise FactoryError('NOT_FOUND', '标准需求不存在')
-            if actor.role == 'viewer' and row['edit_status'] != 'published':
-                raise FactoryError('FORBIDDEN', '只读账户仅可查看已发布的标准需求')
-            ver_sql = 'SELECT * FROM prd_requirement_versions WHERE requirement_id=?'
-            if actor.role == 'viewer':
-                ver_sql += " AND status='published'"
-            ver_sql += ' ORDER BY version_no DESC'
-            versions = [self._public_version(v) for v in con.execute(ver_sql, (req_id,)).fetchall()]
-            return {**dict(row), 'versions': versions}
+            return self._get_requirement(con, actor, req_id)
+
+    def _get_requirement(self, con, actor, req_id: str) -> dict[str, Any]:
+        row = con.execute(
+            'SELECT r.*, pl.name AS product_line_name FROM prd_requirements r JOIN prd_product_lines pl ON pl.id=r.product_line_id WHERE r.id=?',
+            (req_id,),
+        ).fetchone()
+        if not row:
+            raise FactoryError('NOT_FOUND', '标准需求不存在')
+        if actor.role == 'viewer' and row['edit_status'] != 'published':
+            raise FactoryError('FORBIDDEN', '只读账户仅可查看已发布的标准需求')
+        ver_sql = 'SELECT * FROM prd_requirement_versions WHERE requirement_id=?'
+        if actor.role == 'viewer':
+            ver_sql += " AND status='published'"
+        ver_sql += ' ORDER BY version_no DESC'
+        versions = [self._public_version(v) for v in con.execute(ver_sql, (req_id,)).fetchall()]
+        return {**dict(row), 'versions': versions}
 
     def create_requirement(
         self,
@@ -593,113 +599,151 @@ class PrdLibrary:
     def create_draft_version(self, actor, req_id: str) -> dict[str, Any]:
         self.require_maintainer(actor)
         with self.db.transaction() as con:
-            req = con.execute('SELECT * FROM prd_requirements WHERE id=?', (req_id,)).fetchone()
-            if not req:
-                raise FactoryError('NOT_FOUND', '标准需求不存在')
-            existing_draft = con.execute(
-                "SELECT * FROM prd_requirement_versions WHERE requirement_id=? AND status='draft' ORDER BY version_no DESC LIMIT 1",
-                (req_id,),
-            ).fetchone()
-            if existing_draft:
-                return self._public_version(existing_draft)
-            latest = con.execute(
-                'SELECT * FROM prd_requirement_versions WHERE requirement_id=? ORDER BY version_no DESC LIMIT 1',
-                (req_id,),
-            ).fetchone()
-            next_no = (latest['version_no'] + 1) if latest else 1
-            ver_id = identifier('rqv')
-            ts = now()
-            con.execute(
-                'INSERT INTO prd_requirement_versions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                (
-                    ver_id, req_id, next_no, 'draft',
-                    latest['title'] if latest else req['title'],
-                    latest['module_name'] if latest else req['module_name'],
-                    latest['submodule_name'] if latest else req['submodule_name'],
-                    latest['preconditions_json'] if latest else _encode(empty_doc()),
-                    latest['description_json'] if latest else _encode(empty_doc()),
-                    latest['constraints_json'] if latest else _encode(empty_doc()),
-                    latest['applicable_versions_json'] if latest else '[]',
-                    latest['dependencies_json'] if latest else '[]',
-                    latest['pending_items_json'] if latest else '[]',
-                    latest['implementation_status'] if latest else req['implementation_status'],
-                    latest['source_batch_id'] if latest else None,
-                    latest['source_filename'] if latest else '',
-                    latest['source_path'] if latest else '',
-                    latest['source_locator'] if latest else '{}',
-                    None, None, actor.id, ts, ts,
-                ),
-            )
-            audit(con, actor.id, None, 'prd.requirement.draft', ver_id)
-            return self._public_version(con.execute('SELECT * FROM prd_requirement_versions WHERE id=?', (ver_id,)).fetchone())
+            return self._create_draft_version(con, actor, req_id)
+
+    def _create_draft_version(self, con, actor, req_id: str) -> dict[str, Any]:
+        req = con.execute('SELECT * FROM prd_requirements WHERE id=?', (req_id,)).fetchone()
+        if not req:
+            raise FactoryError('NOT_FOUND', '标准需求不存在')
+        existing_draft = con.execute(
+            "SELECT * FROM prd_requirement_versions WHERE requirement_id=? AND status='draft' ORDER BY version_no DESC LIMIT 1",
+            (req_id,),
+        ).fetchone()
+        if existing_draft:
+            return self._public_version(existing_draft)
+        latest = con.execute(
+            'SELECT * FROM prd_requirement_versions WHERE requirement_id=? ORDER BY version_no DESC LIMIT 1',
+            (req_id,),
+        ).fetchone()
+        next_no = (latest['version_no'] + 1) if latest else 1
+        ver_id = identifier('rqv')
+        ts = now()
+        con.execute(
+            'INSERT INTO prd_requirement_versions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            (
+                ver_id, req_id, next_no, 'draft',
+                latest['title'] if latest else req['title'],
+                latest['module_name'] if latest else req['module_name'],
+                latest['submodule_name'] if latest else req['submodule_name'],
+                latest['preconditions_json'] if latest else _encode(empty_doc()),
+                latest['description_json'] if latest else _encode(empty_doc()),
+                latest['constraints_json'] if latest else _encode(empty_doc()),
+                latest['applicable_versions_json'] if latest else '[]',
+                latest['dependencies_json'] if latest else '[]',
+                latest['pending_items_json'] if latest else '[]',
+                latest['implementation_status'] if latest else req['implementation_status'],
+                latest['source_batch_id'] if latest else None,
+                latest['source_filename'] if latest else '',
+                latest['source_path'] if latest else '',
+                latest['source_locator'] if latest else '{}',
+                None, None, actor.id, ts, ts,
+            ),
+        )
+        audit(con, actor.id, None, 'prd.requirement.draft', ver_id)
+        return self._public_version(con.execute('SELECT * FROM prd_requirement_versions WHERE id=?', (ver_id,)).fetchone())
 
     def update_draft_version(self, actor, req_id: str, version_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         self.require_maintainer(actor)
         with self.db.transaction() as con:
-            ver = con.execute(
-                'SELECT * FROM prd_requirement_versions WHERE id=? AND requirement_id=?',
-                (version_id, req_id),
-            ).fetchone()
-            if not ver:
-                raise FactoryError('NOT_FOUND', '需求版本不存在')
-            if ver['status'] != 'draft':
-                raise FactoryError('PRD_VERSION_IMMUTABLE', '已发布的标准需求版本不可编辑，请新建草稿版本')
-            title = _clean_text(payload.get('title', ver['title']), '子功能名称', 200, required=True)
-            mod = _clean_text(payload.get('module_name', ver['module_name']), '模块名称', 120, required=True)
-            sub = _clean_text(payload.get('submodule_name', ver['submodule_name']), '子模块名称', 120, required=False)
-            impl = payload.get('implementation_status', ver['implementation_status'])
-            if impl not in VALID_IMPL_STATUS:
-                raise FactoryError('INPUT_INVALID', '无效的实现状态')
-            pre = _encode(normalize_doc(payload['preconditions'])) if 'preconditions' in payload else ver['preconditions_json']
-            desc = _encode(normalize_doc(payload['description'])) if 'description' in payload else ver['description_json']
-            cons = _encode(normalize_doc(payload['constraints'])) if 'constraints' in payload else ver['constraints_json']
-            app_v = _encode(_clean_str_list(payload['applicable_versions'])) if 'applicable_versions' in payload else ver['applicable_versions_json']
-            deps = _encode(_clean_str_list(payload['dependencies'])) if 'dependencies' in payload else ver['dependencies_json']
-            pend = _encode(_clean_str_list(payload['pending_items'])) if 'pending_items' in payload else ver['pending_items_json']
-            ts = now()
+            return self._update_draft_version(con, actor, req_id, version_id, payload)
+
+    def _update_draft_version(self, con, actor, req_id: str, version_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        ver = con.execute(
+            'SELECT * FROM prd_requirement_versions WHERE id=? AND requirement_id=?',
+            (version_id, req_id),
+        ).fetchone()
+        if not ver:
+            raise FactoryError('NOT_FOUND', '需求版本不存在')
+        if ver['status'] != 'draft':
+            raise FactoryError('PRD_VERSION_IMMUTABLE', '已发布的标准需求版本不可编辑，请新建草稿版本')
+        title = _clean_text(payload.get('title', ver['title']), '子功能名称', 200, required=True)
+        mod = _clean_text(payload.get('module_name', ver['module_name']), '模块名称', 120, required=True)
+        sub = _clean_text(payload.get('submodule_name', ver['submodule_name']), '子模块名称', 120, required=False)
+        impl = payload.get('implementation_status', ver['implementation_status'])
+        if impl not in VALID_IMPL_STATUS:
+            raise FactoryError('INPUT_INVALID', '无效的实现状态')
+        pre = _encode(normalize_doc(payload['preconditions'])) if 'preconditions' in payload else ver['preconditions_json']
+        desc = _encode(normalize_doc(payload['description'])) if 'description' in payload else ver['description_json']
+        cons = _encode(normalize_doc(payload['constraints'])) if 'constraints' in payload else ver['constraints_json']
+        app_v = _encode(_clean_str_list(payload['applicable_versions'])) if 'applicable_versions' in payload else ver['applicable_versions_json']
+        deps = _encode(_clean_str_list(payload['dependencies'])) if 'dependencies' in payload else ver['dependencies_json']
+        pend = _encode(_clean_str_list(payload['pending_items'])) if 'pending_items' in payload else ver['pending_items_json']
+        ts = now()
+        con.execute(
+            """UPDATE prd_requirement_versions
+               SET title=?, module_name=?, submodule_name=?, preconditions_json=?, description_json=?,
+                   constraints_json=?, applicable_versions_json=?, dependencies_json=?, pending_items_json=?,
+                   implementation_status=?, updated_at=?
+               WHERE id=?""",
+            (title, mod, sub, pre, desc, cons, app_v, deps, pend, impl, ts, version_id),
+        )
+        # If requirement is still a draft (never published), sync top-level metadata
+        req = con.execute('SELECT edit_status FROM prd_requirements WHERE id=?', (req_id,)).fetchone()
+        if req and req['edit_status'] == 'draft':
             con.execute(
-                """UPDATE prd_requirement_versions
-                   SET title=?, module_name=?, submodule_name=?, preconditions_json=?, description_json=?,
-                       constraints_json=?, applicable_versions_json=?, dependencies_json=?, pending_items_json=?,
-                       implementation_status=?, updated_at=?
-                   WHERE id=?""",
-                (title, mod, sub, pre, desc, cons, app_v, deps, pend, impl, ts, version_id),
+                'UPDATE prd_requirements SET title=?, module_name=?, submodule_name=?, implementation_status=?, updated_at=? WHERE id=?',
+                (title, mod, sub, impl, ts, req_id),
             )
-            # If requirement is still a draft (never published), sync top-level metadata
-            req = con.execute('SELECT edit_status FROM prd_requirements WHERE id=?', (req_id,)).fetchone()
-            if req and req['edit_status'] == 'draft':
-                con.execute(
-                    'UPDATE prd_requirements SET title=?, module_name=?, submodule_name=?, implementation_status=?, updated_at=? WHERE id=?',
-                    (title, mod, sub, impl, ts, req_id),
-                )
-            audit(con, actor.id, None, 'prd.requirement.update_draft', version_id)
-            return self._public_version(con.execute('SELECT * FROM prd_requirement_versions WHERE id=?', (version_id,)).fetchone())
+        audit(con, actor.id, None, 'prd.requirement.update_draft', version_id)
+        return self._public_version(con.execute('SELECT * FROM prd_requirement_versions WHERE id=?', (version_id,)).fetchone())
 
     def publish_version(self, actor, req_id: str, version_id: str) -> dict[str, Any]:
         self.require_maintainer(actor)
         with self.db.transaction() as con:
-            ver = con.execute(
-                'SELECT * FROM prd_requirement_versions WHERE id=? AND requirement_id=?',
-                (version_id, req_id),
+            return self._publish_version(con, actor, req_id, version_id)
+
+    def _publish_version(self, con, actor, req_id: str, version_id: str) -> dict[str, Any]:
+        ver = con.execute(
+            'SELECT * FROM prd_requirement_versions WHERE id=? AND requirement_id=?',
+            (version_id, req_id),
+        ).fetchone()
+        if not ver:
+            raise FactoryError('NOT_FOUND', '需求版本不存在')
+        if ver['status'] == 'published':
+            return self._public_version(ver)
+        ts = now()
+        con.execute(
+            "UPDATE prd_requirement_versions SET status='published', published_by=?, published_at=?, updated_at=? WHERE id=?",
+            (actor.id, ts, ts, version_id),
+        )
+        con.execute(
+            """UPDATE prd_requirements
+               SET title=?, module_name=?, submodule_name=?, edit_status='published',
+                   implementation_status=?, latest_version_id=?, latest_version_no=?, updated_at=?
+               WHERE id=?""",
+            (ver['title'], ver['module_name'], ver['submodule_name'], ver['implementation_status'], version_id, ver['version_no'], ts, req_id),
+        )
+        audit(con, actor.id, None, 'prd.requirement.publish', version_id)
+        return self._public_version(con.execute('SELECT * FROM prd_requirement_versions WHERE id=?', (version_id,)).fetchone())
+
+    def save_requirement_edit(
+        self, actor, req_id: str, payload: dict[str, Any], *,
+        expected_latest_version_no: int, draft_version_id: str | None = None,
+        publish: bool,
+    ) -> dict[str, Any]:
+        self.require_maintainer(actor)
+        with self.db.transaction() as con:
+            latest = con.execute(
+                """SELECT r.latest_version_no, r.latest_version_id, v.published_by, v.published_at
+                   FROM prd_requirements r LEFT JOIN prd_requirement_versions v ON v.id=r.latest_version_id
+                   WHERE r.id=?""",
+                (req_id,),
             ).fetchone()
-            if not ver:
-                raise FactoryError('NOT_FOUND', '需求版本不存在')
-            if ver['status'] == 'published':
-                return self._public_version(ver)
-            ts = now()
-            con.execute(
-                "UPDATE prd_requirement_versions SET status='published', published_by=?, published_at=?, updated_at=? WHERE id=?",
-                (actor.id, ts, ts, version_id),
-            )
-            con.execute(
-                """UPDATE prd_requirements
-                   SET title=?, module_name=?, submodule_name=?, edit_status='published',
-                       implementation_status=?, latest_version_id=?, latest_version_no=?, updated_at=?
-                   WHERE id=?""",
-                (ver['title'], ver['module_name'], ver['submodule_name'], ver['implementation_status'], version_id, ver['version_no'], ts, req_id),
-            )
-            audit(con, actor.id, None, 'prd.requirement.publish', version_id)
-            return self._public_version(con.execute('SELECT * FROM prd_requirement_versions WHERE id=?', (version_id,)).fetchone())
+            if latest is None:
+                raise FactoryError('NOT_FOUND', 'Standard requirement not found')
+            if latest['latest_version_no'] != expected_latest_version_no:
+                raise FactoryError('PRD_VERSION_CONFLICT', 'A newer requirement version has been published', dict(latest))
+
+            if draft_version_id is None:
+                draft_version_id = self._create_draft_version(con, actor, req_id)['id']
+            self._update_draft_version(con, actor, req_id, draft_version_id, payload)
+            if publish:
+                con.execute(
+                    'UPDATE prd_requirement_versions SET version_no=? WHERE id=?',
+                    (latest['latest_version_no'] + 1, draft_version_id),
+                )
+                self._publish_version(con, actor, req_id, draft_version_id)
+            return self._get_requirement(con, actor, req_id)
 
     def archive_requirement(self, actor, req_id: str) -> dict[str, Any]:
         self.require_maintainer(actor)
@@ -828,45 +872,85 @@ class PrdLibrary:
 
     def get_import_batch(self, actor, batch_id: str) -> dict[str, Any]:
         self.require_maintainer(actor)
-        with self.db.read() as con:
+        with self.db.read(snapshot=True) as con:
             row = con.execute('SELECT * FROM prd_import_batches WHERE id=?', (batch_id,)).fetchone()
             if not row:
                 raise FactoryError('NOT_FOUND', '导入批次不存在')
-            existing_rows = [
-                dict(r)
-                for r in con.execute(
-                    """SELECT id, req_code, title, module_name, submodule_name, latest_version_no, edit_status
-                       FROM prd_requirements
-                       WHERE product_line_id=? AND edit_status!='archived'
-                       ORDER BY module_name, req_code""",
-                    (row['product_line_id'],),
-                ).fetchall()
-            ]
-
-            def norm(text: str) -> str:
-                return re.sub(r'[\s（）()【】\[\]、.．\-_]+', '', (text or '')).lower()
-
-            by_mod_title: dict[tuple[str, str], dict[str, Any]] = {}
-            by_title: dict[str, dict[str, Any]] = {}
-            for er in existing_rows:
-                nt = norm(er['title'])
-                nm = norm(er['module_name'])
-                by_mod_title.setdefault((nm, nt), er)
-                by_title.setdefault(nt, er)
-
-            cands = []
-            for c in con.execute('SELECT * FROM prd_import_candidates WHERE batch_id=? ORDER BY position, id', (batch_id,)).fetchall():
-                item = self._public_candidate(c)
-                if item['status'] != 'published':
-                    nt = norm(item['title'])
-                    nm = norm(item['module_name'])
-                    item['matched_requirement'] = by_mod_title.get((nm, nt)) or by_title.get(nt)
+            existing_rows, match = self._import_requirement_matches(con, row['product_line_id'])
+            candidates = []
+            for candidate in con.execute(
+                """SELECT c.*, r.req_code AS published_req_code, v.version_no AS published_version_no
+                   FROM prd_import_candidates c
+                   LEFT JOIN prd_requirements r ON r.id=c.published_req_id
+                   LEFT JOIN prd_requirement_versions v ON v.id=c.published_version_id
+                   WHERE c.batch_id=? ORDER BY c.position, c.id""",
+                (batch_id,),
+            ):
+                item = self._public_candidate(candidate)
+                published = item['status'] == 'published'
+                matched = None if published else match(item['title'], item['module_name'])
+                reasons = [] if published else self._import_blocking_reasons(item['description'])
+                if published:
+                    state = 'published'
+                elif reasons:
+                    state = 'blocked'
+                elif matched and not item['target_req_id']:
+                    state = 'conflict'
+                elif (
+                    item['pending_items'] or item['implementation_status'] == 'pending_confirmation'
+                    or any(unresolved_markers(extract_plain_text(item[section]))
+                           for section in ('preconditions', 'description', 'constraints'))
+                ):
+                    state = 'ready_with_pending'
                 else:
-                    item['matched_requirement'] = None
-                cands.append(item)
-            batch_out = self._public_batch(row, include_detail=True, candidates=cands)
-            batch_out['existing_requirements'] = existing_rows
-            return batch_out
+                    state = 'ready'
+                item.update(
+                    matched_requirement=matched, readiness_state=state,
+                    default_selected=state in ('ready', 'ready_with_pending'),
+                    blocking_reasons=reasons,
+                    published_req_code=candidate['published_req_code'] if published else None,
+                    published_version_no=candidate['published_version_no'] if published else None,
+                )
+                candidates.append(item)
+            batch = self._public_batch(row, include_detail=True, candidates=candidates)
+            batch['existing_requirements'] = existing_rows
+            return batch
+
+    @staticmethod
+    def _import_requirement_matches(con, product_line_id: str):
+        existing_rows = [
+            dict(r)
+            for r in con.execute(
+                """SELECT id, req_code, title, module_name, submodule_name, latest_version_no, edit_status
+                   FROM prd_requirements
+                   WHERE product_line_id=? AND edit_status!='archived'
+                   ORDER BY module_name, req_code""",
+                (product_line_id,),
+            ).fetchall()
+        ]
+
+        def norm(text: str) -> str:
+            return re.sub(r'[\s（）()【】\[\]、.．\-_]+', '', (text or '')).lower()
+
+        by_mod_title: dict[tuple[str, str], dict[str, Any]] = {}
+        by_title: dict[str, dict[str, Any]] = {}
+        for er in existing_rows:
+            nt = norm(er['title'])
+            nm = norm(er['module_name'])
+            by_mod_title.setdefault((nm, nt), er)
+            by_title.setdefault(nt, er)
+
+        def match(title: str, module_name: str) -> dict[str, Any] | None:
+            nt = norm(title)
+            return by_mod_title.get((norm(module_name), nt)) or by_title.get(nt)
+
+        return existing_rows, match
+
+    @staticmethod
+    def _import_blocking_reasons(description: Any) -> list[str]:
+        if has_substantive_content(description):
+            return []
+        return ['关键正文（需求说明）缺失，请补齐后再发布']
 
     def retry_import_batch(self, actor, batch_id: str) -> dict[str, Any]:
         self.require_maintainer(actor)
@@ -1005,6 +1089,60 @@ class PrdLibrary:
             audit(con, actor.id, None, 'prd.import.candidate.merge', primary['id'])
             return self._public_candidate(con.execute('SELECT * FROM prd_import_candidates WHERE id=?', (primary['id'],)).fetchone())
 
+    def _validate_import_selection(
+        self, con, batch, candidate_ids: list[str],
+        expected_targets: dict[str, dict[str, Any]] | None, enforce_conflict_check: bool,
+    ):
+        strict = expected_targets is not None or enforce_conflict_check
+        _, match = self._import_requirement_matches(con, batch['product_line_id']) if strict else (None, None)
+        selection, blocked, conflicts, changed = [], [], [], []
+        for cid in dict.fromkeys(candidate_ids):
+            cand = con.execute(
+                'SELECT * FROM prd_import_candidates WHERE id=? AND batch_id=?', (cid, batch['id']),
+            ).fetchone()
+            if not cand:
+                raise FactoryError('NOT_FOUND', f'Import candidate not found: {cid}')
+            if cand['status'] == 'published':
+                continue
+            description = json.loads(cand['description_json'])
+            blocked.extend(
+                {'candidate_id': cid, 'code': 'PRD_DESCRIPTION_REQUIRED', 'message': reason}
+                for reason in self._import_blocking_reasons(description)
+            )
+            target_id = cand['target_req_id']
+            req = None
+            if target_id:
+                req = con.execute('SELECT * FROM prd_requirements WHERE id=?', (target_id,)).fetchone()
+                if not req:
+                    raise FactoryError('NOT_FOUND', 'Target standard requirement not found')
+            elif match is not None:
+                matched = match(cand['title'], cand['module_name'])
+                if matched:
+                    conflicts.append({'candidate_id': cid, 'matched_requirement': matched})
+
+            expected = (expected_targets or {}).get(cid)
+            if expected is not None:
+                expected_version = expected.get('expected_version_no')
+                actual_version = req['latest_version_no'] if req else None
+                if (
+                    ('target_req_id' in expected and expected['target_req_id'] != target_id)
+                    or (target_id and expected_version is not None and expected_version != actual_version)
+                ):
+                    changed.append({
+                        'candidate_id': cid, 'target_req_id': target_id,
+                        'expected_version_no': expected_version, 'actual_version_no': actual_version,
+                    })
+            selection.append((cand, description, req))
+
+        for issues, code, message in (
+            (blocked, 'PRD_IMPORT_VALIDATION_FAILED', 'Selected candidates are missing substantive requirement descriptions'),
+            (conflicts, 'PRD_IMPORT_CONFLICT', 'Select the existing requirement or rename the candidate'),
+            (changed, 'PRD_IMPORT_TARGET_CHANGED', 'An import update target has changed'),
+        ):
+            if issues:
+                raise FactoryError(code, message, {'issues': issues})
+        return selection
+
     def publish_candidates(
         self,
         actor,
@@ -1012,6 +1150,9 @@ class PrdLibrary:
         candidate_ids: list[str],
         *,
         publish_immediately: bool = True,
+        idempotency_key: str | None = None,
+        expected_targets: dict[str, dict[str, Any]] | None = None,
+        enforce_conflict_check: bool = False,
     ) -> dict[str, Any]:
         """Publish selected candidates to the standard requirement library (new or updating existing draft)."""
         self.require_maintainer(actor)
@@ -1022,22 +1163,27 @@ class PrdLibrary:
             batch = con.execute('SELECT * FROM prd_import_batches WHERE id=?', (batch_id,)).fetchone()
             if not batch:
                 raise FactoryError('NOT_FOUND', '导入批次不存在')
+            if idempotency_key is not None:
+                receipt = con.execute(
+                    'SELECT batch_id, response_json FROM prd_import_publish_receipts WHERE idempotency_key=?',
+                    (idempotency_key,),
+                ).fetchone()
+                if receipt:
+                    if receipt['batch_id'] != batch_id:
+                        raise FactoryError('INPUT_INVALID', 'The idempotency key belongs to another import batch')
+                    return {**json.loads(receipt['response_json']), 'idempotent_replay': True}
+
             line = self._require_product_line(con, batch['product_line_id'])
-            for cid in candidate_ids:
-                cand = con.execute('SELECT * FROM prd_import_candidates WHERE id=? AND batch_id=?', (cid, batch_id)).fetchone()
-                if not cand:
-                    raise FactoryError('NOT_FOUND', f'候选需求不存在: {cid}')
-                if cand['status'] == 'published':
-                    continue
+            selection = self._validate_import_selection(
+                con, batch, candidate_ids, expected_targets, enforce_conflict_check,
+            )
+            for cand, desc_doc, req in selection:
+                cid = cand['id']
                 pre_doc = json.loads(cand['preconditions_json'])
-                desc_doc = json.loads(cand['description_json'])
                 cons_doc = json.loads(cand['constraints_json'])
                 ts = now()
 
-                if cand['target_req_id']:
-                    req = con.execute('SELECT * FROM prd_requirements WHERE id=?', (cand['target_req_id'],)).fetchone()
-                    if not req:
-                        raise FactoryError('NOT_FOUND', '目标标准需求不存在')
+                if req:
                     req_id = req['id']
                     req_code = req['req_code']
                 else:
@@ -1116,6 +1262,15 @@ class PrdLibrary:
                     "UPDATE prd_import_candidates SET status='published', published_req_id=?, published_version_id=?, updated_at=? WHERE id=?",
                     (req_id, ver_id, ts, cid),
                 )
-                created.append({'candidate_id': cid, 'requirement_id': req_id, 'req_code': req_code, 'version_id': ver_id, 'version_no': ver_no})
+                created.append({
+                    'candidate_id': cid, 'requirement_id': req_id, 'req_code': req_code,
+                    'version_id': ver_id, 'version_no': ver_no, 'action': 'updated' if req else 'created',
+                })
             audit(con, actor.id, None, 'prd.import.publish', batch_id)
-        return {'batch_id': batch_id, 'published': created}
+            response = {'batch_id': batch_id, 'idempotent_replay': False, 'published': created}
+            if idempotency_key is not None:
+                con.execute(
+                    'INSERT INTO prd_import_publish_receipts VALUES(?,?,?,?,?)',
+                    (idempotency_key, batch_id, actor.id, _encode(response), now()),
+                )
+            return response

@@ -81,7 +81,7 @@ class MaterialProjectTests(unittest.TestCase):
                         "status,config,edit_version,created_at,updated_at,project_kind FROM projects WHERE id=?", (self.pid,))
         Database(self.settings.storage)
         with self.service.db.read() as con:
-            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],6)
+            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],7)
             self.assertIsNone(con.execute("SELECT baseline_id FROM projects WHERE id='empty_standard'").fetchone()[0])
             self.assertEqual(con.execute('PRAGMA foreign_keys').fetchone()[0],1)
             self.assertEqual(con.execute('PRAGMA foreign_key_check').fetchall(),[])

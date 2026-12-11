@@ -17,7 +17,7 @@ from manual_factory.settings import Principal, Settings
 from tests.test_prd_p0_conversion import _build_synthetic_prd_docx, _png_bytes
 
 
-class PrdWorkflowTests(unittest.TestCase):
+class PrdWorkflowFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
@@ -91,6 +91,8 @@ class PrdWorkflowTests(unittest.TestCase):
             processed.append(jid)
         return processed
 
+
+class PrdWorkflowTests(PrdWorkflowFixture):
     def test_p1_library_import_split_merge_immutable_versions_and_permissions(self):
         # 1. Verify 4 product lines seeded
         lines = self.req('GET', '/prd/product-lines', actor='viewer1')
