@@ -589,10 +589,21 @@ export default function PrdImportReview({
                         </a>
                     </div>
 
-                    <div className="prd-import-toolbar-row" data-testid="prd-import-toolbar-batch">
+                    <div className="prd-import-toolbar-row prd-import-toolbar-row-batch" data-testid="prd-import-toolbar-batch">
                         <label className="prd-toolbar-field prd-toolbar-batch-field">
                             <span>当前批次</span>
-                            <select value={activeBatchId} onChange={(e) => setActiveBatchId(e.target.value)} aria-label="选择导入批次">
+                            <select
+                                value={activeBatchId}
+                                onChange={(e) => {
+                                    const nextId = e.target.value;
+                                    if (nextId === activeBatchId) return;
+                                    if (drawerOpen && !confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换导入批次吗？')) {
+                                        return;
+                                    }
+                                    setActiveBatchId(nextId);
+                                }}
+                                aria-label="选择导入批次"
+                            >
                                 <option value="">选择历史导入批次</option>
                                 {batches.map((b) => (
                                     <option key={b.id} value={b.id}>
@@ -1012,7 +1023,17 @@ export default function PrdImportReview({
                                         </select>
                                         <Button disabled={busy || !splitTitle.trim() || !splitAfter || JSON.stringify(editDesc) !== JSON.stringify(activeCand.description)} onClick={() => void splitCandidate()}><Scissors size={14} />移动后续正文到新条目</Button>
                                     </div>
-                                    <Button kind="primary" disabled={busy} onClick={() => void publishSelected([activeCand.id], true)}>
+                                    <Button
+                                        kind="primary"
+                                        disabled={busy}
+                                        onClick={() => {
+                                            if (hasUnsavedChanges) {
+                                                setError('当前候选存在未保存修改，请先点击「保存修改」后再发布，以免发布旧内容。');
+                                                return;
+                                            }
+                                            void publishSelected([activeCand.id], true);
+                                        }}
+                                    >
                                         <CheckCircle2 size={14} />发布此条目
                                     </Button>
                                 </div>
