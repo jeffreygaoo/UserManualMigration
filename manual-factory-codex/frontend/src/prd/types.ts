@@ -140,6 +140,13 @@ export type PrdExistingRequirementRef = {
     edit_status: EditStatus;
 };
 
+export type PrdImportReadinessState = 'ready' | 'ready_with_pending' | 'conflict' | 'blocked' | 'published';
+
+export type PrdExpectedTargetEntry = {
+    target_req_id: string | null;
+    expected_version_no: number | null;
+};
+
 export type PrdImportCandidate = {
     id: string;
     batch_id: string;
@@ -161,6 +168,11 @@ export type PrdImportCandidate = {
     status: 'pending' | 'published' | 'ignored';
     published_req_id: string | null;
     published_version_id: string | null;
+    readiness_state?: PrdImportReadinessState;
+    default_selected?: boolean;
+    blocking_reasons?: string[];
+    published_req_code?: string | null;
+    published_version_no?: number | null;
     updated_at: string;
 };
 

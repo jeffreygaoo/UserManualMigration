@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+    AlertTriangle,
+    BookOpen,
     CheckCircle2,
     CheckSquare,
     ChevronLeft,
@@ -16,15 +18,17 @@ import {
     Upload,
     X,
 } from 'lucide-react';
-import { Api } from '../api';
+import { Api, ApiError } from '../api';
 import { Badge, Button, Busy, Empty, ErrorBox, Field } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdAiSplitModal from './PrdAiSplitModal';
 import PrdRichEditor from './PrdRichEditor';
 import type {
     ImplementationStatus,
+    PrdExpectedTargetEntry,
     PrdImportBatch,
     PrdImportCandidate,
+    PrdImportReadinessState,
     PrdImportRuleTemplate,
     PrdOutlineItem,
     PrdProductLine,
@@ -38,6 +42,64 @@ function blockLabel(block: Record<string, unknown>): string {
     if (block.type === 'table') return '表格';
     if (!Array.isArray(block.content)) return '';
     return block.content.map(blockLabel).filter(Boolean).join(' ');
+}
+
+function hasSubstantiveNode(node: unknown): boolean {
+    if (!node || typeof node !== 'object') return false;
+    const obj = node as Record<string, unknown>;
+    if (obj.type === 'image' || obj.type === 'table') return true;
+    if (typeof obj.text === 'string' && obj.text.trim().length > 0) return true;
+    if (Array.isArray(obj.content)) {
+        return obj.content.some((child) => hasSubstantiveNode(child));
+    }
+    return false;
+}
+
+export function hasSubstantiveRichContent(doc?: RichDoc | null): boolean {
+    if (!doc || !Array.isArray(doc.content)) return false;
+    return doc.content.some((node) => hasSubstantiveNode(node));
+}
+
+export function resolveCandidateReadiness(cand: PrdImportCandidate): {
+    readinessState: PrdImportReadinessState;
+    defaultSelected: boolean;
+    blockingReasons: string[];
+} {
+    let readinessState: PrdImportReadinessState;
+    if (cand.readiness_state) {
+        readinessState = cand.readiness_state;
+    } else if (cand.status === 'published') {
+        readinessState = 'published';
+    } else if (!hasSubstantiveRichContent(cand.description)) {
+        readinessState = 'blocked';
+    } else if (cand.matched_requirement && !cand.target_req_id) {
+        readinessState = 'conflict';
+    } else if (
+        (cand.pending_items && cand.pending_items.length > 0) ||
+        cand.implementation_status === 'pending_confirmation'
+    ) {
+        readinessState = 'ready_with_pending';
+    } else {
+        readinessState = 'ready';
+    }
+
+    const defaultSelected =
+        typeof cand.default_selected === 'boolean'
+            ? cand.default_selected
+            : cand.status !== 'ignored' && (readinessState === 'ready' || readinessState === 'ready_with_pending');
+
+    const blockingReasons = Array.isArray(cand.blocking_reasons)
+        ? cand.blocking_reasons
+        : readinessState === 'blocked'
+          ? ['关键正文（需求说明）缺失，请补齐后再发布']
+          : [];
+
+    return { readinessState, defaultSelected, blockingReasons };
+}
+
+function generateIdempotencyKey(batchId: string): string {
+    const suffix = Math.random().toString(36).slice(2, 10);
+    return `imp_${batchId.slice(-8)}_${Date.now().toString(36)}_${suffix}`.slice(0, 64);
 }
 
 export function findMatchingOutlineIndex(
@@ -101,8 +163,12 @@ export default function PrdImportReview({
     const [drawerOpen, setDrawerOpen] = useState(false);
     const [showAiSplit, setShowAiSplit] = useState(false);
     const [showAiComplete, setShowAiComplete] = useState(false);
+    const [issueHighlights, setIssueHighlights] = useState<Record<string, string>>({});
 
     const outlineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+    const candRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+    const initializedBatchIdRef = useRef<string>('');
+    const idempotencyKeyRef = useRef<{ sig: string; key: string } | null>(null);
 
     // Editable state for active candidate
     const [editTitle, setEditTitle] = useState('');
@@ -111,7 +177,6 @@ export default function PrdImportReview({
     const [editPath, setEditPath] = useState('');
     const [editImpl, setEditImpl] = useState<ImplementationStatus>('implemented');
     const [editTargetReqId, setEditTargetReqId] = useState('');
-    const [editStatus, setEditStatus] = useState<'pending' | 'ignored'>('pending');
     const [editPending, setEditPending] = useState('');
     const [editPre, setEditPre] = useState<RichDoc>({ type: 'doc', content: [{ type: 'paragraph' }] });
     const [editDesc, setEditDesc] = useState<RichDoc>({ type: 'doc', content: [{ type: 'paragraph' }] });
@@ -124,7 +189,6 @@ export default function PrdImportReview({
         setEditPath(cand.source_path);
         setEditImpl(cand.implementation_status);
         setEditTargetReqId(cand.target_req_id || '');
-        setEditStatus(cand.status === 'ignored' ? 'ignored' : 'pending');
         setEditPending((cand.pending_items || []).join('\n'));
         setEditPre(cand.preconditions);
         setEditDesc(cand.description);
@@ -154,6 +218,16 @@ export default function PrdImportReview({
             const detail = await api.get<PrdImportBatch>(`/prd/imports/${bid}`);
             setBatch(detail);
             const cands = detail.candidates || [];
+            if (initializedBatchIdRef.current !== detail.id && !['queued', 'running'].includes(detail.state)) {
+                const defaultIds = cands
+                    .filter((c) => c.status !== 'published' && resolveCandidateReadiness(c).defaultSelected)
+                    .map((c) => c.id);
+                setSelectedIds(defaultIds);
+                initializedBatchIdRef.current = detail.id;
+            } else if (initializedBatchIdRef.current === detail.id) {
+                const validIds = new Set(cands.filter((c) => c.status !== 'published').map((c) => c.id));
+                setSelectedIds((prev) => prev.filter((id) => validIds.has(id)));
+            }
             if (cands.length && !cands.some((c) => c.id === activeCandId)) {
                 setActiveCandId(cands[0].id);
             } else if (!cands.length) {
@@ -185,6 +259,9 @@ export default function PrdImportReview({
 
     useEffect(() => {
         if (!activeBatchId) return;
+        initializedBatchIdRef.current = '';
+        idempotencyKeyRef.current = null;
+        setIssueHighlights({});
         setDrawerOpen(false);
         setSelectedIds([]);
         void reloadDetail(activeBatchId);
@@ -246,7 +323,6 @@ export default function PrdImportReview({
                 editPath !== activeCand.source_path ||
                 editImpl !== activeCand.implementation_status ||
                 editTargetReqId !== (activeCand.target_req_id || '') ||
-                editStatus !== (activeCand.status === 'ignored' ? 'ignored' : 'pending') ||
                 editPending !== (activeCand.pending_items || []).join('\n') ||
                 JSON.stringify(editPre) !== JSON.stringify(activeCand.preconditions) ||
                 JSON.stringify(editDesc) !== JSON.stringify(activeCand.description) ||
@@ -380,11 +456,17 @@ export default function PrdImportReview({
                 source_path: editPath,
                 implementation_status: editImpl,
                 target_req_id: editTargetReqId || null,
-                status: editStatus,
+                status: activeCand.status === 'ignored' ? 'ignored' : 'pending',
                 pending_items: editPending.split('\n').map((s) => s.trim()).filter(Boolean),
                 preconditions: editPre,
                 description: editDesc,
                 constraints: editCons,
+            });
+            setIssueHighlights((prev) => {
+                if (!(activeCand.id in prev)) return prev;
+                const next = { ...prev };
+                delete next[activeCand.id];
+                return next;
             });
             const refreshed = await reloadDetail(batch.id);
             if (options?.advanceToNext && nextTargetId) {
@@ -430,9 +512,6 @@ export default function PrdImportReview({
             if (nextStatus === 'ignored') {
                 setSelectedIds((prev) => prev.filter((id) => id !== cand.id));
             }
-            if (cand.id === activeCandId) {
-                setEditStatus(nextStatus);
-            }
             setNotice(nextStatus === 'ignored' ? `已忽略候选「${cand.title}」。` : `已恢复候选「${cand.title}」为待审核。`);
             await reloadDetail(batch.id);
         } catch (e) {
@@ -477,22 +556,101 @@ export default function PrdImportReview({
         }
     }
 
-    async function publishSelected(ids: string[], publishImmediately: boolean) {
+    async function publishSelected(ids: string[]) {
         if (!batch || !ids.length) return;
         setBusy(true);
         setError('');
+
+        const selectionSig = `${batch.id}|${[...ids]
+            .sort()
+            .map((id) => {
+                const cand = allCandidates.find((c) => c.id === id);
+                return `${id}:${cand?.target_req_id || ''}`;
+            })
+            .join(',')}`;
+        let idempotencyKey =
+            idempotencyKeyRef.current?.sig === selectionSig ? idempotencyKeyRef.current.key : '';
+        if (!idempotencyKey) {
+            idempotencyKey = generateIdempotencyKey(batch.id);
+            idempotencyKeyRef.current = { sig: selectionSig, key: idempotencyKey };
+        }
+
+        const existingById = new Map((batch.existing_requirements || []).map((er) => [er.id, er]));
+        const expectedTargets: Record<string, PrdExpectedTargetEntry> = {};
+        for (const id of ids) {
+            const cand = allCandidates.find((c) => c.id === id);
+            if (!cand) continue;
+            const targetReqId = cand.target_req_id || null;
+            let expectedVersionNo: number | null = null;
+            if (targetReqId) {
+                const matched =
+                    existingById.get(targetReqId) ||
+                    (cand.matched_requirement && cand.matched_requirement.id === targetReqId
+                        ? cand.matched_requirement
+                        : undefined);
+                expectedVersionNo =
+                    typeof matched?.latest_version_no === 'number' ? matched.latest_version_no : null;
+            }
+            expectedTargets[id] = {
+                target_req_id: targetReqId,
+                expected_version_no: expectedVersionNo,
+            };
+        }
+
         try {
-            const res = await api.send<{ published: Array<unknown> }>(`/prd/imports/${batch.id}/publish`, 'POST', {
-                candidate_ids: ids,
-                publish_immediately: publishImmediately,
-            });
-            setSelectedIds([]);
-            setNotice(`已${publishImmediately ? '发布' : '入库草稿'} ${res.published.length} 条标准需求。`);
+            const res = await api.send<{ published: Array<unknown>; idempotent_replay?: boolean }>(
+                `/prd/imports/${batch.id}/publish`,
+                'POST',
+                {
+                    candidate_ids: ids,
+                    publish_immediately: true,
+                    idempotency_key: idempotencyKey,
+                    expected_targets: expectedTargets,
+                },
+            );
+            idempotencyKeyRef.current = null;
+            setIssueHighlights({});
+            setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
+            setNotice(
+                res.idempotent_replay
+                    ? `本次导入已提交成功（共 ${res.published.length} 条，已防重复创建）。`
+                    : `已确认导入并发布 ${res.published.length} 条标准需求。`,
+            );
             await reloadDetail(batch.id);
             await reloadBatches();
             onPublished?.();
         } catch (e) {
-            setError((e as Error).message);
+            const err = e as Error & { status?: number; details?: Record<string, unknown> | null };
+            const details = e instanceof ApiError ? e.details : err.details;
+            const nextHighlights: Record<string, string> = {};
+            const issues = Array.isArray(details?.issues)
+                ? (details.issues as Array<Record<string, unknown>>)
+                : [];
+            for (const issue of issues) {
+                if (typeof issue?.candidate_id === 'string' && issue.candidate_id) {
+                    const reason =
+                        (typeof issue.message === 'string' && issue.message) ||
+                        (typeof issue.reason === 'string' && issue.reason) ||
+                        err.message;
+                    nextHighlights[issue.candidate_id] = reason;
+                }
+            }
+            if (!Object.keys(nextHighlights).length && typeof details?.candidate_id === 'string' && details.candidate_id) {
+                nextHighlights[details.candidate_id] =
+                    (typeof details.message === 'string' && details.message) || err.message;
+            }
+            const affectedIds = Object.keys(nextHighlights);
+            if (affectedIds.length > 0) {
+                setIssueHighlights(nextHighlights);
+                const firstId = affectedIds[0];
+                setCandFilter('all');
+                setActiveCandId(firstId);
+                const el = candRowRefs.current.get(firstId);
+                if (el && typeof el.scrollIntoView === 'function') {
+                    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+            }
+            setError(err.message);
         } finally {
             setBusy(false);
         }
@@ -513,9 +671,46 @@ export default function PrdImportReview({
         }
     }
 
-    const pendingVisibleIds = filteredCandidates.filter((c) => c.status === 'pending').map((c) => c.id);
+    const pendingVisibleIds = filteredCandidates
+        .filter((c) => c.status === 'pending' && resolveCandidateReadiness(c).readinessState !== 'blocked')
+        .map((c) => c.id);
     const allPendingSelected =
         pendingVisibleIds.length > 0 && pendingVisibleIds.every((id) => selectedIds.includes(id));
+
+    const publishSummary = useMemo(() => {
+        const selectedSet = new Set(selectedIds);
+        let createCount = 0;
+        let updateCount = 0;
+        let skipCount = 0;
+        for (const c of allCandidates) {
+            if (c.status === 'published' || c.readiness_state === 'published') continue;
+            if (selectedSet.has(c.id)) {
+                if (c.target_req_id) updateCount += 1;
+                else createCount += 1;
+            } else {
+                skipCount += 1;
+            }
+        }
+        return { createCount, updateCount, skipCount };
+    }, [allCandidates, selectedIds]);
+
+    const matchedOutline: PrdOutlineItem | null = useMemo(() => {
+        if (matchedOutlineIndex === null || !batch?.outline) return null;
+        return batch.outline.find((o) => o.index === matchedOutlineIndex) || null;
+    }, [batch?.outline, matchedOutlineIndex]);
+
+    const activeReadiness = useMemo(
+        () => (activeCand ? resolveCandidateReadiness(activeCand) : null),
+        [activeCand],
+    );
+
+    const targetRequirementOptions = useMemo(() => {
+        const list = [...(batch?.existing_requirements || [])];
+        if (activeCand?.matched_requirement && !list.some((item) => item.id === activeCand.matched_requirement!.id)) {
+            list.unshift(activeCand.matched_requirement);
+        }
+        return list;
+    }, [batch?.existing_requirements, activeCand?.matched_requirement]);
 
     function toggleSelectAllPending() {
         if (!pendingVisibleIds.length) return;
@@ -690,11 +885,16 @@ export default function PrdImportReview({
                                 <Button disabled={busy || selectedIds.length < 2} onClick={() => void mergeSelected()}>
                                     <GitMerge size={14} />合并所选 ({selectedIds.length})
                                 </Button>
-                                <Button disabled={busy || !selectedIds.length} onClick={() => void publishSelected(selectedIds, false)}>
-                                    存为标准草稿
-                                </Button>
-                                <Button kind="primary" disabled={busy || !selectedIds.length} onClick={() => void publishSelected(selectedIds, true)}>
-                                    <CheckCircle2 size={14} />确认发布所选 ({selectedIds.length})
+                                <span className="prd-import-summary-count" data-testid="prd-import-summary-count">
+                                    新建 {publishSummary.createCount} · 更新 {publishSummary.updateCount} · 跳过 {publishSummary.skipCount}
+                                </span>
+                                <Button
+                                    kind="primary"
+                                    data-testid="prd-import-publish-btn"
+                                    disabled={busy || !selectedIds.length}
+                                    onClick={() => void publishSelected(selectedIds)}
+                                >
+                                    <CheckCircle2 size={14} />确认导入并发布
                                 </Button>
                             </div>
                         </div>
@@ -731,19 +931,30 @@ export default function PrdImportReview({
                                     <p className="muted" style={{ fontSize: 12, margin: '8px 0' }}>当前筛选条件下没有候选需求。</p>
                                 ) : (
                                     filteredCandidates.map((c) => {
+                                        const readiness = resolveCandidateReadiness(c);
+                                        const isPublished = c.status === 'published' || readiness.readinessState === 'published';
+                                        const isBlocked = readiness.readinessState === 'blocked';
+                                        const isConflict = readiness.readinessState === 'conflict';
+                                        const issueMsg = issueHighlights[c.id];
                                         const canAiSplit = c.status === 'pending' && (c.description.content?.length ?? 0) >= 2;
                                         return (
                                             <div
                                                 key={c.id}
-                                                className={`prd-row prd-import-cand-row ${c.id === activeCandId ? 'selected' : ''}`}
+                                                ref={(el) => {
+                                                    if (el) candRowRefs.current.set(c.id, el);
+                                                    else candRowRefs.current.delete(c.id);
+                                                }}
+                                                className={`prd-row prd-import-cand-row ${c.id === activeCandId ? 'selected' : ''} ${issueMsg ? 'prd-row-issue' : ''}`}
                                                 data-testid={`candidate-row-${c.id}`}
+                                                data-readiness={readiness.readinessState}
+                                                data-issue={issueMsg ? 'true' : 'false'}
                                                 onClick={() => handleSelectRow(c)}
                                                 style={{ cursor: 'pointer' }}
                                             >
                                                 <input
                                                     type="checkbox"
                                                     checked={selectedIds.includes(c.id)}
-                                                    disabled={c.status === 'published'}
+                                                    disabled={isPublished}
                                                     aria-label={`选择候选 ${c.title}`}
                                                     onClick={(e) => e.stopPropagation()}
                                                     onChange={(e) => {
@@ -758,20 +969,47 @@ export default function PrdImportReview({
                                                         </span>
                                                     </div>
                                                     <div className="prd-row-meta">
-                                                        <Badge tone={c.status === 'published' ? 'green' : c.status === 'pending' ? 'amber' : 'neutral'}>
-                                                            {c.status === 'published' ? '已发布' : c.status === 'ignored' ? '已忽略' : '待审核'}
-                                                        </Badge>
+                                                        {isPublished ? (
+                                                            <Badge tone="green">
+                                                                {c.published_req_code
+                                                                    ? `已发布 · ${c.published_req_code}${c.published_version_no ? ` v${c.published_version_no}` : ''}`
+                                                                    : '已发布'}
+                                                            </Badge>
+                                                        ) : isBlocked ? (
+                                                            <Badge tone="red">正文缺失</Badge>
+                                                        ) : isConflict ? (
+                                                            <Badge tone="amber">重名冲突</Badge>
+                                                        ) : readiness.readinessState === 'ready_with_pending' ? (
+                                                            <Badge tone="amber">含待确认</Badge>
+                                                        ) : c.status === 'ignored' ? (
+                                                            <Badge tone="neutral">已忽略</Badge>
+                                                        ) : (
+                                                            <Badge tone="green">可导入</Badge>
+                                                        )}
                                                         <Badge tone={c.implementation_status === 'implemented' ? 'green' : c.implementation_status === 'pending_confirmation' ? 'amber' : 'neutral'}>
                                                             {IMPL_LABELS[c.implementation_status]}
                                                         </Badge>
-                                                        {c.target_req_id && <span style={{ color: '#0369a1', fontWeight: 600 }}>将更新已有需求</span>}
-                                                        {!c.target_req_id && c.matched_requirement && c.status !== 'published' && (
+                                                        {c.target_req_id && !isPublished && (
+                                                            <span style={{ color: '#0369a1', fontWeight: 600 }}>将更新已有需求</span>
+                                                        )}
+                                                        {!c.target_req_id && c.matched_requirement && !isPublished && (
                                                             <span style={{ color: '#b45309', fontWeight: 600 }}>
                                                                 疑似已存在：{c.matched_requirement.req_code} (v{c.matched_requirement.latest_version_no || 0})
                                                             </span>
                                                         )}
                                                         {!!c.pending_items.length && <Badge tone="amber">待确认 {c.pending_items.length} 项</Badge>}
                                                     </div>
+                                                    {isBlocked && (
+                                                        <div className="prd-row-blocked-reason">
+                                                            {readiness.blockingReasons.join('；')}
+                                                            {c.source_path ? `（原文位置：${c.source_path}）` : ''}
+                                                        </div>
+                                                    )}
+                                                    {issueMsg && (
+                                                        <div className="prd-row-blocked-reason" data-testid={`candidate-issue-${c.id}`}>
+                                                            需重新确认：{issueMsg}
+                                                        </div>
+                                                    )}
                                                 </div>
                                                 <div className="prd-import-row-actions" onClick={(e) => e.stopPropagation()}>
                                                     <Button
@@ -923,6 +1161,45 @@ export default function PrdImportReview({
                         <div className="prd-import-drawer-body">
                             <ErrorBox error={error} onClose={() => setError('')} />
 
+                            {activeReadiness?.readinessState === 'blocked' && (
+                                <div className="prd-drawer-blocked-alert" data-testid="prd-drawer-blocked-alert">
+                                    <strong>
+                                        <AlertTriangle size={14} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
+                                        该候选存在阻断项，补齐保存后即可勾选纳入发布
+                                    </strong>
+                                    <div>原因：{activeReadiness.blockingReasons.join('；')}</div>
+                                    <div>原文位置：{activeCand.source_path || '未记录原文路径'}</div>
+                                </div>
+                            )}
+
+                            <details className="prd-drawer-source-ref" data-testid="prd-drawer-source-ref" open>
+                                <summary>
+                                    <BookOpen size={13} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
+                                    原文对照信息
+                                </summary>
+                                <div className="prd-drawer-source-ref-body">
+                                    <div>
+                                        <b>章节路径：</b>
+                                        {activeCand.source_path || '未记录原文路径'}
+                                    </div>
+                                    {matchedOutline ? (
+                                        <>
+                                            <div>
+                                                <b>对应原文章节：</b>H{matchedOutline.level} {matchedOutline.raw_title || matchedOutline.title}
+                                            </div>
+                                            {matchedOutline.preview && (
+                                                <div>
+                                                    <b>原文摘要：</b>
+                                                    {matchedOutline.preview}
+                                                </div>
+                                            )}
+                                        </>
+                                    ) : (
+                                        <div className="muted">暂未匹配到原文章节大纲摘要。</div>
+                                    )}
+                                </div>
+                            </details>
+
                             <div className="form-columns">
                                 <Field label="子功能名称"><input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
                                 <Field label="实现状态">
@@ -938,65 +1215,48 @@ export default function PrdImportReview({
                                 <Field label="子模块"><input value={editSub} onChange={(e) => setEditSub(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
                             </div>
                             <Field label="原文标题路径"><input value={editPath} onChange={(e) => setEditPath(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
-                            {activeCand.status !== 'published' && (
-                                <div className="prd-diff-box" style={{ marginBottom: 4, borderColor: activeCand.matched_requirement ? '#f59e0b' : '#cbd5e1', background: activeCand.matched_requirement ? '#fffbeb' : '#f8fafc' }}>
+                            {activeCand.status !== 'published' && Boolean(activeCand.matched_requirement || activeCand.target_req_id || editTargetReqId) && (
+                                <div
+                                    className="prd-diff-box"
+                                    data-testid="prd-drawer-target-box"
+                                    style={{
+                                        marginBottom: 4,
+                                        borderColor: activeCand.matched_requirement ? '#f59e0b' : '#cbd5e1',
+                                        background: activeCand.matched_requirement ? '#fffbeb' : '#f8fafc',
+                                    }}
+                                >
                                     {activeCand.matched_requirement && (
                                         <div style={{ marginBottom: 8 }}>
                                             <b style={{ color: '#92400e' }}>
-                                                检测到平台已存在同名需求：{activeCand.matched_requirement.req_code} · {activeCand.matched_requirement.title}（v{activeCand.matched_requirement.latest_version_no || 0}）
+                                                检测到重名冲突：{activeCand.matched_requirement.req_code} · {activeCand.matched_requirement.title}（当前 v{activeCand.matched_requirement.latest_version_no || 0}）
                                             </b>
                                             <div className="prd-inline-actions" style={{ marginTop: 6 }}>
                                                 <Button
                                                     type="button"
+                                                    kind="primary"
                                                     disabled={busy}
                                                     onClick={() => {
                                                         setEditTargetReqId(activeCand.matched_requirement!.id);
-                                                        setEditStatus('pending');
                                                     }}
                                                 >
-                                                    更新为已有需求的新版本
-                                                </Button>
-                                                <Button
-                                                    type="button"
-                                                    disabled={busy}
-                                                    onClick={() => {
-                                                        setEditTargetReqId('');
-                                                        setEditStatus('ignored');
-                                                    }}
-                                                >
-                                                    忽略跳过
-                                                </Button>
-                                                <Button
-                                                    type="button"
-                                                    disabled={busy}
-                                                    onClick={() => {
-                                                        setEditTargetReqId('');
-                                                        setEditStatus('pending');
-                                                    }}
-                                                >
-                                                    仍作为新需求入库
+                                                    推荐：更新为新版本（{activeCand.matched_requirement.req_code} v{activeCand.matched_requirement.latest_version_no || 0}）
                                                 </Button>
                                             </div>
+                                            <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>
+                                                确认更新目标并保存后可勾选纳入发布；也可直接修改上方「子功能名称」并选择「新建标准需求条目」作为新需求入库。
+                                            </p>
                                         </div>
                                     )}
-                                    <div className="form-columns">
-                                        <Field label="入库去向（新建或更新已有标准需求）">
-                                            <select value={editTargetReqId} onChange={(e) => setEditTargetReqId(e.target.value)}>
-                                                <option value="">新建标准需求条目</option>
-                                                {(batch.existing_requirements || []).map((er) => (
-                                                    <option key={er.id} value={er.id}>
-                                                        更新 {er.req_code} · {er.title} (v{er.latest_version_no || 0})
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        </Field>
-                                        <Field label="审核状态">
-                                            <select value={editStatus} onChange={(e) => setEditStatus(e.target.value as 'pending' | 'ignored')}>
-                                                <option value="pending">待发布</option>
-                                                <option value="ignored">忽略跳过</option>
-                                            </select>
-                                        </Field>
-                                    </div>
+                                    <Field label="入库去向（更新已有标准需求）">
+                                        <select value={editTargetReqId} onChange={(e) => setEditTargetReqId(e.target.value)}>
+                                            <option value="">新建标准需求条目</option>
+                                            {targetRequirementOptions.map((er) => (
+                                                <option key={er.id} value={er.id}>
+                                                    更新 {er.req_code} · {er.title} (v{er.latest_version_no || 0})
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </Field>
                                 </div>
                             )}
                             <Field label="待确认事项（每行一条）"><textarea rows={2} value={editPending} onChange={(e) => setEditPending(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
@@ -1031,7 +1291,7 @@ export default function PrdImportReview({
                                                 setError('当前候选存在未保存修改，请先点击「保存修改」后再发布，以免发布旧内容。');
                                                 return;
                                             }
-                                            void publishSelected([activeCand.id], true);
+                                            void publishSelected([activeCand.id]);
                                         }}
                                     >
                                         <CheckCircle2 size={14} />发布此条目

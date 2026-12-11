@@ -224,3 +224,15 @@
 .prd-filter-pill { border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
 .prd-filter-pill:hover { background: #e2e8f0; }
 .prd-filter-pill.active { border-color: #0284c7; background: #e0f2fe; color: #0369a1; font-weight: 600; }
+
+/* V1.2.3 Workflow simplification */
+.badge.red { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+.prd-import-summary-count { font-size: 12px; font-weight: 600; color: #0369a1; background: #f0f9ff; border: 1px solid #bae6fd; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+.prd-row.prd-row-issue { border-color: #ef4444; background: #fef2f2; box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.14); }
+.prd-row-blocked-reason { font-size: 12px; color: #b91c1c; margin-top: 2px; }
+.prd-drawer-source-ref { border: 1px solid #bae6fd; background: #f0f9ff; border-radius: 8px; padding: 10px 12px; font-size: 12px; color: #0c4a6e; }
+.prd-drawer-source-ref summary { cursor: pointer; font-weight: 600; color: #0369a1; }
+.prd-drawer-source-ref-body { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; color: #334155; }
+.prd-drawer-blocked-alert { border: 1px solid #fca5a5; background: #fef2f2; color: #991b1b; border-radius: 8px; padding: 10px 12px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.prd-version-conflict-banner { border: 1px solid #f59e0b; background: #fffbeb; color: #92400e; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; }
+.prd-version-conflict-banner strong { color: #78350f; }

@@ -926,7 +926,8 @@ describe('PRD V1.2.0 Frontend Enhancements (FE-1 ~ FE-5)', () => {
             await act(async () => {
                 selectAllPendingBtn.click();
             });
-            expect(container.textContent).toContain('确认发布所选 (2)');
+            expect(container.textContent).toContain('确认导入并发布');
+            expect(container.textContent).toContain('新建 2 · 更新 0 · 跳过 0');
 
             // Filter to 疑似重复 -> only c2 remains in candidate list
             const dupFilter = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('疑似重复'))!;

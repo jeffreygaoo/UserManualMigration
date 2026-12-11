@@ -1179,10 +1179,21 @@ describe('PRD AI Split & Completion frontend', () => {
             });
             await flush();
 
-            // Draft version shows AI 补写
+            // Published requirement opens read-only first with 有暂存草稿 badge and 编辑 button
+            expect(container.textContent).toContain('有暂存草稿');
+            const editBtn = Array.from(container.querySelectorAll('button')).find(
+                (b) => b.textContent?.trim() === '编辑',
+            ) as HTMLButtonElement;
+            expect(editBtn).toBeDefined();
+            await act(async () => {
+                editBtn.click();
+            });
+            await flush();
+
+            // Edit mode (auto-loaded draft) shows AI 补写
             expect(container.textContent).toContain('AI 补写');
 
-            // Switch to published version -> AI 补写 must disappear
+            // Switch to published version -> exits edit mode and AI 补写 must disappear
             const verSelect = container.querySelector('select[aria-label="切换版本"]') as HTMLSelectElement;
             await act(async () => {
                 setNativeValue(verSelect, 'rqv_pub');

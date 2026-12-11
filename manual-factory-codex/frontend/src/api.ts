@@ -68,6 +68,10 @@ const messages: Record<string, string> = {
     SLUG_CONFLICT: '文章地址已被使用，或属于其他文章的历史地址。请选择其他地址。',
     PRD_CANDIDATE_PUBLISHED: '该候选条目已发布，无法修改。',
     PRD_VERSION_IMMUTABLE: '已发布版本已锁定，不可直接修改，请先新建草稿版本。',
+    PRD_IMPORT_VALIDATION_FAILED: '所选候选存在关键正文缺失等阻断问题，请补齐后再确认导入。',
+    PRD_IMPORT_CONFLICT: '所选候选存在未确认的重名冲突，请在抽屉中确认更新目标或修改标题后再导入。',
+    PRD_IMPORT_TARGET_CHANGED: '更新目标标准需求已发生版本变更，请核对最新版本后重新确认导入。',
+    PRD_VERSION_CONFLICT: '编辑期间已有他人发布了新版本。你的当前输入已完整保留，请先查看最新已发布版本后再决定如何发布。',
     PRD_AI_SPLIT_STALE: '预览后候选正文块已发生变化，请重新生成拆分方案后再确认应用。',
     PRD_CODE_PREFIX_IMMUTABLE: '编号前缀创建后已锁定，不可修改。',
     PRD_PRODUCT_LINE_EXISTS: '产品线名称或编号前缀已存在，请更换后重试。',
@@ -80,7 +84,16 @@ const messages: Record<string, string> = {
     FEATURE_DISABLED: '当前部署未启用该功能。',
 };
 export class ApiError extends Error {
-    constructor(public code: string, public status: number, message: string) { super(messages[code] || message || '操作失败，请稍后重试。'); }
+    public details?: Record<string, unknown> | null;
+    constructor(
+        public code: string,
+        public status: number,
+        message: string,
+        details?: Record<string, unknown> | null,
+    ) {
+        super(messages[code] || message || '操作失败，请稍后重试。');
+        this.details = details ?? null;
+    }
 }
 export type DownloadProgress={loaded:number;total?:number};
 export class Api {
@@ -103,7 +116,12 @@ export class Api {
         if (!response.ok) {
             const data = await response.json().catch(() => null);
             if(response.status===401&&path!=='/me'&&!path.startsWith('/auth/'))window.dispatchEvent(new Event('session-expired'));
-            throw new ApiError(data?.error?.code || 'HTTP_ERROR', response.status, data?.error?.message || '请求失败');
+            throw new ApiError(
+                data?.error?.code || 'HTTP_ERROR',
+                response.status,
+                data?.error?.message || '请求失败',
+                data?.error?.details ?? null,
+            );
         }
         return response;
     }

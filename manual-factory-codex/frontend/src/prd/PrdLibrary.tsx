@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Archive, CheckCircle2, FilePlus2, FolderPlus, Layers, Search, Sparkles, Upload } from 'lucide-react';
-import { Api } from '../api';
+import { AlertTriangle, Archive, CheckCircle2, Eye, FilePlus2, Layers, Pencil, Save, Search, Sparkles, Upload, X } from 'lucide-react';
+import { Api, ApiError } from '../api';
 import type { Actor } from '../types';
 import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
@@ -17,6 +17,24 @@ import type {
 } from './types';
 import { EDIT_LABELS, EMPTY_RICH_DOC, IMPL_LABELS } from './types';
 
+type VersionConflictInfo = {
+    message: string;
+    latestVersionNo: number | null;
+    latestVersionId: string | null;
+    publishedBy: string | null;
+    publishedAt: string | null;
+};
+
+function pickDefaultViewVersion(d: PrdRequirementDetail): PrdRequirementVersion | undefined {
+    if (!d.versions.length) return undefined;
+    if (d.latest_version_id) {
+        const latestPub = d.versions.find((v) => v.id === d.latest_version_id);
+        if (latestPub) return latestPub;
+    }
+    const anyPub = d.versions.find((v) => v.status === 'published');
+    return anyPub || d.versions[0];
+}
+
 export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
     const canMaintain = actor.role === 'admin' || actor.role === 'editor';
     const [tab, setTab] = useState<'library' | 'import'>('library');
@@ -32,11 +50,19 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
     // Active requirement detail
     const [detail, setDetail] = useState<PrdRequirementDetail | null>(null);
     const [activeVerId, setActiveVerId] = useState('');
+    const [editing, setEditing] = useState(false);
+    const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+    const [editingBaseVersionNo, setEditingBaseVersionNo] = useState<number>(0);
+    const [editorSessionKey, setEditorSessionKey] = useState(0);
+    const [versionConflict, setVersionConflict] = useState<VersionConflictInfo | null>(null);
+    const [latestPreviewVer, setLatestPreviewVer] = useState<PrdRequirementVersion | null>(null);
     const [vTitle, setVTitle] = useState('');
     const [vMod, setVMod] = useState('');
     const [vSub, setVSub] = useState('');
     const [vImpl, setVImpl] = useState<ImplementationStatus>('implemented');
     const [vPending, setVPending] = useState('');
+    const [vApplicable, setVApplicable] = useState<string[]>([]);
+    const [vDeps, setVDeps] = useState<string[]>([]);
     const [vPre, setVPre] = useState<RichDoc>(EMPTY_RICH_DOC);
     const [vDesc, setVDesc] = useState<RichDoc>(EMPTY_RICH_DOC);
     const [vCons, setVCons] = useState<RichDoc>(EMPTY_RICH_DOC);
@@ -72,30 +98,61 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
         void reload();
     }, [api, selectedLine]);
 
-    async function openDetail(reqId: string) {
+    function syncFormFromVersion(ver: PrdRequirementVersion) {
+        setVTitle(ver.title);
+        setVMod(ver.module_name);
+        setVSub(ver.submodule_name);
+        setVImpl(ver.implementation_status);
+        setVPending((ver.pending_items || []).join('\n'));
+        setVApplicable(ver.applicable_versions || []);
+        setVDeps(ver.dependencies || []);
+        setVPre(ver.preconditions);
+        setVDesc(ver.description);
+        setVCons(ver.constraints);
+    }
+
+    async function openDetail(reqId: string, options?: { keepEditing?: boolean; preferredVerId?: string }) {
         setError('');
         try {
             const d = await api.get<PrdRequirementDetail>(`/prd/requirements/${reqId}`);
             setDetail(d);
-            if (d.versions.length) setActiveVerId(d.versions[0].id);
+            if (!options?.keepEditing) {
+                setEditing(false);
+                setEditingDraftId(null);
+                setVersionConflict(null);
+                setLatestPreviewVer(null);
+            }
+            const preferred = options?.preferredVerId
+                ? d.versions.find((v) => v.id === options.preferredVerId)
+                : undefined;
+            const defaultVer = preferred || pickDefaultViewVersion(d);
+            if (defaultVer) {
+                setActiveVerId(defaultVer.id);
+                if (!options?.keepEditing) {
+                    syncFormFromVersion(defaultVer);
+                }
+            }
+            return d;
         } catch (e) {
             setError((e as Error).message);
+            return null;
         }
     }
 
-    const activeVer: PrdRequirementVersion | undefined = detail?.versions.find((v) => v.id === activeVerId) || detail?.versions[0];
+    const activeVer: PrdRequirementVersion | undefined =
+        detail?.versions.find((v) => v.id === activeVerId) || (detail ? pickDefaultViewVersion(detail) : undefined);
+
+    const savedDraftVer: PrdRequirementVersion | undefined = detail?.versions.find((v) => v.status === 'draft');
+    const latestPublishedVer: PrdRequirementVersion | undefined = detail
+        ? (detail.latest_version_id
+              ? detail.versions.find((v) => v.id === detail.latest_version_id)
+              : undefined) || detail.versions.find((v) => v.status === 'published')
+        : undefined;
 
     useEffect(() => {
-        if (!activeVer) return;
-        setVTitle(activeVer.title);
-        setVMod(activeVer.module_name);
-        setVSub(activeVer.submodule_name);
-        setVImpl(activeVer.implementation_status);
-        setVPending((activeVer.pending_items || []).join('\n'));
-        setVPre(activeVer.preconditions);
-        setVDesc(activeVer.description);
-        setVCons(activeVer.constraints);
-    }, [activeVer?.id, activeVer?.updated_at]);
+        if (!activeVer || editing) return;
+        syncFormFromVersion(activeVer);
+    }, [activeVer?.id, activeVer?.updated_at, editing]);
 
     async function createRequirement(e: React.FormEvent) {
         e.preventDefault();
@@ -125,56 +182,145 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
         }
     }
 
-    async function startNewDraft() {
+    function enterEditMode() {
+        if (!detail || !canMaintain) return;
+        const sourceVer = savedDraftVer || latestPublishedVer || activeVer;
+        if (!sourceVer) return;
+        setError('');
+        setVersionConflict(null);
+        setLatestPreviewVer(null);
+        syncFormFromVersion(sourceVer);
+        setEditingDraftId(savedDraftVer ? savedDraftVer.id : null);
+        setEditingBaseVersionNo(detail.latest_version_no || 0);
+        setEditorSessionKey((k) => k + 1);
+        setEditing(true);
+        if (savedDraftVer) {
+            setNotice('已自动载入上次暂存草稿，可继续编辑并发布新版。');
+        }
+    }
+
+    function exitEditMode() {
+        setEditing(false);
+        setEditingDraftId(null);
+        setVersionConflict(null);
+        setLatestPreviewVer(null);
+        if (activeVer) {
+            syncFormFromVersion(activeVer);
+        }
+    }
+
+    function buildSavePayload() {
+        return {
+            expected_latest_version_no: editingBaseVersionNo,
+            draft_version_id: editingDraftId,
+            title: vTitle,
+            module_name: vMod,
+            submodule_name: vSub,
+            preconditions: vPre,
+            description: vDesc,
+            constraints: vCons,
+            applicable_versions: vApplicable,
+            dependencies: vDeps,
+            pending_items: vPending.split('\n').map((s) => s.trim()).filter(Boolean),
+            implementation_status: vImpl,
+        };
+    }
+
+    async function saveTempDraft() {
+        if (!detail || !editing) return;
+        setBusy(true);
+        setError('');
+        try {
+            const res = await api.send<
+                | PrdRequirementDetail
+                | { draft?: PrdRequirementVersion; requirement?: PrdRequirementDetail; id?: string }
+            >(`/prd/requirements/${detail.id}/draft`, 'PUT', buildSavePayload());
+            const returnedDetail =
+                res && 'versions' in res && Array.isArray(res.versions)
+                    ? (res as PrdRequirementDetail)
+                    : res && 'requirement' in res && res.requirement
+                      ? res.requirement
+                      : null;
+            const returnedDraftId =
+                res && 'draft' in res && res.draft?.id
+                    ? res.draft.id
+                    : returnedDetail?.versions.find((v) => v.status === 'draft')?.id ||
+                      (res && 'id' in res && typeof res.id === 'string' ? res.id : editingDraftId);
+            if (returnedDetail) {
+                setDetail(returnedDetail);
+            } else {
+                await openDetail(detail.id, { keepEditing: true });
+            }
+            if (returnedDraftId) setEditingDraftId(returnedDraftId);
+            setNotice('草稿已暂存，可随时退出后再次点击「编辑」继续处理。');
+            await reload();
+        } catch (e) {
+            setError((e as Error).message);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function saveAndPublishVersion() {
+        if (!detail || !editing) return;
+        setBusy(true);
+        setError('');
+        try {
+            const res = await api.send<PrdRequirementDetail>(
+                `/prd/requirements/${detail.id}/save-and-publish`,
+                'POST',
+                buildSavePayload(),
+            );
+            setEditing(false);
+            setEditingDraftId(null);
+            setVersionConflict(null);
+            setLatestPreviewVer(null);
+            const publishedDetail =
+                res && Array.isArray(res.versions) ? res : await openDetail(detail.id);
+            if (publishedDetail) {
+                setDetail(publishedDetail);
+                const latestPub = pickDefaultViewVersion(publishedDetail);
+                if (latestPub) {
+                    setActiveVerId(latestPub.id);
+                    syncFormFromVersion(latestPub);
+                }
+                setNotice(
+                    `版本 v${publishedDetail.latest_version_no} 已保存并正式发布（已锁定为只读）。`,
+                );
+            } else {
+                setNotice('新版本已保存并正式发布。');
+            }
+            await reload();
+        } catch (e) {
+            const err = e as Error & { code?: string; status?: number; details?: Record<string, unknown> | null };
+            const details = e instanceof ApiError ? e.details : err.details;
+            if (err.code === 'PRD_VERSION_CONFLICT' || err.status === 409) {
+                setVersionConflict({
+                    message: err.message,
+                    latestVersionNo:
+                        typeof details?.latest_version_no === 'number' ? details.latest_version_no : null,
+                    latestVersionId:
+                        typeof details?.latest_version_id === 'string' ? details.latest_version_id : null,
+                    publishedBy: typeof details?.published_by === 'string' ? details.published_by : null,
+                    publishedAt: typeof details?.published_at === 'string' ? details.published_at : null,
+                });
+            }
+            setError(err.message);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function inspectLatestPublishedVersion() {
         if (!detail) return;
         setBusy(true);
-        setError('');
         try {
-            const draft = await api.send<PrdRequirementVersion>(`/prd/requirements/${detail.id}/drafts`, 'POST', {});
-            setNotice(`已创建草稿版本 v${draft.version_no}。`);
-            await openDetail(detail.id);
-            setActiveVerId(draft.id);
-        } catch (e) {
-            setError((e as Error).message);
-        } finally {
-            setBusy(false);
-        }
-    }
-
-    async function saveDraft() {
-        if (!detail || !activeVer || activeVer.status !== 'draft') return;
-        setBusy(true);
-        setError('');
-        try {
-            await api.send(`/prd/requirements/${detail.id}/versions/${activeVer.id}`, 'PUT', {
-                title: vTitle,
-                module_name: vMod,
-                submodule_name: vSub,
-                implementation_status: vImpl,
-                pending_items: vPending.split('\n').map((s) => s.trim()).filter(Boolean),
-                preconditions: vPre,
-                description: vDesc,
-                constraints: vCons,
-            });
-            setNotice('草稿已保存。');
-            await openDetail(detail.id);
-            await reload();
-        } catch (e) {
-            setError((e as Error).message);
-        } finally {
-            setBusy(false);
-        }
-    }
-
-    async function publishVersion() {
-        if (!detail || !activeVer || activeVer.status !== 'draft') return;
-        setBusy(true);
-        setError('');
-        try {
-            await api.send(`/prd/requirements/${detail.id}/versions/${activeVer.id}/publish`, 'POST', {});
-            setNotice(`版本 v${activeVer.version_no} 已正式发布（已锁定不可直接修改）。`);
-            await openDetail(detail.id);
-            await reload();
+            const latest = await api.get<PrdRequirementDetail>(`/prd/requirements/${detail.id}`);
+            setDetail(latest);
+            const pubVer = pickDefaultViewVersion(latest);
+            if (pubVer) {
+                setLatestPreviewVer(pubVer);
+            }
         } catch (e) {
             setError((e as Error).message);
         } finally {
@@ -289,6 +435,52 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
 
                         {detail && activeVer && (
                             <div style={{ marginTop: 18, borderTop: '2px solid #e2e8f0', paddingTop: 14 }}>
+                                {versionConflict && (
+                                    <div className="prd-version-conflict-banner" data-testid="prd-version-conflict-banner" role="alert">
+                                        <div>
+                                            <strong>
+                                                <AlertTriangle size={14} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
+                                                版本冲突
+                                                {versionConflict.latestVersionNo !== null
+                                                    ? `（当前已发布至 v${versionConflict.latestVersionNo}）`
+                                                    : ''}
+                                            </strong>
+                                            <div>
+                                                {versionConflict.message}
+                                                {versionConflict.publishedBy ? `（发布人：${versionConflict.publishedBy}）` : ''}
+                                            </div>
+                                        </div>
+                                        <div className="prd-inline-actions">
+                                            <Button
+                                                type="button"
+                                                disabled={busy}
+                                                onClick={() => void inspectLatestPublishedVersion()}
+                                            >
+                                                <Eye size={14} />查看最新已发布版本
+                                            </Button>
+                                            {versionConflict.latestVersionNo !== null && (
+                                                <Button
+                                                    type="button"
+                                                    kind="primary"
+                                                    disabled={busy}
+                                                    onClick={() => {
+                                                        const latestNo = versionConflict.latestVersionNo;
+                                                        if (latestNo === null) return;
+                                                        setEditingBaseVersionNo(latestNo);
+                                                        setVersionConflict(null);
+                                                        setError('');
+                                                        setNotice(
+                                                            `已将发布基线更新为 v${latestNo}，核对后可点击「保存并发布新版（v${latestNo + 1}）」。`,
+                                                        );
+                                                    }}
+                                                >
+                                                    以 v{versionConflict.latestVersionNo} 为基线继续发布
+                                                </Button>
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
+
                                 <div className="prd-inline-actions" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
                                     <div>
                                         <h3 style={{ margin: 0 }}>{detail.req_code} · {detail.title}</h3>
@@ -297,19 +489,60 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                         </small>
                                     </div>
                                     <div className="prd-inline-actions">
-                                        <select value={activeVer.id} onChange={(e) => setActiveVerId(e.target.value)} aria-label="切换版本">
+                                        <select
+                                            value={activeVer.id}
+                                            onChange={(e) => {
+                                                const nextId = e.target.value;
+                                                setActiveVerId(nextId);
+                                                setEditing(false);
+                                                setEditingDraftId(null);
+                                                setVersionConflict(null);
+                                                setShowAiComplete(false);
+                                            }}
+                                            aria-label="切换版本"
+                                        >
                                             {detail.versions.map((v) => (
-                                                <option key={v.id} value={v.id}>v{v.version_no} ({v.status === 'published' ? '已发布·只读' : '草稿'})</option>
+                                                <option key={v.id} value={v.id}>
+                                                    v{v.version_no} ({v.status === 'published' ? '已发布·只读' : '暂存草稿'})
+                                                </option>
                                             ))}
                                         </select>
-                                        {canMaintain && activeVer.status === 'published' && (
-                                            <Button disabled={busy} onClick={() => void startNewDraft()}><FolderPlus size={14} />新建草稿版本</Button>
-                                        )}
-                                        {canMaintain && activeVer.status === 'draft' && (
+                                        {canMaintain && !editing && detail.edit_status !== 'archived' && (
                                             <>
-                                                <Button type="button" disabled={busy} onClick={() => setShowAiComplete(true)}><Sparkles size={14} />AI 补写</Button>
-                                                <Button disabled={busy} onClick={() => void saveDraft()}>保存草稿</Button>
-                                                <Button kind="primary" disabled={busy} onClick={() => void publishVersion()}><CheckCircle2 size={14} />发布版本</Button>
+                                                {savedDraftVer && (
+                                                    <Badge tone="amber" data-testid="prd-has-draft-badge">
+                                                        有暂存草稿
+                                                    </Badge>
+                                                )}
+                                                <Button
+                                                    type="button"
+                                                    kind="primary"
+                                                    disabled={busy}
+                                                    onClick={enterEditMode}
+                                                >
+                                                    <Pencil size={14} />编辑
+                                                </Button>
+                                            </>
+                                        )}
+                                        {canMaintain && editing && (
+                                            <>
+                                                <Button type="button" disabled={busy} onClick={() => setShowAiComplete(true)}>
+                                                    <Sparkles size={14} />AI 补写
+                                                </Button>
+                                                <Button type="button" disabled={busy} onClick={() => void saveTempDraft()}>
+                                                    <Save size={14} />暂存草稿
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    kind="primary"
+                                                    disabled={busy}
+                                                    onClick={() => void saveAndPublishVersion()}
+                                                >
+                                                    <CheckCircle2 size={14} />保存并发布新版（v{editingBaseVersionNo + 1}）
+                                                </Button>
+                                                <Button type="button" disabled={busy} onClick={exitEditMode}>
+                                                    <X size={14} />退出编辑
+                                                </Button>
                                             </>
                                         )}
                                         {canMaintain && detail.edit_status !== 'archived' && (
@@ -319,9 +552,9 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                 </div>
 
                                 <div className="form-columns">
-                                    <Field label="子功能名称"><input value={vTitle} onChange={(e) => setVTitle(e.target.value)} disabled={!canMaintain || activeVer.status !== 'draft'} /></Field>
+                                    <Field label="子功能名称"><input value={vTitle} onChange={(e) => setVTitle(e.target.value)} disabled={!canMaintain || !editing} /></Field>
                                     <Field label="实现状态">
-                                        <select value={vImpl} onChange={(e) => setVImpl(e.target.value as ImplementationStatus)} disabled={!canMaintain || activeVer.status !== 'draft'}>
+                                        <select value={vImpl} onChange={(e) => setVImpl(e.target.value as ImplementationStatus)} disabled={!canMaintain || !editing}>
                                             <option value="implemented">已实现</option>
                                             <option value="pending_confirmation">待确认</option>
                                             <option value="not_developed">未开发</option>
@@ -329,25 +562,61 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                     </Field>
                                 </div>
                                 <div className="form-columns">
-                                    <Field label="模块"><input value={vMod} onChange={(e) => setVMod(e.target.value)} disabled={!canMaintain || activeVer.status !== 'draft'} /></Field>
-                                    <Field label="子模块"><input value={vSub} onChange={(e) => setVSub(e.target.value)} disabled={!canMaintain || activeVer.status !== 'draft'} /></Field>
+                                    <Field label="模块"><input value={vMod} onChange={(e) => setVMod(e.target.value)} disabled={!canMaintain || !editing} /></Field>
+                                    <Field label="子模块"><input value={vSub} onChange={(e) => setVSub(e.target.value)} disabled={!canMaintain || !editing} /></Field>
                                 </div>
                                 <Field label="待确认事项（每行一条）">
-                                    <textarea rows={2} value={vPending} onChange={(e) => setVPending(e.target.value)} disabled={!canMaintain || activeVer.status !== 'draft'} />
+                                    <textarea rows={2} value={vPending} onChange={(e) => setVPending(e.target.value)} disabled={!canMaintain || !editing} />
                                 </Field>
                                 <Field label="前提条件">
-                                    <PrdRichEditor key={`${activeVer.id}-pre`} identity={`${activeVer.id}-pre`} value={vPre} onChange={setVPre} editable={canMaintain && activeVer.status === 'draft'} uploadScope={{ kind: 'standard', id: detail.id }} label="前提条件" />
+                                    <PrdRichEditor key={`${activeVer.id}-${editing ? `edit-${editorSessionKey}` : 'view'}-pre`} identity={`${activeVer.id}-pre`} value={vPre} onChange={setVPre} editable={canMaintain && editing} uploadScope={{ kind: 'standard', id: detail.id }} label="前提条件" />
                                 </Field>
                                 <Field label="需求说明">
-                                    <PrdRichEditor key={`${activeVer.id}-desc`} identity={`${activeVer.id}-desc`} value={vDesc} onChange={setVDesc} editable={canMaintain && activeVer.status === 'draft'} uploadScope={{ kind: 'standard', id: detail.id }} label="需求说明" />
+                                    <PrdRichEditor key={`${activeVer.id}-${editing ? `edit-${editorSessionKey}` : 'view'}-desc`} identity={`${activeVer.id}-desc`} value={vDesc} onChange={setVDesc} editable={canMaintain && editing} uploadScope={{ kind: 'standard', id: detail.id }} label="需求说明" />
                                 </Field>
                                 <Field label="约束及异常管理">
-                                    <PrdRichEditor key={`${activeVer.id}-cons`} identity={`${activeVer.id}-cons`} value={vCons} onChange={setVCons} editable={canMaintain && activeVer.status === 'draft'} uploadScope={{ kind: 'standard', id: detail.id }} label="约束及异常管理" />
+                                    <PrdRichEditor key={`${activeVer.id}-${editing ? `edit-${editorSessionKey}` : 'view'}-cons`} identity={`${activeVer.id}-cons`} value={vCons} onChange={setVCons} editable={canMaintain && editing} uploadScope={{ kind: 'standard', id: detail.id }} label="约束及异常管理" />
                                 </Field>
                             </div>
                         )}
                     </div>
                 </div>
+            )}
+
+            {latestPreviewVer && detail && (
+                <Modal
+                    title={`最新已发布版本：${detail.req_code} v${latestPreviewVer.version_no}（只读对照）`}
+                    onClose={() => setLatestPreviewVer(null)}
+                >
+                    <div data-testid="prd-latest-version-modal">
+                        <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>
+                            以下为服务器当前最新已发布版本内容；关闭此窗口后，你的当前表单输入仍完整保留。
+                        </p>
+                        <div className="form-columns">
+                            <Field label="子功能名称"><input value={latestPreviewVer.title} disabled /></Field>
+                            <Field label="实现状态"><input value={IMPL_LABELS[latestPreviewVer.implementation_status]} disabled /></Field>
+                        </div>
+                        <div className="form-columns">
+                            <Field label="模块"><input value={latestPreviewVer.module_name} disabled /></Field>
+                            <Field label="子模块"><input value={latestPreviewVer.submodule_name} disabled /></Field>
+                        </div>
+                        <Field label="待确认事项">
+                            <textarea rows={2} value={(latestPreviewVer.pending_items || []).join('\n')} disabled />
+                        </Field>
+                        <Field label="前提条件">
+                            <PrdRichEditor identity={`preview-${latestPreviewVer.id}-pre`} value={latestPreviewVer.preconditions} onChange={() => {}} editable={false} label="前提条件" />
+                        </Field>
+                        <Field label="需求说明">
+                            <PrdRichEditor identity={`preview-${latestPreviewVer.id}-desc`} value={latestPreviewVer.description} onChange={() => {}} editable={false} label="需求说明" />
+                        </Field>
+                        <Field label="约束及异常管理">
+                            <PrdRichEditor identity={`preview-${latestPreviewVer.id}-cons`} value={latestPreviewVer.constraints} onChange={() => {}} editable={false} label="约束及异常管理" />
+                        </Field>
+                        <div className="form-footer">
+                            <Button type="button" onClick={() => setLatestPreviewVer(null)}>关闭并返回继续编辑</Button>
+                        </div>
+                    </div>
+                </Modal>
             )}
 
             {showCreate && (
@@ -383,11 +652,11 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                 </Modal>
             )}
 
-            {showAiComplete && canMaintain && detail && activeVer && activeVer.status === 'draft' && (
+            {showAiComplete && canMaintain && detail && activeVer && editing && (
                 <PrdAiCompleteDrawer
                     api={api}
                     scopeKind="standard_draft"
-                    scopeId={activeVer.id}
+                    scopeId={editingDraftId || activeVer.id}
                     requirementId={detail.id}
                     targetTitle={vTitle || activeVer.title}
                     draftOverrides={{
@@ -404,7 +673,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                         if (payload.pendingItems.length) {
                             setVPending((prev) => mergePendingLines(prev, payload.pendingItems));
                         }
-                        setNotice('已将 AI 补写建议写入草稿编辑器，请核对后点击「保存草稿」。');
+                        setNotice('已将 AI 补写建议写入编辑器，请核对后点击「保存并发布新版」或「暂存草稿」。');
                     }}
                 />
             )}
