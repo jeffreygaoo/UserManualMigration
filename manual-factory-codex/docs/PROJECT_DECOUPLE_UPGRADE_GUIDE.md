@@ -98,9 +98,15 @@ python -m manual_factory.launcher --host 127.0.0.1 --port 8000
 2. 此时所有写接口被拒绝，用户仍可浏览项目、查看正文和下载历史交付物。
 
 ### 5.2 完整版本回退步骤
-1. 停止 V1.2.1 服务（API 与 Worker）。
-2. **归档保留新版数据**：将当前 `MF_STORAGE/factory.sqlite3` 重命名归档（例如 `factory.sqlite3.v121-rolled-back-<timestamp>`），妥善留存升级窗口内可能新增的数据，以便后续核对恢复。
-3. **恢复升级前数据库**：将自动热备 `MF_STORAGE/before-project-decouple-schema-<uuid>.sqlite3`（或升级前手工冷备的 `factory.sqlite3`）复制恢复为 `MF_STORAGE/factory.sqlite3`（同时清理残留的 `-wal` / `-shm` 文件）。
+1. 停止 V1.2.1 服务（API 与 Worker），确认无进程占用 `factory.sqlite3`。
+2. **安全归档新版数据（防止 WAL 丢失）**：
+   - 切勿在未落盘 WAL 的情况下直接重命名 `factory.sqlite3` 并删除 `-wal`/`-shm`（异常停机后已提交但尚未 checkpoint 的记录仍存于 `-wal` 中）。
+   - **推荐方式**：使用 SQLite Online Backup API 将当前库（自动合并 `-wal`）完整归档为独立只读副本，或先执行 `PRAGMA wal_checkpoint(TRUNCATE);` 并确认返回 `busy=0` 后，再连同主库一起归档：
+     ```powershell
+     python -c "import sqlite3; from pathlib import Path; src=sqlite3.connect(r'<MF_STORAGE>\factory.sqlite3'); dst=sqlite3.connect(r'<MF_STORAGE>\factory.sqlite3.v121-rolled-back-archive'); src.backup(dst); dst.close(); src.close(); print('Archived OK')"
+     ```
+   - 如发生异常停机且无法执行上述命令，请将 `factory.sqlite3`、`factory.sqlite3-wal`、`factory.sqlite3-shm` **三文件成套复制**至归档目录，再继续下一步。
+3. **恢复升级前数据库**：清理当前 `MF_STORAGE` 下的 `factory.sqlite3` 及残留的 `factory.sqlite3-wal` / `factory.sqlite3-shm`，然后将自动热备 `MF_STORAGE/before-project-decouple-schema-<uuid>.sqlite3`（或升级前手工冷备的 `factory.sqlite3`）复制恢复为 `MF_STORAGE/factory.sqlite3`。
 4. 切回上一版本代码/镜像并启动服务。
 5. 验证旧版首页登录、历史项目列表与交付物下载恢复正常。
 
@@ -111,3 +117,4 @@ python -m manual_factory.launcher --host 127.0.0.1 --port 8000
 | 日期 | 版本 | 变更内容 | 维护人 |
 | --- | --- | --- | --- |
 | 2026-12-11 | V1.2.1 (Schema 6) | 初版固化：记录 Schema 5→6 自动热备与 `manual_workspaces` 回填机制、双写兼容策略、升级/验收步骤及完整回退预案。 | 多 Agent 编排团队 |
+| 2026-12-11 | V1.2.1 (Schema 6) | 补充 §5.2 回退归档的 SQLite Backup API / WAL checkpoint 安全步骤及异常停机三文件成套留存要求（独立 QA 演练反馈）。 | 多 Agent 编排团队 |

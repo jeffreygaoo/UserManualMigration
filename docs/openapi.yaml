@@ -37,13 +37,17 @@ paths:
             default: all
       responses:
         '200':
-          description: 项目列表
+          description: 项目列表（view=legacy 返回 LegacyProjectSummary[]；view=unified 返回 UnifiedProjectSummary[]）
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/UnifiedProjectSummary'
+                oneOf:
+                  - type: array
+                    items:
+                      $ref: '#/components/schemas/LegacyProjectSummary'
+                  - type: array
+                    items:
+                      $ref: '#/components/schemas/UnifiedProjectSummary'
         '401':
           $ref: '#/components/responses/ErrorResponse'
         '422':
@@ -77,6 +81,8 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '422':
           $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
 
   /projects/{project_id}/overview:
     get:
@@ -92,6 +98,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UnifiedProjectOverview'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
         '401':
           $ref: '#/components/responses/ErrorResponse'
         '403':
@@ -133,6 +141,8 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '422':
           $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
 
   /projects/{project_id}/workspaces/manual:
     post:
@@ -165,6 +175,8 @@ paths:
         '409':
           $ref: '#/components/responses/ErrorResponse'
         '422':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
           $ref: '#/components/responses/ErrorResponse'
 
   /projects/{project_id}/workspaces/prd:
@@ -199,13 +211,16 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '422':
           $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
 
 components:
   securitySchemes:
     cookieAuth:
       type: apiKey
       in: cookie
-      name: mf_session
+      name: manual_factory_session
+      description: 浏览器端 HttpOnly Session Cookie；所有写请求须满足同源校验并附带请求头 `X-Requested-With: ManualFactory`
     bearerAuth:
       type: http
       scheme: bearer
@@ -242,6 +257,8 @@ components:
             - PROJECT_ARCHIVED
             - PROJECT_KIND_UNSUPPORTED
             - WORKSPACE_ALREADY_ENABLED
+            - COMPAT_READONLY
+            - MAINTENANCE
         message:
           type: string
 
@@ -251,6 +268,41 @@ components:
       properties:
         error:
           $ref: '#/components/schemas/ErrorDetail'
+
+    LegacyProjectSummary:
+      type: object
+      description: 兼容旧版 view=legacy 的项目列表项（含 config，无 workspaces 字段）
+      required: [id, owner, creator_name, name, customer, platform_name, status, project_kind, baseline_id, config, edit_version, can_write, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        owner:
+          type: string
+        creator_name:
+          type: string
+        name:
+          type: string
+        customer:
+          type: string
+        platform_name:
+          type: string
+        status:
+          type: string
+          enum: [draft, archived]
+        project_kind:
+          type: string
+        baseline_id:
+          type: [string, 'null']
+        config:
+          type: object
+        edit_version:
+          type: integer
+        can_write:
+          type: boolean
+        created_at:
+          type: string
+        updated_at:
+          type: string
 
     ManualWorkspaceSummary:
       type: object
