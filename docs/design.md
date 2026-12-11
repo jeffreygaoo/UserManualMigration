@@ -1,145 +1,61 @@
-# V1.2.1 项目容器解耦（零破坏兼容升级）技术设计方案
+# V1.2.2 「Word 导入与审核」体验升级（Backlog #8–#9）技术设计方案
 
-> 对应 Backlog：`BACKLOG.md` 第 1 项「项目容器解耦（高优先级）」  
-> 核心红线：**严格保障向后兼容与平滑升级，绝不影响正在运行的 V1.0.0 / V1.1.0 / V1.2.0 线上数据、接口与回退能力**  
-> 基线分支：`codex/prd-ai-split-complete`（`5affa74`）  
+> 范围：覆盖 `BACKLOG.md` 剩余未解决的 **#8** 与 **#9** 项（#1–#7 均已实现并验收通过）  
+> 影响范围：纯前端改造（`manual-factory-codex/frontend/src/prd/PrdImportReview.tsx`、`prd.css` 及前端单测），**无后端 API 或数据库 Schema 变更**  
+> 基线分支：`codex/prd-ai-split-complete`（`4191b6b`）  
 > 状态：待确认（阶段一方案设计）
 
 ---
 
-## 一、背景与设计原则
+## 一、待解决问题分析
 
-### 1.1 当前耦合痛点
-1. `projects` 表通过 `project_kind`（`standard` / `material` / `prd`）和 `CHECK` 约束将项目容器与文档类型强绑定，导致：
-   - 独立创建的需规项目（`project_kind='prd'`）无法后续补绑 Docusaurus 手册基线；
-   - 侧边栏被迫拆分「项目手册」「项目需求规格」两个入口，同一客户项目难以自然共享手册与需规的元数据与成员授权；
-   - 「用户管理 → 项目成员维护」与项目删除/归档逻辑对 `prd` / 容器项目支持不一致。
+### Backlog #8：工具栏排版与排队空态细节优化（中优先级）
+1. **标签折行与按钮掉行**：常规屏幕宽度下，「产品线」「导入规则」标签文字出现折行；批次下拉框与「下载原件」「重试解析」被挤压折成三行。
+2. **排队/解析中误显空态**：批次处于 `queued` 或 `running` 状态时，右侧仍显示「当前筛选条件下没有候选需求」，造成用户误以为解析无结果。
+3. **双栏空态卡片不齐**：左右两栏卡片在无内容或排队状态下高度不一、底部不齐平。
 
-### 1.2 零破坏兼容升级三大原则（Expand & Dual-Write）
-1. **数据库只增不删、双写兼容（Expand-Only + Dual-Write）**：
-   - 新增独立工作区表 `manual_workspaces(project_id, baseline_id, config, edit_version, created_at, updated_at)`，与现有 `prd_projects(project_id, ...)` 并列作为项目下的按需文档工作区。
-   - **绝不删除或重命名 `projects` 现有任何列**（`baseline_id`、`config`、`edit_version`、`project_kind` 全部保留），并在开启/更新用户手册工作区时保持 `manual_workspaces` 与 `projects` 事务内双写一致，确保所有既有手册编译、导出、Git 推送、源删除保护、AI 写作与历史交付逻辑零改动兼容。
-   - 首次从 Schema 2/3/4/5 升级至 **Schema 6** 时，自动生成 `before-project-decouple-schema-<uuid>.sqlite3` 完整热备；支持幂等重启；`SCHEMA_TOO_NEW` 护栏确保旧版镜像不会误读写新库；`MF_COMPAT_READONLY=1` 只读回退模式保持可用。
-2. **API 100% 向后兼容**：
-   - 所有既有接口路径、入参、出参及错误码保持不变（`GET/POST /api/v1/projects`、`GET/POST /api/v1/prd/projects`、`/exports`、`/deliveries`、`/members`、`/archive` 等老客户端与测试脚本无需修改即可继续运行）。
-   - 通过新增可选查询参数（`GET /api/v1/projects?view=unified`）与新增工作区挂载接口（`POST /api/v1/projects/{id}/workspaces/manual`、`POST /api/v1/projects/{id}/workspaces/prd`、`GET /api/v1/projects/{id}/overview`、`PUT /api/v1/projects/{id}/metadata`）实现统一容器编排。
-3. **线上灰度与回退无损**：
-   - 历史 `standard` 项目升级后自动回填 `manual_workspaces`，所有既有 `overrides` / `revisions` / `jobs` / `artifacts` / `memberships` 原封不动；
-   - 历史 `prd` 项目保留 `prd_projects` / `prd_project_items` / `prd_deliveries`，并可随时按需补开「用户手册」工作区；
-   - 历史 `material` 项目完全不受影响（`MF_ENABLE_MATERIAL` 行为不变）。
+### Backlog #9：候选编辑交互升级——全高列表 + 右侧抽屉按需编辑（高优先级）
+1. **视野被压扁**：当前右侧采用「上方矮列表（max-height: 220px）+ 下方常驻大表单」上下堆叠，单屏仅可见 2–3 条候选，存在多层嵌套滚动，列表滚动后与下方表单脱节。
+2. **审校效率低**：批量审核 30–80 条候选时，绝大多数条目无需编辑即可勾选发布，但常驻大表单占据了 70% 纵深；对需要微调的条目，缺乏「上一条 / 下一条」「保存并下一条」连续审校能力。
 
 ---
 
-## 二、数据库结构与迁移设计（Schema 5 → 6）
+## 二、前端技术方案
 
-### 2.1 新增 `manual_workspaces` 表
-```sql
-CREATE TABLE IF NOT EXISTS manual_workspaces(
-    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
-    baseline_id TEXT NOT NULL REFERENCES baselines(id),
-    config TEXT NOT NULL,
-    edit_version INTEGER NOT NULL DEFAULT 1 CHECK(edit_version > 0),
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS manual_workspaces_baseline ON manual_workspaces(baseline_id);
-```
+### 2.1 工具栏两行分组与防折行（Backlog #8）
+- 将 `.prd-import-toolbar` 重构为清晰的两行分组布局（`.prd-import-toolbar-rows`）：
+  - **第一行（上传新文档）**：`产品线` 下拉 + `导入规则` 下拉 + `上传本地 DOCX` 主按钮 + `下载标准导入模板` 按钮；
+  - **第二行（当前批次）**：`当前批次` 标签 + 批次 `<select>`（`flex: 1; min-width: 240px` 撑满）+ 同行右对齐 `下载原件` + `重试解析`（仅 `failed`/`partial` 显示）。
+- 所有 `.prd-toolbar-field > span` 与行内按钮添加 `white-space: nowrap; flex-shrink: 0;` 彻底杜绝中文标签折行。
 
-### 2.2 放宽 `projects` 表 `CHECK` 约束（保留全部既有列）
-```sql
-CREATE TABLE projects_v6(
- id TEXT PRIMARY KEY, owner TEXT NOT NULL, baseline_id TEXT REFERENCES baselines(id),
- name TEXT NOT NULL, customer TEXT NOT NULL, platform_name TEXT NOT NULL,
- status TEXT NOT NULL DEFAULT 'draft', config TEXT NOT NULL,
- edit_version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- project_kind TEXT NOT NULL DEFAULT 'standard' CHECK(project_kind IN ('standard','material','prd','container')),
- CHECK(project_kind!='material' OR baseline_id IS NULL)
-);
-```
-> **兼容性说明**：
-> - 既有 `standard` 行（`baseline_id IS NOT NULL`）和 `prd` 行（`baseline_id IS NULL`）均 100% 满足 `projects_v6` 约束，无需改写历史 `project_kind` 值；
-> - 允许 `prd` 或 `container` 项目后续开启「用户手册」工作区时，同步写入 `manual_workspaces` 并双写 `projects.baseline_id`、`projects.config`、`projects.edit_version`；
-> - `material` 项目仍严格保持 `baseline_id IS NULL`，不影响素材项目隔离。
+### 2.2 排队/解析中加载态与双栏等高（Backlog #8）
+- 当 `batch.state === 'queued' || batch.state === 'running'` 时：
+  - 右侧候选区直接展示明确的加载态卡片（含 `<Busy text={batch.state === 'queued' ? '正在排队等待后台解析，请稍候…' : '正在解析 Word 文档与提取候选需求，请稍候…'} />` 及自动轮询提示），**不再显示**「当前筛选条件下没有候选需求」。
+- `.prd-import-grid` 使用 `align-items: stretch; min-height: 560px;`，确保左右两栏卡片在空态、排队态和常规态下底部自然齐平。
 
-### 2.3 Schema 5 → 6 幂等迁移步骤
-1. 若 `current_schema < 6` 且存在 `projects` 表：在 `storage` 目录生成 `before-project-decouple-schema-<uuid>.sqlite3` 完整热备。
-2. 事务内（`PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE`）：
-   - 若 `projects` 的 DDL 尚未包含 `'container'`，执行 `projects_v6` 平滑重建并完整拷贝全部行。
-   - 执行 `CREATE TABLE IF NOT EXISTS manual_workspaces(...)` 及索引。
-   - **自动回填**：将所有 `projects` 中 `baseline_id IS NOT NULL AND status != 'deleted'`（含归档项目）的行幂等回填至 `manual_workspaces`（`INSERT OR IGNORE`）。
-   - 执行 `PRAGMA foreign_key_check` 校验外键完整性。
-   - 写入 `INSERT OR IGNORE INTO schema_version VALUES(6)`。
-3. 同步更新 `database.py`（`SCHEMA_VERSION = 6`）与 `deployment.py` 支持 Schema 6。
+### 2.3 全高紧凑候选列表 + 右侧宽抽屉按需编辑（Backlog #9）
+1. **默认双栏视图（无下方常驻大表单）**：
+   - **左栏（320px）**：Word 原文章节预览（全高滚动，选中或编辑右侧候选行时继续联动高亮并滚动定位）。
+   - **右栏（1fr 全高）**：紧凑候选需求列表（移除 `max-height: 220px` 限制，单屏可见 10–15 条），每行包含：
+     - 复选框（pending 可勾选）
+     - 标题 + 模块/子模块路径副标
+     - 状态徽标（待审核/已发布/已忽略、实现状态、待确认事项数、疑似重复提示）
+     - 行内快捷操作按钮：**`编辑`**（打开右侧编辑抽屉）、**`AI 拆分`**（pending 且正文块数 >= 2 可用，保留未保存草稿保护）、**`忽略` / `恢复待审`**（pending ↔ ignored 一键切换，无需进抽屉）。
+2. **右侧宽抽屉按需编辑（`drawerOpen: boolean`）**：
+   - 点击某行「编辑」后，从右侧滑出宽抽屉（`width: clamp(640px, 60vw, 960px)`，支持 `Esc` 或遮罩点击关闭，关闭前若 `hasUnsavedChanges` 则弹出确认提示防误丢草稿）。
+   - **抽屉吸顶头部**：
+     - 展示当前条目序号与标题（如 `第 3 / 18 条 · 图形化桌面`）与状态徽标；
+     - 提供 **「上一条」**、**「下一条」** 快捷切换（切换前如有未保存修改则提示保存或放弃）；
+     - 提供 **「AI 补写」**、**「AI 智能拆分」**、**「保存修改」**、**「保存并下一条」** 按钮（`保存并下一条` 成功落库后自动定位并加载下一条候选，连续审校零中断）。
+   - **抽屉主体**：完整属性字段（标题、模块、子模块、来源路径、实现状态、更新目标需求、处理状态、待确认事项）、手工拆分条、以及三节 `PrdRichEditor`（前提条件 / 需求说明 / 约束及异常管理），并保留 `PrdRichEditor` 的 `key`/切换保护与 `PrdAiCompleteDrawer` / `PrdAiSplitModal` 联动。
 
 ---
 
-## 三、后端技术方案（`manual-factory-codex/manual_factory/`）
+## 三、兼容既有测试与新增回归测试
 
-### 3.1 项目容器与工作区权限解耦（`service.py`, `prd_library.py`）
-- **统一项目可见性与写权限**：
-  - `service._project(con, project_id, actor, write=False, allow_material=False, allow_prd=False, allow_container=False)`：
-    - 当 `allow_container=True`（或 `allow_any=True`）时允许 `standard`/`prd`/`container`；
-    - 凡是**需要手册基线的操作**（如文档树、编辑覆盖、Docusaurus/Word 手册导出），判断依据升级为：**`projects.baseline_id IS NOT NULL`（或存在 `manual_workspaces` 记录）且 `project_kind != 'material'`**，而不再僵硬要求 `project_kind == 'standard'`！因此，原 `prd` 或 `container` 项目在开启「用户手册」工作区后，立刻自动获得全部标准手册编辑与交付能力！
-  - `service.project(actor, project_id)`、`archive_project`、`rename_project`、`members` / `add_member` / `remove_member`、`ProjectDeletion` 全部支持 `standard`/`prd`/`container` 项目（`ProjectDeletion.plan` 同时检查 `prd_deliveries` 是否有 `queued`/`running` 任务，删除时同步清理 `manual_workspaces` 与 `prd_*` 关联状态）。
-  - `source_deletion.py` 校验基线引用时同时检查 `projects.baseline_id` 与 `manual_workspaces.baseline_id`。
-- **双写一致性**：
-  - `create_project`（绑定基线时）和新增 `enable_manual_workspace` 在单事务内同时写入 `manual_workspaces` 与 `projects(baseline_id, config, edit_version)`；
-  - 现有手册操作修改 `projects.config` / `projects.edit_version` 时，同步更新 `manual_workspaces(config, edit_version, updated_at)`（封装辅助函数 `_sync_manual_workspace(con, project_id)`）。
-
-### 3.2 新增与扩展 API（完整协议见 `docs/openapi.yaml`）
-| 方法 | 路径 | 兼容性与用途 |
-| --- | --- | --- |
-| `GET` | `/api/v1/projects` | **向后兼容**：默认保持原行为（返回有手册基线的项目）；新增 `view=unified`（返回所有可访问的 `standard`/`prd`/`container` 项目，每项附带 `workspaces: { manual, prd }` 状态汇总）及可选 `workspace_filter=all|manual|prd`。 |
-| `POST` | `/api/v1/projects/container` | 新增：创建统一客户项目容器（`name`, `customer`, `platform_name`），可选同时开启用户手册（传 `baseline_id`）和/或开启需求规格（`enable_prd=true`, `document_title`, `requirement_ids`），一步到位。 |
-| `GET` | `/api/v1/projects/{project_id}/overview` | 新增：返回统一项目容器详情，含共享元数据、`can_write`、`can_manage_members`、`member_count`、`workspaces.manual` 与 `workspaces.prd` 完整状态摘要。 |
-| `PUT` | `/api/v1/projects/{project_id}/metadata` | 新增：修改项目共享元数据（`name`, `customer`, `platform_name`），不依赖是否开启手册基线，同步刷新相关显示字段。 |
-| `POST` | `/api/v1/projects/{project_id}/workspaces/manual` | 新增：为已有项目按需开启「用户手册」工作区（绑定 `baseline_id`，已开启返回 409 `WORKSPACE_ALREADY_ENABLED`，`material` 项目返回 400）。 |
-| `POST` | `/api/v1/projects/{project_id}/workspaces/prd` | 新增：为已有项目按需开启「需求规格」工作区（可选传入 `document_title` 与 `requirement_ids`，已开启幂等返回或 409，受 `MF_ENABLE_PRD` 开关控制）。 |
-
-> **旧接口 100% 保留**：`POST /api/v1/projects`、`GET /api/v1/prd/projects`、`POST /api/v1/prd/projects` 全部保留且行为不变，确保零破坏。
-
----
-
-## 四、前端技术方案（`manual-factory-codex/frontend/src/`）
-
-### 4.1 侧边栏收拢为统一「项目管理」
-- `App.tsx`：
-  - 将原「项目手册」与「项目需求规格」两个侧边栏按钮合并为单一的 **「项目管理」**（`page === 'projects'`），进入项目后路由至统一容器壳 `page === 'project-hub'`（默认按项目已开启工作区自动定位首选页签，也可直接指定初始页签）。
-  - 保留「标准需求库」「字典管理（admin）」「标准手册源」「Word 模板」「AI服务管理」「用户管理」等资产与系统入口。
-  - 当 `MF_ENABLE_PRD=0` 时，自动隐藏「需求规格」页签与开启入口，仅展示「用户手册」「成员与设置」。
-
-### 4.2 统一项目列表页（升级 `Projects.tsx`）
-- 调用 `GET /api/v1/projects?view=unified` 展示全部统一客户项目。
-- 列表列展示：项目名称（含客户/平台副标）、**已开启工作区徽标**（`用户手册` 蓝/绿徽标、`需求规格` 紫/青徽标，可同时显示两个）、创建人、状态（草稿/已归档）、最近更新、快捷操作（打开、改名、归档/恢复、删除）。
-- 顶部提供工作区筛选胶囊（全部 / 含用户手册 / 含需求规格）与关键字搜索。
-- **「新建项目」弹窗**重构为统一容器创建向导：
-  1. 填写项目基本信息：项目名称、客户名称、平台名称；
-  2. 按需勾选开启工作区（支持单选、多选或全不选）：
-     - `[x] 开启用户手册` → 选择标准手册基线；
-     - `[ ] 开启需求规格`（`prdEnabled` 时显示）→ 可选文档标题并使用 `PrdRequirementTreeSelect` 预选标准需求；
-  3. 调用 `POST /api/v1/projects/container`，创建后直接进入 `ProjectHub`。
-
-### 4.3 统一项目详情壳（新增 `ProjectHub.tsx`）
-- 顶部统一头部：返回「项目管理」按钮 + 项目名称/客户/平台 + 状态徽标 + 顶层页签切换：
-  - **需求规格**（`prdEnabled` 时显示）：
-    - 已开启：嵌入现有 `PrdWorkspace`（新增可选 prop `embedded?: boolean` 隐藏重复的顶部返回条）；
-    - 未开启：展示空态引导卡片，有写权限用户可点击「开启需求规格工作区」（调用 `POST /projects/{id}/workspaces/prd`，支持直接选配标准需求）。
-  - **用户手册**：
-    - 已开启：嵌入现有 `Editor`（新增可选 prop `embedded?: boolean` 隐藏重复返回条）；
-    - 未开启：展示空态引导卡片，有写权限用户可选择标准手册基线并点击「绑定基线并开启用户手册」（调用 `POST /projects/{id}/workspaces/manual`）。
-  - **成员与设置**：
-    - **项目基本信息**：在线修改项目名称、客户名称、平台名称（调用 `PUT /projects/{id}/metadata`）；
-    - **成员权限授权**：直接复用 `GET/POST/DELETE /projects/{id}/members`，统一管理项目成员读写权限（同时作用于本项目的用户手册与需求规格）；
-    - **项目生命周期**：归档/恢复项目与安全删除项目。
-- 同步更新 `Users.tsx`：调用 `GET /api/v1/projects?view=unified` 让管理员在「用户管理 → 项目成员维护」中能看到并管理所有项目（含纯需规和容器项目）。
-
----
-
-## 五、升级兼容与回退验证矩阵
-
-| 验证维度 | 必须通过的断言 |
-| --- | --- |
-| **老版本数据平滑升级** | 构造 Schema 2（V1.0.0）、Schema 3（V1.1.0）、Schema 5（V1.2.0）真实数据副本（含 `standard` 手册项目、`prd` 独立需规项目、`material` 素材项目、历史导出/交付产物与成员授权）→ 升级至 Schema 6 → 验证自动生成 `before-project-decouple-schema-*.sqlite3` 热备、`manual_workspaces` 完整回填、所有既有交付物下载与 SHA256 不变、幂等重启不报错。 |
-| **老 API 向后兼容** | 既有 `GET/POST /api/v1/projects`、`GET/POST /api/v1/prd/projects`、手册全量 `test_api.py`（57 项）与 PRD 全套（20 项）零破坏全部通过。 |
-| **双工作区互通** | 1) 老 `standard` 项目按需开启 PRD 工作区；2) 老 `prd` 项目按需绑定基线开启用户手册工作区并成功导出 Word/ZIP；3) 新建空白容器项目先后开启两个工作区，验证成员权限在手册与需规间实时共享、互不冲突。 |
-| **安全回退与只读兼容** | 1) Schema 6 数据库被模拟旧版 `SCHEMA_VERSION=5` 打开时可靠抛出 `SCHEMA_TOO_NEW` 不损坏数据；2) `MF_COMPAT_READONLY=1` 下所有写接口被拒绝而只读访问正常；3) 恢复热备文件可无损回到升级前状态。 |
+- 同步调整 `prdAi.test.tsx` 与 `prdV12.test.tsx` 中依赖直接渲染表单的用例（改为先点击「编辑」打开抽屉，同时确保列表行内 `AI 拆分` 与抽屉内 `AI 补写`/`未保存草稿保护` 均覆盖完整）。
+- 新增 `prdImportUx.test.tsx` 覆盖：
+  1. 工具栏两行分组与标签防折行结构；
+  2. `queued` / `running` 状态显示解析加载态而非空态；
+  3. 全高列表行内快捷操作（`编辑`、`AI 拆分`、`忽略`/`恢复`）；
+  4. 右侧编辑抽屉的「上一条 / 下一条」「保存并下一条」连续审校流及未保存修改拦截保护。
