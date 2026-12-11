@@ -4,12 +4,15 @@ Strictly additive tables (prd_*) so V1.0.0 manual tables remain untouched.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import uuid
 from contextlib import closing
 from pathlib import Path
 
 from .database import now
+
+DEFAULT_IMPORT_RULE_ID = 'pir_builtin_default'
 
 PRODUCT_LINES = (
     ('ai_compute', '智算', 'AI', 1),
@@ -313,6 +316,54 @@ def migrate_ai(con: sqlite3.Connection, path: Path, *, backup_existing: bool) ->
             con.execute('CREATE INDEX IF NOT EXISTS prd_ai_gen_scope ON prd_ai_generations(scope_kind, scope_id, created_at)')
             con.execute('CREATE INDEX IF NOT EXISTS prd_ai_gen_actor ON prd_ai_generations(actor_id, created_at)')
             con.execute('INSERT INTO schema_version VALUES(4)')
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+
+
+def migrate_v12(con: sqlite3.Connection, path: Path, *, backup_existing: bool) -> None:
+    """Install PRD dictionaries and preserve the committed Schema 4 snapshot."""
+    con.execute('BEGIN IMMEDIATE')
+    try:
+        if con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0] < 5:
+            if backup_existing:
+                destination = path.parent / f'before-prd-v12-schema-{uuid.uuid4().hex}.sqlite3'
+                with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(destination)) as backup:
+                    source.backup(backup)
+            con.execute("""CREATE TABLE IF NOT EXISTS prd_import_rule_templates(
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                description TEXT NOT NULL DEFAULT '',
+                rules_json TEXT NOT NULL,
+                is_builtin INTEGER NOT NULL DEFAULT 0 CHECK(is_builtin IN (0,1)),
+                enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+                created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )""")
+            for table, additions in (
+                ('prd_product_lines', (('enabled', 'INTEGER NOT NULL DEFAULT 1'),)),
+                ('prd_import_batches', (
+                    ('rule_template_id', 'TEXT REFERENCES prd_import_rule_templates(id) ON DELETE SET NULL'),
+                    ('rule_template_name', "TEXT NOT NULL DEFAULT ''"),
+                    ('rule_template_snapshot_json', "TEXT NOT NULL DEFAULT '{}'"),
+                )),
+            ):
+                columns = {row[1] for row in con.execute(f'PRAGMA table_info({table})')}
+                for name, ddl in additions:
+                    if name not in columns:
+                        con.execute(f'ALTER TABLE {table} ADD COLUMN {name} {ddl}')
+            con.execute('CREATE INDEX IF NOT EXISTS prd_import_rule_batches ON prd_import_batches(rule_template_id)')
+            con.execute('CREATE INDEX IF NOT EXISTS prd_import_line_batches ON prd_import_batches(product_line_id)')
+            from .prd_parser import DEFAULT_IMPORT_RULES
+            ts = now()
+            con.execute(
+                """INSERT INTO prd_import_rule_templates(id,name,rules_json,is_builtin,enabled,created_by,created_at,updated_at)
+                   VALUES(?,?,?,1,1,'system',?,?) ON CONFLICT(id) DO NOTHING""",
+                (DEFAULT_IMPORT_RULE_ID, '默认三节与超算历史规则', json.dumps(DEFAULT_IMPORT_RULES, ensure_ascii=False), ts, ts),
+            )
+            con.execute('INSERT INTO schema_version VALUES(5)')
         con.commit()
     except Exception:
         con.rollback()

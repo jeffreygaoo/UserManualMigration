@@ -171,12 +171,18 @@ def extract_plain_text(doc: Any) -> str:
     return re.sub(r'\n{3,}', '\n\n', ''.join(parts)).strip()
 
 
-def unresolved_markers(text: str) -> list[str]:
+def unresolved_markers(text: str, keywords: list[str] | None = None) -> list[str]:
     """Recognize explicit review markers while leaving ordinary prose intact."""
+    if keywords is None:
+        keywords = ['待确认', '待补充', '待验证']
+    if not keywords:
+        return []
+    marker = '(?:' + '|'.join(re.escape(word) for word in keywords) + ')'
+    pattern = rf'(^\s*[【\[（(]?\s*{marker}(?:\s*[:：】\]）)]|\s*$)|[（(【\[]{marker}[）)】\]]|[。；;]\s*{marker}[:：])'
     return list(dict.fromkeys(
         line.strip()
         for line in text.splitlines()
-        if re.search(r'(^\s*[【\[（(]?\s*待(?:确认|补充|验证)(?:\s*[:：】\]）)]|\s*$)|[（(【\[]待(?:确认|补充|验证)[）)】\]]|[。；;]\s*待(?:确认|补充|验证)[:：])', line)
+        if re.search(pattern, line)
     ))
 
 

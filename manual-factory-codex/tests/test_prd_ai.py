@@ -11,7 +11,9 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from manual_factory.api import create_app
-from manual_factory.database import Database, identifier, now
+from manual_factory.database import Database, SCHEMA, identifier, now
+from manual_factory.material_schema import migrate as migrate_v2
+from manual_factory.prd_schema import migrate as migrate_v3
 from manual_factory.errors import FactoryError
 from manual_factory.prd_richtext import empty_doc, text_doc
 from manual_factory.settings import Principal, Settings
@@ -283,10 +285,11 @@ class PrdAiMigrationTests(unittest.TestCase):
     def test_schema3_upgrade_hot_backup_and_restart(self):
         with tempfile.TemporaryDirectory() as tmp:
             storage = Path(tmp)
-            db = Database(storage)
-            with db.transaction() as con:
-                con.execute('DROP TABLE prd_ai_generations')
-                con.execute('DELETE FROM schema_version WHERE version=4')
+            with closing(sqlite3.connect(storage / 'factory.sqlite3')) as con, con:
+                con.row_factory = sqlite3.Row
+                con.executescript(SCHEMA)
+                migrate_v2(con)
+                migrate_v3(con)
                 con.execute("UPDATE prd_product_lines SET name='Legacy HPC' WHERE id='hpc'")
                 old_tables = dict(con.execute("SELECT name,sql FROM sqlite_master WHERE type='table'").fetchall())
             upgraded = Database(storage)
@@ -297,11 +300,15 @@ class PrdAiMigrationTests(unittest.TestCase):
                 self.assertEqual(backup.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 3)
                 self.assertEqual(backup.execute("SELECT name FROM prd_product_lines WHERE id='hpc'").fetchone()[0],
                                  'Legacy HPC')
+            v12_backups = list(storage.glob('before-prd-v12-schema-*.sqlite3'))
+            self.assertEqual(len(v12_backups), 1)
+            with closing(sqlite3.connect(v12_backups[0])) as backup:
+                self.assertEqual(backup.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 4)
+                schema4_tables = dict(backup.execute("SELECT name,sql FROM sqlite_master WHERE type='table'"))
+                self.assertEqual(set(schema4_tables) - set(old_tables), {'prd_ai_generations'})
+                self.assertEqual({name: schema4_tables[name] for name in old_tables}, old_tables)
             with upgraded.read() as con:
-                self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 4)
-                new_tables = dict(con.execute("SELECT name,sql FROM sqlite_master WHERE type='table'").fetchall())
-                self.assertEqual(set(new_tables) - set(old_tables), {'prd_ai_generations'})
-                self.assertEqual({name: new_tables[name] for name in old_tables}, old_tables)
+                self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 5)
                 self.assertIsNone(con.execute('PRAGMA foreign_key_check').fetchone())
 
 

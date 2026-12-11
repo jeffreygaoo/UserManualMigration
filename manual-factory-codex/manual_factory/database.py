@@ -140,7 +140,7 @@ def identifier(prefix):
     return prefix + "_" + uuid.uuid4().hex
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 class Database:
@@ -166,9 +166,10 @@ class Database:
             connection.commit()
             from .material_schema import migrate
             migrate(connection)
-            from .prd_schema import migrate as migrate_prd, migrate_ai as migrate_prd_ai
+            from .prd_schema import migrate as migrate_prd, migrate_ai as migrate_prd_ai, migrate_v12
             migrate_prd(connection, storage)
             migrate_prd_ai(connection, self.path, backup_existing=version is not None)
+            migrate_v12(connection, self.path, backup_existing=version is not None)
             connection.execute('BEGIN IMMEDIATE')
             try:
                 if 'project_name_snapshot' not in {r['name'] for r in connection.execute('PRAGMA table_info(ai_call_records)')}:

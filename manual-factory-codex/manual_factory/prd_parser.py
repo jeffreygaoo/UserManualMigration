@@ -605,18 +605,46 @@ def _clean_heading_title(title: str) -> str:
     return cleaned or (title or '').strip()
 
 
-def _classify_section(title: str) -> str | None:
-    t = _clean_heading_title(title).replace(' ', '')
-    if t in ('前提条件', '前置条件', '使用前提', '前提'):
-        return SECTION_PRECONDITIONS
-    if t in ('需求说明', '功能说明', '需求描述', '详细说明', '功能需求'):
-        return SECTION_DESCRIPTION
-    if t in ('约束及异常管理', '约束与异常管理', '约束及异常处理', '异常处理', '约束条件', '约束说明'):
-        return SECTION_CONSTRAINTS
-    # Historical supercomputing sections merged into description
-    if t in ('需求概述', '输入输出', '主要流程描述', '业务流程', '流程描述', '需求背景', '需求目标', '交互说明', '页面交互', '功能详情'):
-        return 'description_historical'
-    return None
+DEFAULT_IMPORT_RULES = {
+    'preconditions_headings': ['前提条件', '前置条件', '使用前提', '前提'],
+    'description_headings': ['需求说明', '功能说明', '需求描述', '详细说明', '功能需求'],
+    'constraints_headings': ['约束及异常管理', '约束与异常管理', '约束及异常处理', '异常处理', '约束条件', '约束说明'],
+    'historical_description_headings': ['需求概述', '输入输出', '主要流程描述', '业务流程', '流程描述', '需求背景', '需求目标', '交互说明', '页面交互', '功能详情'],
+    'container_ignore_headings': ['需求说明'],
+    'not_developed_keywords': ['未开发'],
+    'pending_confirmation_keywords': ['待确认', '待补充', '待验证'],
+}
+RULE_SECTIONS = {
+    'preconditions_headings': SECTION_PRECONDITIONS,
+    'description_headings': SECTION_DESCRIPTION,
+    'constraints_headings': SECTION_CONSTRAINTS,
+    'historical_description_headings': 'description_historical',
+}
+IMPORT_RULE_LIMITS = {
+    'preconditions_headings': (1, 50),
+    'description_headings': (1, 50),
+    'constraints_headings': (1, 50),
+    'historical_description_headings': (0, 80),
+    'container_ignore_headings': (0, 50),
+    'not_developed_keywords': (0, 30),
+    'pending_confirmation_keywords': (0, 30),
+}
+
+
+def normalize_import_rules(raw: dict[str, Any] | None) -> dict[str, list[str]]:
+    if raw is None:
+        raw = DEFAULT_IMPORT_RULES
+    if not isinstance(raw, dict) or raw.keys() != IMPORT_RULE_LIMITS.keys():
+        raise FactoryError('INPUT_INVALID', '导入规则字段不完整或包含未知字段')
+    rules = {}
+    for key, (minimum, maximum) in IMPORT_RULE_LIMITS.items():
+        words = raw[key]
+        if not isinstance(words, list) or not minimum <= len(words) <= maximum:
+            raise FactoryError('INPUT_INVALID', f'{key} 词条数量无效')
+        if any(not isinstance(word, str) or len(word) > 40 or not word.strip() for word in words):
+            raise FactoryError('INPUT_INVALID', f'{key} 包含无效词条')
+        rules[key] = list(dict.fromkeys(word.strip() for word in words))
+    return rules
 
 
 def extract_candidates(
@@ -624,13 +652,25 @@ def extract_candidates(
     *,
     filename: str = '',
     product_line: str = '',
+    rules: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Build source outline sections and mapped PRD subfeature candidates from parsed DOCX blocks.
 
     Returns (outline_sections, candidates).
     """
     blocks = parsed.get('blocks') or []
-    file_not_developed = '未开发' in (filename or '')
+    config = normalize_import_rules(rules)
+    section_by_heading = {
+        _clean_heading_title(heading).replace(' ', ''): section
+        for key, section in reversed(RULE_SECTIONS.items())
+        for heading in config[key]
+    }
+    not_developed = config['not_developed_keywords']
+    pending_words = config['pending_confirmation_keywords']
+    custom_pending_words = set(pending_words) - set(DEFAULT_IMPORT_RULES['pending_confirmation_keywords'])
+    custom_not_developed = set(not_developed) - set(DEFAULT_IMPORT_RULES['not_developed_keywords'])
+    file_not_developed = any(word in filename for word in not_developed)
+    ignored_headings = {_clean_heading_title(title).replace(' ', '') for title in config['container_ignore_headings']}
 
     # Build a flat list of heading sections with their heading path and owned body blocks
     sections: list[dict[str, Any]] = []
@@ -696,7 +736,10 @@ def extract_candidates(
         children = by_parent_path.get(path, [])
         if not children:
             continue
-        classified = [(child, _classify_section(child['title'])) for child in children]
+        classified = [
+            (child, section_by_heading.get(_clean_heading_title(child['title']).replace(' ', '')))
+            for child in children
+        ]
         matched = [c for c in classified if c[1] is not None]
         if not matched:
             continue
@@ -753,7 +796,7 @@ def extract_candidates(
             pending_items.append('缺少「约束及异常管理」小节，请补充或明确填写「无」')
 
         # Derive module & submodule from ancestor path (ignoring top doc title & '需求说明' container)
-        ancestors = [p for p in path[:-1] if p not in ('需求说明',) and not p.endswith('需求规格说明书')]
+        ancestors = [p for p in path[:-1] if p.replace(' ', '') not in ignored_headings and not p.endswith('需求规格说明书')]
         module_name = ancestors[0] if len(ancestors) >= 1 else (product_line or '默认模块')
         submodule_name = ' / '.join(ancestors[1:]) if len(ancestors) >= 2 else ''
         title = path[-1]
@@ -762,11 +805,15 @@ def extract_candidates(
             'description': blocks_to_tiptap_doc(desc_blocks) if desc_blocks else empty_doc(),
             'constraints': blocks_to_tiptap_doc(cons_blocks) if cons_blocks else empty_doc(),
         }
-        flags = unresolved_markers(title)
+        flags = unresolved_markers(title, pending_words)
+        # Explicit custom keywords also match plain text in file names, headings and body.
+        flags.extend(label for label in [filename, *path] if any(word in label for word in custom_pending_words))
         for content in documents.values():
-            flags.extend(unresolved_markers(extract_plain_text(content)))
+            body_text = extract_plain_text(content)
+            flags.extend(unresolved_markers(body_text, pending_words))
+            flags.extend(line.strip() for line in body_text.splitlines() if any(word in line for word in custom_pending_words))
         pending_items = list(dict.fromkeys([*pending_items, *flags]))
-        not_dev = file_not_developed or ('未开发' in title) or any('未开发' in p for p in path)
+        not_dev = file_not_developed or any(word in heading for heading in path for word in not_developed)
 
         candidates.append({
             'title': title,
@@ -797,7 +844,9 @@ def extract_candidates(
             'source_path': stem,
             'source_locator': sections[0].get('locator') or {},
             'mapping_mode': 'single_document_fallback',
-            'implementation_status': 'not_developed' if file_not_developed or '未开发' in stem else 'pending_confirmation',
+            'implementation_status': 'not_developed' if file_not_developed or any(
+                word in sec['title'] for sec in sections for word in custom_not_developed
+            ) else 'pending_confirmation',
             'preconditions': empty_doc(),
             'description': blocks_to_tiptap_doc(all_desc_blocks),
             'constraints': empty_doc(),
@@ -835,7 +884,9 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     try:
         parsed = parse_docx(source, out)
-        outline, candidates = extract_candidates(parsed, filename=filename, product_line=product_line)
+        rules_path = out / 'rules.json'
+        rules = json.loads(rules_path.read_text(encoding='utf-8')) if rules_path.exists() else None
+        outline, candidates = extract_candidates(parsed, filename=filename, product_line=product_line, rules=rules)
         payload = {
             'ok': True,
             'parser_version': parsed['parser_version'],

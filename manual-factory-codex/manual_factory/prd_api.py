@@ -4,12 +4,13 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Path as ApiPath, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 
 from .errors import FactoryError
 from .prd_ai import PrdAi
 from .prd_library import PrdLibrary
 from .prd_project import PrdProjectService
+from .prd_schema import DEFAULT_IMPORT_RULE_ID
 from .prd_word import PRD_BUILTIN_TEMPLATE_ID
 
 ProjectId = Annotated[str, ApiPath(pattern=r'^prj_[0-9a-f]{32}$')]
@@ -22,10 +23,98 @@ ItemId = Annotated[str, ApiPath(pattern=r'^pri_[0-9a-f]{32}$')]
 TocId = Annotated[str, ApiPath(pattern=r'^ptn_[0-9a-f]{32}$')]
 DeliveryId = Annotated[str, ApiPath(pattern=r'^pdl_[0-9a-f]{32}$')]
 CatId = Annotated[str, ApiPath(pattern=r'^pcat_[0-9a-f]{32}$')]
+ProductLineId = Annotated[str, ApiPath(pattern=r'^[a-z0-9_]{2,64}$')]
+ImportRuleId = Annotated[str, ApiPath(pattern=r'^pir_[a-z0-9_]{4,64}$')]
 
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra='forbid')
+
+
+ProductLineName = Annotated[str, Field(min_length=1, max_length=60)]
+RuleName = Annotated[str, Field(min_length=1, max_length=80)]
+RuleDescription = Annotated[str, Field(max_length=300)]
+RuleWord = Annotated[str, Field(min_length=1, max_length=40)]
+LinePosition = Annotated[StrictInt, Field(ge=-(2**63), le=2**63 - 1)]
+
+
+class ProductLineCreateRequest(StrictModel):
+    name: ProductLineName
+    code_prefix: Annotated[str, Field(pattern=r'^[A-Z][A-Z0-9]{1,11}$')]
+    position: LinePosition | None = None
+    enabled: StrictBool = True
+
+
+class ProductLineUpdateRequest(StrictModel):
+    name: ProductLineName | None = None
+    code_prefix: str | None = None
+    position: LinePosition | None = None
+    enabled: StrictBool | None = None
+
+
+class ImportRuleConfig(StrictModel):
+    preconditions_headings: list[RuleWord] = Field(min_length=1, max_length=50)
+    description_headings: list[RuleWord] = Field(min_length=1, max_length=50)
+    constraints_headings: list[RuleWord] = Field(min_length=1, max_length=50)
+    historical_description_headings: list[RuleWord] = Field(max_length=80)
+    container_ignore_headings: list[RuleWord] = Field(max_length=50)
+    not_developed_keywords: list[RuleWord] = Field(max_length=30)
+    pending_confirmation_keywords: list[RuleWord] = Field(max_length=30)
+
+
+class ImportRuleTemplateCreateRequest(StrictModel):
+    name: RuleName
+    description: RuleDescription = ''
+    rules: ImportRuleConfig
+    enabled: StrictBool = True
+
+
+class ImportRuleTemplateUpdateRequest(StrictModel):
+    name: RuleName | None = None
+    description: RuleDescription | None = None
+    rules: ImportRuleConfig | None = None
+    enabled: StrictBool | None = None
+
+
+class TocReorderRequest(StrictModel):
+    parent_id: str | None = None
+    ordered_node_ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class ProductLineItem(StrictModel):
+    id: str
+    name: str
+    code_prefix: str
+    position: int
+    enabled: bool
+    requirement_count: int
+    batch_count: int
+    can_delete: bool
+    created_at: str
+
+
+class ImportRuleTemplateItem(StrictModel):
+    id: str
+    name: str
+    description: str
+    rules: ImportRuleConfig
+    is_builtin: bool
+    enabled: bool
+    batch_count: int
+    can_delete: bool
+    created_by: str
+    created_at: str
+    updated_at: str
+
+
+class DictionaryDeleteResponse(StrictModel):
+    deleted: bool
+    id: str
+
+
+class TocReorderResponse(StrictModel):
+    toc: list[dict[str, Any]]
+    draft_revision: int
 
 
 GenerationId = Annotated[str, ApiPath(pattern=r'^pai_[0-9a-f]{32}$')]
@@ -350,9 +439,37 @@ def mount(router: APIRouter, service, Actor) -> None:
         return ai.list_generations(actor, scope_kind, scope_id, limit)
 
     # ---------- P1: Product Lines, Catalog & Standard Requirements ----------
-    @router.get('/prd/product-lines')
-    def prd_product_lines(actor: Actor) -> list[dict[str, Any]]:
-        return lib.list_product_lines(actor)
+    @router.get('/prd/product-lines', operation_id='prdListProductLines', response_model=list[ProductLineItem])
+    def prd_product_lines(actor: Actor, include_disabled: bool = False) -> list[dict[str, Any]]:
+        return lib.list_product_lines(actor, include_disabled)
+
+    @router.post('/prd/product-lines', status_code=201, operation_id='prdCreateProductLine', response_model=ProductLineItem)
+    def prd_product_line_create(body: ProductLineCreateRequest, actor: Actor) -> dict[str, Any]:
+        return lib.create_product_line(actor, **body.model_dump())
+
+    @router.put('/prd/product-lines/{line_id}', operation_id='prdUpdateProductLine', response_model=ProductLineItem)
+    def prd_product_line_update(line_id: ProductLineId, body: ProductLineUpdateRequest, actor: Actor) -> dict[str, Any]:
+        return lib.update_product_line(actor, line_id, body.model_dump(exclude_unset=True))
+
+    @router.delete('/prd/product-lines/{line_id}', operation_id='prdDeleteProductLine', response_model=DictionaryDeleteResponse)
+    def prd_product_line_delete(line_id: ProductLineId, actor: Actor) -> dict[str, Any]:
+        return lib.delete_product_line(actor, line_id)
+
+    @router.get('/prd/import-rules', operation_id='prdListImportRules', response_model=list[ImportRuleTemplateItem])
+    def prd_import_rules(actor: Actor, include_disabled: bool = False) -> list[dict[str, Any]]:
+        return lib.list_import_rules(include_disabled)
+
+    @router.post('/prd/import-rules', status_code=201, operation_id='prdCreateImportRule', response_model=ImportRuleTemplateItem)
+    def prd_import_rule_create(body: ImportRuleTemplateCreateRequest, actor: Actor) -> dict[str, Any]:
+        return lib.create_import_rule(actor, **body.model_dump())
+
+    @router.put('/prd/import-rules/{rule_id}', operation_id='prdUpdateImportRule', response_model=ImportRuleTemplateItem)
+    def prd_import_rule_update(rule_id: ImportRuleId, body: ImportRuleTemplateUpdateRequest, actor: Actor) -> dict[str, Any]:
+        return lib.update_import_rule(actor, rule_id, body.model_dump(exclude_unset=True))
+
+    @router.delete('/prd/import-rules/{rule_id}', operation_id='prdDeleteImportRule', response_model=DictionaryDeleteResponse)
+    def prd_import_rule_delete(rule_id: ImportRuleId, actor: Actor) -> dict[str, Any]:
+        return lib.delete_import_rule(actor, rule_id)
 
     @router.get('/prd/catalog')
     def prd_catalog(actor: Actor, product_line_id: str | None = None) -> list[dict[str, Any]]:
@@ -423,11 +540,16 @@ def mount(router: APIRouter, service, Actor) -> None:
             },
         )
 
-    @router.post('/prd/imports/upload', status_code=202)
-    async def prd_import_upload(request: Request, actor: Actor, product_line_id: str, filename: str = 'requirements.docx') -> dict[str, Any]:
+    @router.post('/prd/imports/upload', status_code=202, operation_id='prdImportUploadWithRule',
+                 openapi_extra={'requestBody': {'required': True, 'content': {
+                     'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}},
+                 }}})
+    async def prd_import_upload(request: Request, actor: Actor, product_line_id: str,
+                                filename: str = 'requirements.docx',
+                                rule_template_id: str = DEFAULT_IMPORT_RULE_ID) -> dict[str, Any]:
         lib.require_maintainer(actor)
         data = await request.body()
-        return lib.upload_import_batch(actor, product_line_id, filename, data)
+        return lib.upload_import_batch(actor, product_line_id, filename, data, rule_template_id)
 
     @router.get('/prd/imports')
     def prd_imports_list(actor: Actor, product_line_id: str | None = None) -> list[dict[str, Any]]:
@@ -547,6 +669,10 @@ def mount(router: APIRouter, service, Actor) -> None:
     @router.post('/prd/projects/{project_id}/toc', status_code=201)
     def prd_project_toc_create(project_id: ProjectId, body: TocSectionCreate, actor: Actor) -> dict[str, Any]:
         return prj.create_toc_section(actor, project_id, body.title, body.parent_id, body.free_content)
+
+    @router.post('/prd/projects/{project_id}/toc/reorder', operation_id='prdProjectTocReorder', response_model=TocReorderResponse)
+    def prd_project_toc_reorder(project_id: ProjectId, body: TocReorderRequest, actor: Actor) -> dict[str, Any]:
+        return prj.reorder_toc(actor, project_id, body.parent_id, body.ordered_node_ids)
 
     @router.put('/prd/projects/{project_id}/toc/{node_id}')
     def prd_project_toc_update(project_id: ProjectId, node_id: TocId, body: TocNodeUpdate, actor: Actor) -> dict[str, Any]:

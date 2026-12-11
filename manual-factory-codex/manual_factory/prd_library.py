@@ -14,7 +14,7 @@ from PIL import Image
 from .database import audit, decode, identifier, now
 from .errors import FactoryError
 from .images import inspect_image
-from .prd_parser import DEFAULT_FILE_LIMIT
+from .prd_parser import DEFAULT_FILE_LIMIT, normalize_import_rules
 from .prd_richtext import (
     empty_doc,
     extract_asset_ids,
@@ -22,10 +22,24 @@ from .prd_richtext import (
     normalize_doc,
     remap_asset_ids,
 )
+from .prd_schema import DEFAULT_IMPORT_RULE_ID
 from .storage import digest
 
 VALID_EDIT_STATUS = frozenset({'draft', 'published', 'archived'})
 VALID_IMPL_STATUS = frozenset({'implemented', 'pending_confirmation', 'not_developed'})
+
+PRODUCT_LINE_SELECT = """
+    SELECT pl.*,
+        (SELECT COUNT(*) FROM prd_requirements WHERE product_line_id=pl.id) AS requirement_count,
+        (SELECT COUNT(*) FROM prd_import_batches WHERE product_line_id=pl.id) AS batch_count,
+        EXISTS(SELECT 1 FROM prd_catalog_nodes WHERE product_line_id=pl.id) AS has_catalog
+    FROM prd_product_lines pl
+"""
+IMPORT_RULE_SELECT = """
+    SELECT rt.*,
+        (SELECT COUNT(*) FROM prd_import_batches WHERE rule_template_id=rt.id) AS batch_count
+    FROM prd_import_rule_templates rt
+"""
 
 
 def _encode(value: Any) -> str:
@@ -63,6 +77,10 @@ class PrdLibrary:
         self.settings = service.settings
 
     # ---------- Permissions ----------
+    def require_admin(self, actor) -> None:
+        if actor.role != 'admin':
+            raise FactoryError('FORBIDDEN', '需要管理员权限')
+
     def require_maintainer(self, actor) -> None:
         if actor.role not in ('admin', 'editor'):
             raise FactoryError('FORBIDDEN', '需要需求库维护权限（管理员或编辑）')
@@ -96,17 +114,148 @@ class PrdLibrary:
         return dict(row)
 
     # ---------- Product Lines & Catalog ----------
-    def list_product_lines(self, actor) -> list[dict[str, Any]]:
+    @staticmethod
+    def _public_product_line(row) -> dict[str, Any]:
+        line = dict(row)
+        line['enabled'] = bool(line['enabled'])
+        has_catalog = line.pop('has_catalog')
+        line['can_delete'] = not (line['requirement_count'] or line['batch_count'] or has_catalog)
+        return line
+
+    def _product_line_details(self, con, line_id: str) -> dict[str, Any]:
+        row = con.execute(PRODUCT_LINE_SELECT + ' WHERE pl.id=?', (line_id,)).fetchone()
+        if not row:
+            raise FactoryError('NOT_FOUND', f'产品线不存在: {line_id}')
+        return self._public_product_line(row)
+
+    def list_product_lines(self, actor, include_disabled: bool = False) -> list[dict[str, Any]]:
         with self.db.read() as con:
-            lines = [dict(r) for r in con.execute('SELECT * FROM prd_product_lines ORDER BY position, id')]
-            for line in lines:
-                where = " AND edit_status='published'" if actor.role == 'viewer' else " AND edit_status!='archived'"
-                cnt = con.execute(
-                    f'SELECT count(*) FROM prd_requirements WHERE product_line_id=?{where}',
-                    (line['id'],),
-                ).fetchone()[0]
-                line['requirement_count'] = cnt
-            return lines
+            rows = con.execute(
+                PRODUCT_LINE_SELECT + ' WHERE (? OR pl.enabled=1) ORDER BY pl.position, pl.created_at, pl.id',
+                (include_disabled,),
+            )
+            return [self._public_product_line(row) for row in rows]
+
+    def create_product_line(self, actor, name: str, code_prefix: str, position: int | None = None,
+                            enabled: bool = True) -> dict[str, Any]:
+        self.require_admin(actor)
+        name = _clean_text(name, '产品线名称', 60, required=True)
+        if not re.fullmatch(r'[A-Z][A-Z0-9]{1,11}', code_prefix):
+            raise FactoryError('INPUT_INVALID', '编号前缀格式无效')
+        with self.db.transaction() as con:
+            if con.execute('SELECT 1 FROM prd_product_lines WHERE name=? OR code_prefix=?', (name, code_prefix)).fetchone():
+                raise FactoryError('PRD_PRODUCT_LINE_EXISTS', '产品线名称或编号前缀已存在')
+            if position is None:
+                position = con.execute('SELECT COALESCE(MAX(position), -1) FROM prd_product_lines').fetchone()[0] + 1
+                if position >= 2**63:
+                    raise FactoryError('INPUT_INVALID', '请指定产品线排序位置')
+            line_id = identifier('pl')[:15]
+            con.execute(
+                'INSERT INTO prd_product_lines(id,name,code_prefix,position,created_at,enabled) VALUES(?,?,?,?,?,?)',
+                (line_id, name, code_prefix, position, now(), enabled),
+            )
+            audit(con, actor.id, None, 'prd.product_line.create', line_id)
+            return self._product_line_details(con, line_id)
+
+    def update_product_line(self, actor, line_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        self.require_admin(actor)
+        with self.db.transaction() as con:
+            line = self._require_product_line(con, line_id)
+            if payload.get('code_prefix', line['code_prefix']) != line['code_prefix']:
+                raise FactoryError('PRD_CODE_PREFIX_IMMUTABLE', '产品线编号前缀不可修改')
+            updates = {key: value for key, value in payload.items() if value is not None}
+            name = _clean_text(updates.get('name', line['name']), '产品线名称', 60, required=True)
+            if con.execute('SELECT 1 FROM prd_product_lines WHERE name=? AND id<>?', (name, line_id)).fetchone():
+                raise FactoryError('PRD_PRODUCT_LINE_EXISTS', '产品线名称已存在')
+            con.execute(
+                'UPDATE prd_product_lines SET name=?, position=?, enabled=? WHERE id=?',
+                (name, updates.get('position', line['position']), updates.get('enabled', line['enabled']), line_id),
+            )
+            audit(con, actor.id, None, 'prd.product_line.update', line_id)
+            return self._product_line_details(con, line_id)
+
+    def delete_product_line(self, actor, line_id: str) -> dict[str, Any]:
+        self.require_admin(actor)
+        with self.db.transaction() as con:
+            if not self._product_line_details(con, line_id)['can_delete']:
+                raise FactoryError('PRD_PRODUCT_LINE_IN_USE', '产品线已关联需求、导入批次或目录节点')
+            con.execute('DELETE FROM prd_product_lines WHERE id=?', (line_id,))
+            audit(con, actor.id, None, 'prd.product_line.delete', line_id)
+        return {'deleted': True, 'id': line_id}
+
+    # ---------- Import Rule Templates ----------
+    @staticmethod
+    def _public_import_rule(row) -> dict[str, Any]:
+        rule = dict(row)
+        rule['rules'] = json.loads(rule.pop('rules_json'))
+        rule['enabled'] = bool(rule['enabled'])
+        rule['is_builtin'] = bool(rule['is_builtin'])
+        rule['can_delete'] = not (rule['is_builtin'] or rule['batch_count'])
+        return rule
+
+    def _require_import_rule(self, con, rule_id: str) -> dict[str, Any]:
+        row = con.execute(IMPORT_RULE_SELECT + ' WHERE rt.id=?', (rule_id,)).fetchone()
+        if not row:
+            raise FactoryError('NOT_FOUND', '导入规则模板不存在')
+        return self._public_import_rule(row)
+
+    def list_import_rules(self, include_disabled: bool = False) -> list[dict[str, Any]]:
+        with self.db.read() as con:
+            rows = con.execute(
+                IMPORT_RULE_SELECT + ' WHERE (? OR rt.enabled=1) ORDER BY rt.is_builtin DESC, rt.created_at, rt.id',
+                (include_disabled,),
+            )
+            return [self._public_import_rule(row) for row in rows]
+
+    def create_import_rule(self, actor, name: str, rules: dict[str, Any], description: str = '',
+                           enabled: bool = True) -> dict[str, Any]:
+        self.require_admin(actor)
+        name = _clean_text(name, '导入规则模板名称', 80, required=True)
+        description = _clean_text(description, '导入规则模板说明', 300)
+        rules_json = _encode(normalize_import_rules(rules))
+        with self.db.transaction() as con:
+            if con.execute('SELECT 1 FROM prd_import_rule_templates WHERE name=?', (name,)).fetchone():
+                raise FactoryError('PRD_RULE_EXISTS', '导入规则模板名称已存在')
+            rule_id = identifier('pir')
+            ts = now()
+            con.execute(
+                """INSERT INTO prd_import_rule_templates(id,name,description,rules_json,enabled,created_by,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (rule_id, name, description, rules_json, enabled, actor.id, ts, ts),
+            )
+            audit(con, actor.id, None, 'prd.import_rule.create', rule_id)
+            return self._require_import_rule(con, rule_id)
+
+    def update_import_rule(self, actor, rule_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        self.require_admin(actor)
+        with self.db.transaction() as con:
+            rule = self._require_import_rule(con, rule_id)
+            if rule['is_builtin']:
+                raise FactoryError('PRD_RULE_BUILTIN', '内置导入规则模板不可修改')
+            updates = {key: value for key, value in payload.items() if value is not None}
+            name = _clean_text(updates.get('name', rule['name']), '导入规则模板名称', 80, required=True)
+            description = _clean_text(updates.get('description', rule['description']), '导入规则模板说明', 300)
+            rules_json = _encode(normalize_import_rules(updates.get('rules', rule['rules'])))
+            if con.execute('SELECT 1 FROM prd_import_rule_templates WHERE name=? AND id<>?', (name, rule_id)).fetchone():
+                raise FactoryError('PRD_RULE_EXISTS', '导入规则模板名称已存在')
+            con.execute(
+                'UPDATE prd_import_rule_templates SET name=?, description=?, rules_json=?, enabled=?, updated_at=? WHERE id=?',
+                (name, description, rules_json, updates.get('enabled', rule['enabled']), now(), rule_id),
+            )
+            audit(con, actor.id, None, 'prd.import_rule.update', rule_id)
+            return self._require_import_rule(con, rule_id)
+
+    def delete_import_rule(self, actor, rule_id: str) -> dict[str, Any]:
+        self.require_admin(actor)
+        with self.db.transaction() as con:
+            rule = self._require_import_rule(con, rule_id)
+            if rule['is_builtin']:
+                raise FactoryError('PRD_RULE_BUILTIN', '内置导入规则模板不可删除')
+            if not rule['can_delete']:
+                raise FactoryError('PRD_RULE_IN_USE', '导入规则模板已关联批次')
+            con.execute('DELETE FROM prd_import_rule_templates WHERE id=?', (rule_id,))
+            audit(con, actor.id, None, 'prd.import_rule.delete', rule_id)
+        return {'deleted': True, 'id': rule_id}
 
     def list_catalog(self, actor, product_line_id: str | None = None) -> list[dict[str, Any]]:
         with self.db.read() as con:
@@ -555,7 +704,8 @@ class PrdLibrary:
         return self.get_requirement(actor, req_id)
 
     # ---------- Async DOCX Import & Candidate Review ----------
-    def upload_import_batch(self, actor, product_line_id: str, filename: str, data: bytes) -> dict[str, Any]:
+    def upload_import_batch(self, actor, product_line_id: str, filename: str, data: bytes,
+                            rule_template_id: str = DEFAULT_IMPORT_RULE_ID) -> dict[str, Any]:
         self.require_maintainer(actor)
         clean_name = Path(filename or '').name.strip()
         if not clean_name or not clean_name.lower().endswith('.docx'):
@@ -568,6 +718,9 @@ class PrdLibrary:
 
         with self.db.transaction() as con:
             self._require_product_line(con, product_line_id)
+            rule = self._require_import_rule(con, rule_template_id)
+            if not rule['enabled']:
+                raise FactoryError('INPUT_INVALID', '导入规则模板已停用')
             bid = identifier('pimp')
             rel = (Path('prd') / 'imports' / bid / 'original.docx').as_posix()
             full = self.settings.storage / rel
@@ -579,9 +732,11 @@ class PrdLibrary:
                 """INSERT INTO prd_import_batches(
                     id, product_line_id, filename, sha256, bytes, storage_key, parser_version,
                     state, claim, lease_until, attempts, error_code, error_message,
-                    outline_json, diagnostics_json, created_by, created_at, updated_at
-                ) VALUES(?,?,?,?,?,?,?,?,NULL,NULL,0,NULL,NULL,'[]','[]',?,?,?)""",
-                (bid, product_line_id, clean_name[:200], sha, len(data), rel, '', 'queued', actor.id, ts, ts),
+                    outline_json, diagnostics_json, created_by, created_at, updated_at,
+                    rule_template_id, rule_template_name, rule_template_snapshot_json
+                ) VALUES(?,?,?,?,?,?,?,?,NULL,NULL,0,NULL,NULL,'[]','[]',?,?,?,?,?,?)""",
+                (bid, product_line_id, clean_name[:200], sha, len(data), rel, '', 'queued', actor.id, ts, ts,
+                 rule['id'], rule['name'], _encode(rule['rules'])),
             )
             audit(con, actor.id, None, 'prd.import.upload', bid)
             return self._public_batch(con.execute('SELECT * FROM prd_import_batches WHERE id=?', (bid,)).fetchone(), include_detail=False)
@@ -591,6 +746,8 @@ class PrdLibrary:
         out = {
             'id': d['id'],
             'product_line_id': d['product_line_id'],
+            'rule_template_id': d['rule_template_id'],
+            'rule_template_name': d['rule_template_name'],
             'filename': d['filename'],
             'sha256': d['sha256'],
             'bytes': d['bytes'],

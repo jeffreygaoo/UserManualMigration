@@ -65,6 +65,9 @@ class PrdWorker:
         try:
             with tempfile.TemporaryDirectory(dir=work_root, prefix='prd-parse-') as tmp:
                 tmp_path = Path(tmp)
+                snapshot = batch['rule_template_snapshot_json']
+                if snapshot != '{}':
+                    (tmp_path / 'rules.json').write_text(snapshot, encoding='utf-8')
                 cmd = [
                     sys.executable, '-m', 'manual_factory.prd_parser',
                     str(src_path), str(tmp_path), batch['filename'], batch['product_line_id'],

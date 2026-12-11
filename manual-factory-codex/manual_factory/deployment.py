@@ -15,6 +15,7 @@ from .runtime_lock import lease
 from .storage import atomic_json
 
 VERSION='0.6.24'
+# Release markers and backup compatibility follow the database migration version.
 SCHEMA=SCHEMA_VERSION
 
 def configure(path,value):

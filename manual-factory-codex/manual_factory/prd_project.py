@@ -659,6 +659,31 @@ class PrdProjectService:
             node = self._public_toc(con.execute('SELECT * FROM prd_project_toc WHERE id=?', (tid,)).fetchone())
         return {'node': node, 'draft_revision': rev}
 
+    def reorder_toc(self, actor, project_id: str, parent_id: str | None,
+                    ordered_node_ids: list[str]) -> dict[str, Any]:
+        with self.db.transaction() as con:
+            self.lib.require_project_edit(con, actor, project_id)
+            siblings = {
+                row['id'] for row in con.execute(
+                    'SELECT id FROM prd_project_toc WHERE project_id=? AND parent_id IS ?',
+                    (project_id, parent_id),
+                )
+            }
+            if not siblings or len(ordered_node_ids) != len(siblings) or set(ordered_node_ids) != siblings:
+                raise FactoryError('INPUT_INVALID', '排序必须包含全部同级目录节点，且每个节点仅出现一次')
+            ts = now()
+            con.executemany(
+                'UPDATE prd_project_toc SET position=?, updated_at=? WHERE project_id=? AND id=?',
+                ((position, ts, project_id, node_id) for position, node_id in enumerate(ordered_node_ids)),
+            )
+            rev = self._bump_revision(con, project_id, actor.id)
+            audit(con, actor.id, project_id, 'prd.toc.reorder', parent_id or project_id)
+            toc = [
+                self._public_toc(row)
+                for row in con.execute('SELECT * FROM prd_project_toc WHERE project_id=? ORDER BY position, id', (project_id,))
+            ]
+        return {'toc': toc, 'draft_revision': rev}
+
     def update_toc_node(self, actor, project_id: str, node_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self.db.transaction() as con:
             self.lib.require_project_edit(con, actor, project_id)
@@ -668,11 +693,19 @@ class PrdProjectService:
             title = _clean_text(payload.get('title', row['title']), '章节标题', 200, required=True)
             enabled = int(bool(payload['enabled'])) if 'enabled' in payload else row['enabled']
             parent_id = payload.get('parent_id', row['parent_id'])
-            if parent_id == node_id:
-                raise FactoryError('INPUT_INVALID', '目录节点不能设为自身的子节点')
-            if parent_id:
-                if not con.execute('SELECT 1 FROM prd_project_toc WHERE id=? AND project_id=?', (parent_id, project_id)).fetchone():
+            ancestor_id = parent_id
+            visited = {node_id}
+            while 'parent_id' in payload and ancestor_id is not None:
+                if ancestor_id in visited:
+                    raise FactoryError('INPUT_INVALID', '目录节点移动会形成环')
+                visited.add(ancestor_id)
+                ancestor = con.execute(
+                    'SELECT parent_id FROM prd_project_toc WHERE id=? AND project_id=?',
+                    (ancestor_id, project_id),
+                ).fetchone()
+                if not ancestor:
                     raise FactoryError('NOT_FOUND', '父目录节点不存在')
+                ancestor_id = ancestor['parent_id']
             position = int(payload['position']) if 'position' in payload else row['position']
             free_json = _encode(normalize_doc(payload['free_content'])) if ('free_content' in payload and row['node_kind'] == 'section') else row['free_content_json']
             ts = now()
