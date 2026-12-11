@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
-  title: Manual Factory PRD V1.2.0 Enhancements (Backlog #2–#7) API
-  version: 1.2.0
+  title: Manual Factory Project Container Decoupling API (V1.2.1)
+  version: 1.2.1
   description: |
-    需求规格说明书 V1.2.0 增强接口协议（覆盖 Backlog #2 导入规则模板、#3 产品线动态字典管理、#5 客户 Word 目录原子排序）。
-    所有接口均挂载在 FastAPI `/api/v1` 前缀下，复用现有 Cookie Session / Bearer Token 鉴权与 `{"error": {"code", "message"}}` 错误响应格式。
+    项目容器解耦增量接口协议（Schema 5 → 6，100% 向后兼容既有 `/api/v1/projects` 与 `/api/v1/prd/projects` 接口）。
+    所有接口挂载于 FastAPI `/api/v1` 前缀，复用 Cookie Session / Bearer Token 鉴权与 `{"error": {"code", "message"}}` 错误格式。
 servers:
   - url: /api/v1
     description: FastAPI v1 API prefix
@@ -13,81 +13,60 @@ security:
   - bearerAuth: []
 
 paths:
-  /prd/product-lines:
+  /projects:
     get:
-      summary: 查询产品线列表（默认仅启用项，可选含停用项及引用统计）
-      operationId: prdListProductLines
-      tags: [PRD Dictionary]
+      summary: 查询项目列表（默认兼容旧版返回标准手册项目；view=unified 返回全部统一客户项目）
+      operationId: listProjectsUnified
+      tags: [Project Container]
       parameters:
-        - name: include_disabled
+        - name: view
           in: query
           required: false
+          description: 缺省为 legacy（向后兼容，仅返回含手册工作区的项目）；传 unified 返回所有可访问客户项目（standard/prd/container）并附带 workspaces 状态
           schema:
-            type: boolean
-            default: false
+            type: string
+            enum: [legacy, unified]
+            default: legacy
+        - name: workspace_filter
+          in: query
+          required: false
+          description: 仅在 view=unified 时生效
+          schema:
+            type: string
+            enum: [all, manual, prd]
+            default: all
       responses:
         '200':
-          description: 产品线列表
+          description: 项目列表
           content:
             application/json:
               schema:
                 type: array
                 items:
-                  $ref: '#/components/schemas/ProductLineItem'
+                  $ref: '#/components/schemas/UnifiedProjectSummary'
         '401':
-          $ref: '#/components/responses/ErrorResponse'
-        '403':
           $ref: '#/components/responses/ErrorResponse'
         '422':
           $ref: '#/components/responses/ErrorResponse'
+
+  /projects/container:
     post:
-      summary: 新增产品线（仅管理员）
-      operationId: prdCreateProductLine
-      tags: [PRD Dictionary]
+      summary: 创建统一客户项目容器（可选同时开启用户手册和/或需求规格工作区）
+      operationId: createProjectContainer
+      tags: [Project Container]
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ProductLineCreateRequest'
+              $ref: '#/components/schemas/ProjectContainerCreateRequest'
       responses:
         '201':
-          description: 新建的产品线
+          description: 新建的统一项目容器概览
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ProductLineItem'
-        '400':
-          $ref: '#/components/responses/ErrorResponse'
-        '401':
-          $ref: '#/components/responses/ErrorResponse'
-        '403':
-          $ref: '#/components/responses/ErrorResponse'
-        '409':
-          $ref: '#/components/responses/ErrorResponse'
-        '422':
-          $ref: '#/components/responses/ErrorResponse'
-
-  /prd/product-lines/{line_id}:
-    put:
-      summary: 更新产品线名称、排序或启停状态（仅管理员，code_prefix 不可修改）
-      operationId: prdUpdateProductLine
-      tags: [PRD Dictionary]
-      parameters:
-        - $ref: '#/components/parameters/ProductLineId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProductLineUpdateRequest'
-      responses:
-        '200':
-          description: 更新后的产品线
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProductLineItem'
+                $ref: '#/components/schemas/UnifiedProjectOverview'
         '400':
           $ref: '#/components/responses/ErrorResponse'
         '401':
@@ -96,215 +75,37 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorResponse'
-        '409':
-          $ref: '#/components/responses/ErrorResponse'
-        '422':
-          $ref: '#/components/responses/ErrorResponse'
-    delete:
-      summary: 删除空产品线（仅管理员；已关联需求/批次/目录节点时返回 409）
-      operationId: prdDeleteProductLine
-      tags: [PRD Dictionary]
-      parameters:
-        - $ref: '#/components/parameters/ProductLineId'
-      responses:
-        '200':
-          description: 删除成功
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [deleted, id]
-                properties:
-                  deleted:
-                    type: boolean
-                  id:
-                    type: string
-        '401':
-          $ref: '#/components/responses/ErrorResponse'
-        '403':
-          $ref: '#/components/responses/ErrorResponse'
-        '404':
-          $ref: '#/components/responses/ErrorResponse'
-        '409':
-          $ref: '#/components/responses/ErrorResponse'
         '422':
           $ref: '#/components/responses/ErrorResponse'
 
-  /prd/import-rules:
+  /projects/{project_id}/overview:
     get:
-      summary: 查询需求导入规则模板列表
-      operationId: prdListImportRules
-      tags: [PRD Import Rules]
+      summary: 获取统一项目容器详情及各工作区开启状态
+      operationId: getProjectOverview
+      tags: [Project Container]
       parameters:
-        - name: include_disabled
-          in: query
-          required: false
-          schema:
-            type: boolean
-            default: false
+        - $ref: '#/components/parameters/ProjectId'
       responses:
         '200':
-          description: 导入规则模板列表
+          description: 项目概览与工作区状态
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/ImportRuleTemplateItem'
+                $ref: '#/components/schemas/UnifiedProjectOverview'
         '401':
           $ref: '#/components/responses/ErrorResponse'
         '403':
           $ref: '#/components/responses/ErrorResponse'
-        '422':
-          $ref: '#/components/responses/ErrorResponse'
-    post:
-      summary: 创建自定义需求导入规则模板（仅管理员）
-      operationId: prdCreateImportRule
-      tags: [PRD Import Rules]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ImportRuleTemplateCreateRequest'
-      responses:
-        '201':
-          description: 新建的导入规则模板
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ImportRuleTemplateItem'
-        '400':
-          $ref: '#/components/responses/ErrorResponse'
-        '401':
-          $ref: '#/components/responses/ErrorResponse'
-        '403':
-          $ref: '#/components/responses/ErrorResponse'
-        '409':
+        '404':
           $ref: '#/components/responses/ErrorResponse'
         '422':
           $ref: '#/components/responses/ErrorResponse'
 
-  /prd/import-rules/{rule_id}:
+  /projects/{project_id}/metadata:
     put:
-      summary: 更新自定义需求导入规则模板（仅管理员；内置模板不可修改规则）
-      operationId: prdUpdateImportRule
-      tags: [PRD Import Rules]
-      parameters:
-        - $ref: '#/components/parameters/ImportRuleId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ImportRuleTemplateUpdateRequest'
-      responses:
-        '200':
-          description: 更新后的导入规则模板
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ImportRuleTemplateItem'
-        '400':
-          $ref: '#/components/responses/ErrorResponse'
-        '401':
-          $ref: '#/components/responses/ErrorResponse'
-        '403':
-          $ref: '#/components/responses/ErrorResponse'
-        '404':
-          $ref: '#/components/responses/ErrorResponse'
-        '409':
-          $ref: '#/components/responses/ErrorResponse'
-        '422':
-          $ref: '#/components/responses/ErrorResponse'
-    delete:
-      summary: 删除未被引用的自定义导入规则模板（仅管理员）
-      operationId: prdDeleteImportRule
-      tags: [PRD Import Rules]
-      parameters:
-        - $ref: '#/components/parameters/ImportRuleId'
-      responses:
-        '200':
-          description: 删除成功
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [deleted, id]
-                properties:
-                  deleted:
-                    type: boolean
-                  id:
-                    type: string
-        '401':
-          $ref: '#/components/responses/ErrorResponse'
-        '403':
-          $ref: '#/components/responses/ErrorResponse'
-        '404':
-          $ref: '#/components/responses/ErrorResponse'
-        '409':
-          $ref: '#/components/responses/ErrorResponse'
-        '422':
-          $ref: '#/components/responses/ErrorResponse'
-
-  /prd/imports/upload:
-    post:
-      summary: 上传本地 DOCX 并按选定规则模板入队解析（增量扩展 rule_template_id 参数）
-      operationId: prdImportUploadWithRule
-      tags: [PRD Import]
-      parameters:
-        - name: product_line_id
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: filename
-          in: query
-          required: false
-          schema:
-            type: string
-            default: requirements.docx
-        - name: rule_template_id
-          in: query
-          required: false
-          description: 可选，指定导入规则模板 ID；缺省使用内置默认模板 pir_builtin_default
-          schema:
-            type: string
-            default: pir_builtin_default
-      requestBody:
-        required: true
-        content:
-          application/vnd.openxmlformats-officedocument.wordprocessingml.document:
-            schema:
-              type: string
-              format: binary
-          application/octet-stream:
-            schema:
-              type: string
-              format: binary
-      responses:
-        '202':
-          description: 导入批次已入队（返回含 rule_template_id、rule_template_name）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ImportBatchSummary'
-        '400':
-          $ref: '#/components/responses/ErrorResponse'
-        '401':
-          $ref: '#/components/responses/ErrorResponse'
-        '403':
-          $ref: '#/components/responses/ErrorResponse'
-        '404':
-          $ref: '#/components/responses/ErrorResponse'
-        '422':
-          $ref: '#/components/responses/ErrorResponse'
-
-  /prd/projects/{project_id}/toc/reorder:
-    post:
-      summary: 同级目录节点原子重排（支持上移/下移及任意同级排序）
-      operationId: prdProjectTocReorder
-      tags: [PRD Workspace TOC]
+      summary: 更新项目容器共享元数据（项目名、客户名、平台名）
+      operationId: updateProjectMetadata
+      tags: [Project Container]
       parameters:
         - $ref: '#/components/parameters/ProjectId'
       requestBody:
@@ -312,14 +113,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/TocReorderRequest'
+              $ref: '#/components/schemas/ProjectMetadataUpdateRequest'
       responses:
         '200':
-          description: 重排成功，返回最新完整目录树与草稿修订号
+          description: 更新后的项目概览
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TocReorderResponse'
+                $ref: '#/components/schemas/UnifiedProjectOverview'
         '400':
           $ref: '#/components/responses/ErrorResponse'
         '401':
@@ -327,6 +128,74 @@ paths:
         '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /projects/{project_id}/workspaces/manual:
+    post:
+      summary: 为已有项目按需开启「用户手册」工作区（绑定标准手册基线并双写兼容）
+      operationId: enableManualWorkspace
+      tags: [Project Workspaces]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnableManualWorkspaceRequest'
+      responses:
+        '201':
+          description: 用户手册工作区已开启，返回最新项目概览
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnifiedProjectOverview'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /projects/{project_id}/workspaces/prd:
+    post:
+      summary: 为已有项目按需开启「需求规格」工作区（受 MF_ENABLE_PRD 开关控制）
+      operationId: enablePrdWorkspace
+      tags: [Project Workspaces]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnablePrdWorkspaceRequest'
+      responses:
+        '201':
+          description: 需求规格工作区已开启，返回最新项目概览
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnifiedProjectOverview'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
           $ref: '#/components/responses/ErrorResponse'
         '422':
           $ref: '#/components/responses/ErrorResponse'
@@ -337,11 +206,9 @@ components:
       type: apiKey
       in: cookie
       name: mf_session
-      description: 浏览器端 HttpOnly Session Cookie（写请求需附带 X-Requested-With: ManualFactory）
     bearerAuth:
       type: http
       scheme: bearer
-      description: API Bearer Token 鉴权
 
   parameters:
     ProjectId:
@@ -351,20 +218,6 @@ components:
       schema:
         type: string
         pattern: '^prj_[0-9a-f]{32}$'
-    ProductLineId:
-      name: line_id
-      in: path
-      required: true
-      schema:
-        type: string
-        pattern: '^[a-z0-9_]{2,64}$'
-    ImportRuleId:
-      name: rule_id
-      in: path
-      required: true
-      schema:
-        type: string
-        pattern: '^pir_[a-z0-9_]{4,64}$'
 
   responses:
     ErrorResponse:
@@ -386,12 +239,9 @@ components:
             - FEATURE_DISABLED
             - FORBIDDEN
             - NOT_FOUND
-            - PRD_CODE_PREFIX_IMMUTABLE
-            - PRD_PRODUCT_LINE_EXISTS
-            - PRD_PRODUCT_LINE_IN_USE
-            - PRD_RULE_BUILTIN
-            - PRD_RULE_IN_USE
-            - PRD_RULE_EXISTS
+            - PROJECT_ARCHIVED
+            - PROJECT_KIND_UNSUPPORTED
+            - WORKSPACE_ALREADY_ENABLED
         message:
           type: string
 
@@ -402,297 +252,161 @@ components:
         error:
           $ref: '#/components/schemas/ErrorDetail'
 
-    ProductLineItem:
+    ManualWorkspaceSummary:
       type: object
-      required: [id, name, code_prefix, position, enabled, requirement_count, batch_count, can_delete, created_at]
+      required: [enabled, baseline_id, edit_version]
+      properties:
+        enabled:
+          type: boolean
+        baseline_id:
+          type: [string, 'null']
+        edit_version:
+          type: [integer, 'null']
+
+    PrdWorkspaceSummary:
+      type: object
+      required: [enabled, document_title, draft_revision, item_count, delivery_count]
+      properties:
+        enabled:
+          type: boolean
+        document_title:
+          type: string
+        draft_revision:
+          type: [integer, 'null']
+        item_count:
+          type: integer
+        delivery_count:
+          type: integer
+
+    ProjectWorkspacesStatus:
+      type: object
+      required: [manual, prd]
+      properties:
+        manual:
+          $ref: '#/components/schemas/ManualWorkspaceSummary'
+        prd:
+          $ref: '#/components/schemas/PrdWorkspaceSummary'
+
+    UnifiedProjectSummary:
+      type: object
+      required: [id, owner, creator_name, name, customer, platform_name, status, project_kind, baseline_id, edit_version, can_write, created_at, updated_at, workspaces]
       properties:
         id:
           type: string
+        owner:
+          type: string
+        creator_name:
+          type: string
         name:
           type: string
-        code_prefix:
+        customer:
           type: string
-        position:
-          type: integer
-          minimum: 0
-          maximum: 100000
-        enabled:
-          type: boolean
-        requirement_count:
-          type: integer
-        batch_count:
-          type: integer
-        can_delete:
-          type: boolean
-        created_at:
+        platform_name:
           type: string
-
-    ProductLineCreateRequest:
-      type: object
-      additionalProperties: false
-      required: [name, code_prefix]
-      properties:
-        name:
+        status:
           type: string
-          minLength: 1
-          maxLength: 60
-        code_prefix:
+          enum: [draft, archived]
+        project_kind:
           type: string
-          pattern: '^[A-Z][A-Z0-9]{1,11}$'
-        position:
-          type: [integer, 'null']
-          minimum: 0
-          maximum: 100000
-        enabled:
-          type: boolean
-          default: true
-
-    ProductLineUpdateRequest:
-      type: object
-      additionalProperties: false
-      properties:
-        name:
+          enum: [standard, prd, container, material]
+        baseline_id:
           type: [string, 'null']
-          minLength: 1
-          maxLength: 60
-        code_prefix:
-          type: [string, 'null']
-          description: 不允许修改；若传入且与当前值不同返回 400 PRD_CODE_PREFIX_IMMUTABLE
-        position:
-          type: [integer, 'null']
-          minimum: 0
-          maximum: 100000
-        enabled:
-          type: [boolean, 'null']
-
-    ImportRuleConfig:
-      type: object
-      additionalProperties: false
-      required:
-        - preconditions_headings
-        - description_headings
-        - constraints_headings
-        - historical_description_headings
-        - container_ignore_headings
-        - not_developed_keywords
-        - pending_confirmation_keywords
-      properties:
-        preconditions_headings:
-          type: array
-          minItems: 1
-          maxItems: 50
-          items:
-            type: string
-            minLength: 1
-            maxLength: 40
-        description_headings:
-          type: array
-          minItems: 1
-          maxItems: 50
-          items:
-            type: string
-            minLength: 1
-            maxLength: 40
-        constraints_headings:
-          type: array
-          minItems: 1
-          maxItems: 50
-          items:
-            type: string
-            minLength: 1
-            maxLength: 40
-        historical_description_headings:
-          type: array
-          maxItems: 80
-          items:
-            type: string
-            minLength: 1
-            maxLength: 40
-        container_ignore_headings:
-          type: array
-          maxItems: 50
-          items:
-            type: string
-            minLength: 1
-            maxLength: 40
-        not_developed_keywords:
-          type: array
-          maxItems: 30
-          items:
-            type: string
-            minLength: 1
-            maxLength: 40
-        pending_confirmation_keywords:
-          type: array
-          maxItems: 30
-          items:
-            type: string
-            minLength: 1
-            maxLength: 40
-
-    ImportRuleTemplateItem:
-      type: object
-      required: [id, name, description, rules, is_builtin, enabled, batch_count, can_delete, created_by, created_at, updated_at]
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-        description:
-          type: string
-        rules:
-          $ref: '#/components/schemas/ImportRuleConfig'
-        is_builtin:
-          type: boolean
-        enabled:
-          type: boolean
-        batch_count:
+        edit_version:
           type: integer
-        can_delete:
+        can_write:
           type: boolean
-        created_by:
-          type: string
         created_at:
           type: string
         updated_at:
           type: string
+        workspaces:
+          $ref: '#/components/schemas/ProjectWorkspacesStatus'
 
-    ImportRuleTemplateCreateRequest:
+    UnifiedProjectOverview:
+      allOf:
+        - $ref: '#/components/schemas/UnifiedProjectSummary'
+        - type: object
+          required: [can_manage_members, can_delete, member_count]
+          properties:
+            can_manage_members:
+              type: boolean
+            can_delete:
+              type: boolean
+            member_count:
+              type: integer
+
+    ProjectContainerCreateRequest:
       type: object
       additionalProperties: false
-      required: [name, rules]
+      required: [name]
       properties:
         name:
           type: string
           minLength: 1
-          maxLength: 80
-        description:
+          maxLength: 200
+        customer:
           type: string
-          maxLength: 300
+          maxLength: 200
           default: ''
-        rules:
-          $ref: '#/components/schemas/ImportRuleConfig'
-        enabled:
+        platform_name:
+          type: string
+          maxLength: 200
+          default: ''
+        enable_manual:
           type: boolean
-          default: true
-
-    ImportRuleTemplateUpdateRequest:
-      type: object
-      additionalProperties: false
-      properties:
-        name:
+          default: false
+        baseline_id:
           type: [string, 'null']
-          minLength: 1
-          maxLength: 80
-        description:
-          type: [string, 'null']
-          maxLength: 300
-        rules:
-          oneOf:
-            - $ref: '#/components/schemas/ImportRuleConfig'
-            - type: 'null'
-        enabled:
-          type: [boolean, 'null']
-
-    ImportBatchSummary:
-      type: object
-      required:
-        - id
-        - product_line_id
-        - filename
-        - sha256
-        - bytes
-        - parser_version
-        - state
-        - attempts
-        - rule_template_id
-        - rule_template_name
-        - created_by
-        - created_at
-        - updated_at
-      properties:
-        id:
-          type: string
-        product_line_id:
-          type: string
-        filename:
-          type: string
-        sha256:
-          type: string
-        bytes:
-          type: integer
-        parser_version:
-          type: string
-        state:
-          type: string
-          enum: [queued, running, succeeded, partial, failed]
-        attempts:
-          type: integer
-        error_code:
-          type: [string, 'null']
-        error_message:
-          type: [string, 'null']
-        rule_template_id:
-          type: [string, 'null']
-        rule_template_name:
-          type: string
-        created_by:
-          type: string
-        created_at:
-          type: string
-        updated_at:
-          type: string
-
-    PrdTocNode:
-      type: object
-      required: [id, project_id, parent_id, position, node_kind, title, item_id, enabled, preset_key, updated_at]
-      properties:
-        id:
-          type: string
-        project_id:
-          type: string
-        parent_id:
-          type: [string, 'null']
-        position:
-          type: integer
-        node_kind:
-          type: string
-          enum: [section, requirement]
-        title:
-          type: string
-        item_id:
-          type: [string, 'null']
-        free_content:
-          type: [object, 'null']
-        enabled:
+          description: enable_manual=true 时必填
+        enable_prd:
           type: boolean
-        preset_key:
+          default: false
+        document_title:
           type: string
-        updated_at:
-          type: string
-
-    TocReorderRequest:
-      type: object
-      additionalProperties: false
-      required: [ordered_node_ids]
-      properties:
-        parent_id:
-          type: [string, 'null']
-          default: null
-        ordered_node_ids:
+          maxLength: 200
+          default: ''
+        requirement_ids:
           type: array
-          minItems: 1
           maxItems: 500
           items:
             type: string
+          default: []
 
-    TocReorderResponse:
+    ProjectMetadataUpdateRequest:
       type: object
-      required: [toc, draft_revision]
+      additionalProperties: false
       properties:
-        toc:
+        name:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 200
+        customer:
+          type: [string, 'null']
+          maxLength: 200
+        platform_name:
+          type: [string, 'null']
+          maxLength: 200
+
+    EnableManualWorkspaceRequest:
+      type: object
+      additionalProperties: false
+      required: [baseline_id]
+      properties:
+        baseline_id:
+          type: string
+          pattern: '^base_[0-9a-f]{32}$'
+
+    EnablePrdWorkspaceRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        document_title:
+          type: string
+          maxLength: 200
+          default: ''
+        requirement_ids:
           type: array
+          maxItems: 500
           items:
-            $ref: '#/components/schemas/PrdTocNode'
-        draft_revision:
-          type: integer
+            type: string
+          default: []
