@@ -3,63 +3,537 @@ import Account from './Account';
 import { useMemo, useState, useEffect, lazy, Suspense } from 'react';
 import { ArrowRight, BookOpen, Check, CircleHelp, FolderKanban, Layers, LogOut, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { Api, ApiError } from './api';
-import type { Actor } from './types';
+import type { Actor, ProjectHubTab } from './types';
 import Projects from './Projects';
 import Sources from './Sources';
 import GitServers from './GitServers';
 import AIServices from './AIServices';
 import TemplateCenter from './TemplateCenter';
 import HelpCenter from './help/HelpCenter';
-const Editor=lazy(()=>import('./Editor'));
-const Materials=lazy(()=>import('./MaterialLibrary'));
-const WritingProjects=lazy(()=>import('./MaterialProjects'));
-const WritingEditor=lazy(()=>import('./MaterialWorkspace'));
-const PrdLibrary=lazy(()=>import('./prd/PrdLibrary'));
-const PrdProjects=lazy(()=>import('./prd/PrdProjects'));
-const PrdWorkspace=lazy(()=>import('./prd/PrdWorkspace'));
-const PrdDictionary=lazy(()=>import('./prd/PrdDictionary'));
+const ProjectHub = lazy(() => import('./ProjectHub'));
+const Materials = lazy(() => import('./MaterialLibrary'));
+const WritingProjects = lazy(() => import('./MaterialProjects'));
+const WritingEditor = lazy(() => import('./MaterialWorkspace'));
+const PrdLibrary = lazy(() => import('./prd/PrdLibrary'));
+const PrdDictionary = lazy(() => import('./prd/PrdDictionary'));
 import { Button, ErrorBox, Field } from './ui';
 
-type Page='projects' | 'sources' | 'git-settings' | 'ai-settings' | 'users' | 'account' | 'word-templates' | 'materials' | 'material-projects' | 'material-editor' | 'editor' | 'prd-library' | 'prd-projects' | 'prd-project' | 'prd-dictionary' | 'help';
-type NavPage=Exclude<Page,'editor'|'material-editor'|'prd-project'>;
-const PAGE_LABELS:Record<Page,string>={projects:'项目手册',sources:'标准手册源','git-settings':'Git 服务配置','ai-settings':'AI服务管理',users:'用户管理',account:'账户设置','word-templates':'Word 模板',materials:'素材库','material-projects':'素材编写项目','material-editor':'素材编写工作台',editor:'项目编辑器','prd-library':'标准需求库','prd-projects':'项目需求规格','prd-project':'项目需求规格','prd-dictionary':'字典管理',help:'使用帮助'};
+type Page =
+    | 'projects'
+    | 'project-hub'
+    | 'sources'
+    | 'git-settings'
+    | 'ai-settings'
+    | 'users'
+    | 'account'
+    | 'word-templates'
+    | 'materials'
+    | 'material-projects'
+    | 'material-editor'
+    | 'prd-library'
+    | 'prd-dictionary'
+    | 'help';
+type NavPage = Exclude<Page, 'project-hub' | 'material-editor'>;
+const PAGE_LABELS: Record<Page, string> = {
+    projects: '项目管理',
+    'project-hub': '项目管理',
+    sources: '标准手册源',
+    'git-settings': 'Git 服务配置',
+    'ai-settings': 'AI服务管理',
+    users: '用户管理',
+    account: '账户设置',
+    'word-templates': 'Word 模板',
+    materials: '素材库',
+    'material-projects': '素材编写项目',
+    'material-editor': '素材编写工作台',
+    'prd-library': '标准需求库',
+    'prd-dictionary': '字典管理',
+    help: '使用帮助',
+};
 
 export default function App() {
-    const [username,setUsername]=useState(''),[password,setPassword]=useState(''),[memberProject,setMemberProject]=useState('');
-    const [restoring,setRestoring]=useState(true),[retry,setRetry]=useState(0),[restoreError,setRestoreError]=useState('');
-    const [actor, setActor] = useState<Actor | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
-    const [page, setPage] = useState<Page>('projects'), [project, setProject] = useState('');
-    const [helpContext,setHelpContext]=useState<{articleId?:string;sourcePage:Page;sourceLabel:string}|null>(null);
-    const [compatReadonly,setCompatReadonly]=useState(false);
-    const [materialEnabled,setMaterialEnabled]=useState(false);
-    const [prdEnabled,setPrdEnabled]=useState(true);
-    const [importMethods,setImportMethods]=useState<string[]>([]);
-    useEffect(()=>{let valid=true;setMaterialEnabled(false);setPrdEnabled(true);setCompatReadonly(false);setImportMethods([]);if(actor)new Api().get<{material_enabled?:boolean;prd_enabled?:boolean;compat_readonly?:boolean;source_import_methods?:string[]}>('/runtime/capabilities').then(c=>{if(valid){setMaterialEnabled(c.material_enabled===true);setPrdEnabled(c.prd_enabled!==false);setCompatReadonly(c.compat_readonly===true);setImportMethods(Array.isArray(c.source_import_methods)?c.source_import_methods:[]);}}).catch(()=>{});return()=>{valid=false;};},[actor?.id]);
+    const [username, setUsername] = useState(''),
+        [password, setPassword] = useState(''),
+        [memberProject, setMemberProject] = useState('');
+    const [restoring, setRestoring] = useState(true),
+        [retry, setRetry] = useState(0),
+        [restoreError, setRestoreError] = useState('');
+    const [actor, setActor] = useState<Actor | null>(null),
+        [error, setError] = useState(''),
+        [busy, setBusy] = useState(false);
+    const [page, setPage] = useState<Page>('projects'),
+        [project, setProject] = useState(''),
+        [projectTab, setProjectTab] = useState<ProjectHubTab | undefined>(undefined);
+    const [helpContext, setHelpContext] = useState<{ articleId?: string; sourcePage: Page; sourceLabel: string } | null>(null);
+    const [compatReadonly, setCompatReadonly] = useState(false);
+    const [materialEnabled, setMaterialEnabled] = useState(false);
+    const [prdEnabled, setPrdEnabled] = useState(true);
+    const [importMethods, setImportMethods] = useState<string[]>([]);
+    useEffect(() => {
+        let valid = true;
+        setMaterialEnabled(false);
+        setPrdEnabled(true);
+        setCompatReadonly(false);
+        setImportMethods([]);
+        if (actor)
+            new Api()
+                .get<{
+                    material_enabled?: boolean;
+                    prd_enabled?: boolean;
+                    compat_readonly?: boolean;
+                    source_import_methods?: string[];
+                }>('/runtime/capabilities')
+                .then((c) => {
+                    if (valid) {
+                        setMaterialEnabled(c.material_enabled === true);
+                        setPrdEnabled(c.prd_enabled !== false);
+                        setCompatReadonly(c.compat_readonly === true);
+                        setImportMethods(Array.isArray(c.source_import_methods) ? c.source_import_methods : []);
+                    }
+                })
+                .catch(() => {});
+        return () => {
+            valid = false;
+        };
+    }, [actor?.id]);
     const api = useMemo(() => new Api(), [actor?.id]);
-    useEffect(()=>{let valid=true;setRestoring(true);setRestoreError('');new Api().get<Actor>('/me').then(a=>{if(valid)setActor(a);}).catch(e=>{if(valid&&!(e instanceof ApiError&&e.status===401))setRestoreError(e.message);}).finally(()=>{if(valid)setRestoring(false);});return()=>{valid=false;};},[retry]);
-    useEffect(()=>{const expired=()=>{setActor(null);setPage('projects');setError('登录已失效，请重新登录。');};window.addEventListener('session-expired',expired);return()=>window.removeEventListener('session-expired',expired);},[]);
-    async function login(e: React.FormEvent) { e.preventDefault(); setBusy(true); setError(''); try {
-        const result=await new Api().send<{actor:Actor}>('/auth/login','POST',{username,password});
-        setActor(result.actor);setPassword('');
+    useEffect(() => {
+        let valid = true;
+        setRestoring(true);
+        setRestoreError('');
+        new Api()
+            .get<Actor>('/me')
+            .then((a) => {
+                if (valid) setActor(a);
+            })
+            .catch((e) => {
+                if (valid && !(e instanceof ApiError && e.status === 401)) setRestoreError(e.message);
+            })
+            .finally(() => {
+                if (valid) setRestoring(false);
+            });
+        return () => {
+            valid = false;
+        };
+    }, [retry]);
+    useEffect(() => {
+        const expired = () => {
+            setActor(null);
+            setPage('projects');
+            setError('登录已失效，请重新登录。');
+        };
+        window.addEventListener('session-expired', expired);
+        return () => window.removeEventListener('session-expired', expired);
+    }, []);
+    async function login(e: React.FormEvent) {
+        e.preventDefault();
+        setBusy(true);
+        setError('');
+        try {
+            const result = await new Api().send<{ actor: Actor }>('/auth/login', 'POST', { username, password });
+            setActor(result.actor);
+            setPassword('');
+        } catch (e) {
+            setError(e instanceof ApiError && e.status === 401 ? '用户名或密码不正确，或账户已停用。' : (e as Error).message);
+        } finally {
+            setBusy(false);
+        }
     }
-    catch (e) {
-        setError(e instanceof ApiError&&e.status===401?'用户名或密码不正确，或账户已停用。':(e as Error).message);
-    }
-    finally {
-        setBusy(false);
-    } }
-    if(restoring)return <main className="page" role="status">正在恢复登录…</main>;
-    if(restoreError)return <main className="page"><ErrorBox error={restoreError}/><Button onClick={()=>setRetry(v=>v+1)}>重试连接</Button></main>;
+    if (restoring)
+        return (
+            <main className="page" role="status">
+                正在恢复登录…
+            </main>
+        );
+    if (restoreError)
+        return (
+            <main className="page">
+                <ErrorBox error={restoreError} />
+                <Button onClick={() => setRetry((v) => v + 1)}>重试连接</Button>
+            </main>
+        );
     if (!actor)
-        return <div className="login-page"><div className="login-story"><div className="brand"><span className="brand-mark"><BookOpen size={21}/></span>一册・手册编辑交付平台</div><div><span className="eyebrow">MAKE IT PROJECT SPECIFIC</span><h1>每个项目，<br />都有自己的说明书。</h1><p>沿用标准知识，专注项目差异。<br />让在线手册和交付文档，从同一份内容出发。</p><div className="login-benefits"><span><Check size={16}/> 标准基线始终保留</span><span><Check size={16}/> 项目差异独立维护</span><span><Check size={16}/> 源码与 Word 同源交付</span></div></div><small>YICE / MANUAL STUDIO</small></div><main className="login-form"><span className="eyebrow">WELCOME TO YOUR WORKSPACE</span><h2>连接工作空间</h2><p>使用管理员创建的账户登录。</p><form onSubmit={login}><Field label="用户名"><input autoComplete="username" required maxLength={64} value={username} onChange={e=>setUsername(e.target.value)}/></Field><Field label="登录密码"><input type="password" autoComplete="current-password" required maxLength={256} value={password} onChange={e=>setPassword(e.target.value)}/></Field><ErrorBox error={error}/><Button kind="primary" disabled={busy}>{busy ? '连接中…' : '进入工作空间'}<ArrowRight size={17}/></Button></form><div className="login-footnote"><ShieldCheck size={17}/><span>仅连接当前运行的本地手册服务。</span></div></main></div>;
-    const navigate = (target: NavPage) => { if ((page === 'editor'||page==='material-editor') && window.onbeforeunload && !confirm('当前有未保存修改，确认离开编辑器？'))
-        return false; setPage(target);return true; };
+        return (
+            <div className="login-page">
+                <div className="login-story">
+                    <div className="brand">
+                        <span className="brand-mark">
+                            <BookOpen size={21} />
+                        </span>
+                        一册・手册编辑交付平台
+                    </div>
+                    <div>
+                        <span className="eyebrow">MAKE IT PROJECT SPECIFIC</span>
+                        <h1>
+                            每个项目，
+                            <br />
+                            都有自己的说明书。
+                        </h1>
+                        <p>
+                            沿用标准知识，专注项目差异。
+                            <br />
+                            让在线手册和交付文档，从同一份内容出发。
+                        </p>
+                        <div className="login-benefits">
+                            <span>
+                                <Check size={16} /> 标准基线始终保留
+                            </span>
+                            <span>
+                                <Check size={16} /> 项目差异独立维护
+                            </span>
+                            <span>
+                                <Check size={16} /> 源码与 Word 同源交付
+                            </span>
+                        </div>
+                    </div>
+                    <small>YICE / MANUAL STUDIO</small>
+                </div>
+                <main className="login-form">
+                    <span className="eyebrow">WELCOME TO YOUR WORKSPACE</span>
+                    <h2>连接工作空间</h2>
+                    <p>使用管理员创建的账户登录。</p>
+                    <form onSubmit={login}>
+                        <Field label="用户名">
+                            <input
+                                autoComplete="username"
+                                required
+                                maxLength={64}
+                                value={username}
+                                onChange={(e) => setUsername(e.target.value)}
+                            />
+                        </Field>
+                        <Field label="登录密码">
+                            <input
+                                type="password"
+                                autoComplete="current-password"
+                                required
+                                maxLength={256}
+                                value={password}
+                                onChange={(e) => setPassword(e.target.value)}
+                            />
+                        </Field>
+                        <ErrorBox error={error} />
+                        <Button kind="primary" disabled={busy}>
+                            {busy ? '连接中…' : '进入工作空间'}
+                            <ArrowRight size={17} />
+                        </Button>
+                    </form>
+                    <div className="login-footnote">
+                        <ShieldCheck size={17} />
+                        <span>仅连接当前运行的本地手册服务。</span>
+                    </div>
+                </main>
+            </div>
+        );
+    const navigate = (target: NavPage) => {
+        if ((page === 'project-hub' || page === 'material-editor') && window.onbeforeunload && !confirm('当前有未保存修改，确认离开编辑器？'))
+            return false;
+        setPage(target);
+        return true;
+    };
     const openHelp = (articleId?: string) => {
         if (page !== 'help') setHelpContext({ articleId, sourcePage: page, sourceLabel: PAGE_LABELS[page] });
-        if (page === 'help' && !articleId) { setPage('help'); return true; }
+        if (page === 'help' && !articleId) {
+            setPage('help');
+            return true;
+        }
         return navigate('help');
     };
-    async function openProject(id:string){try{const p=await api.get<{project_kind:string}>('/projects/'+id);if(p.project_kind==='material'&&!materialEnabled){setError('素材功能已暂时停用，已有数据保留。');return;}setProject(id);setPage(p.project_kind==='material'?'material-editor':'editor');}catch(e){setError((e as Error).message);}}
-    return <div className="app-shell"><aside className="app-sidebar"><div className="brand brand-text-only"><span className="brand-wordmark">一册</span><small className="brand-subtitle">手册编辑交付平台</small></div><div className="workspace-label"><span className="status-dot"/>本地工作空间</div><nav><span className="nav-caption">工作台</span><button className={page === 'projects' || page === 'editor' ? 'selected' : ''} onClick={() => navigate('projects')}><FolderKanban size={19}/>项目手册</button>{prdEnabled&&<button className={page==='prd-projects'||page==='prd-project'?'selected':''} onClick={()=>navigate('prd-projects')}><FolderKanban size={19}/>项目需求规格</button>}{prdEnabled&&<button className={page==='prd-library'?'selected':''} onClick={()=>navigate('prd-library')}><Layers size={19}/>标准需求库</button>}{prdEnabled&&actor.role==='admin'&&<button className={page==='prd-dictionary'?'selected':''} onClick={()=>navigate('prd-dictionary')}><SlidersHorizontal size={19}/>字典管理</button>}{materialEnabled&&<button className={page==='material-projects'||page==='material-editor'?'selected':''} onClick={()=>navigate('material-projects')}><FolderKanban size={19}/>素材编写项目</button>}<button className={page === 'sources' ? 'selected' : ''} onClick={() => navigate('sources')}><Layers size={19}/>标准手册源</button>{materialEnabled&&<button className={page==='materials'?'selected':''} onClick={()=>navigate('materials')}><Layers size={19}/>素材库</button>}<button className={page==='word-templates'?'selected':''} onClick={()=>navigate('word-templates')}><BookOpen size={19}/>Word 模板</button>{actor.role==='admin'&&<button className={page==='git-settings'?'selected':''} onClick={()=>navigate('git-settings')}><ShieldCheck size={19}/>Git 服务配置</button>}<button className={page==='ai-settings'?'selected':''} onClick={()=>navigate('ai-settings')}><ShieldCheck size={19}/>AI服务管理</button>{actor.role==='admin'&&<button className={page==='users'?'selected':''} onClick={()=>{setMemberProject('');navigate('users');}}><ShieldCheck size={19}/>用户管理</button>}<button className={page==='account'?'selected':''} onClick={()=>navigate('account')}><ShieldCheck size={19}/>账户设置</button><button className={page==='help'?'selected':''} onClick={()=>openHelp()}><CircleHelp size={19}/>使用帮助</button></nav><div className="sidebar-note"><BookOpen size={25}/><p>标准内容，一次维护。<br />项目差异，各自清晰。</p><small>源码 ZIP + Word DOCX</small></div><footer><span className="avatar">{(actor.username||actor.id).slice(0, 1).toUpperCase()}</span><span><b>{actor.username||actor.id}</b><small>{actor.protected?'超级管理员':{ admin: '管理员', editor: '内容编辑', viewer: '只读账户' }[actor.role]}</small></span><button aria-label="退出工作空间" disabled={busy} onClick={() => { if (window.onbeforeunload && !confirm('有未保存内容，确认退出？'))
-        return; setBusy(true);void api.send('/auth/logout','POST',{}).then(()=>{setActor(null);setPage('projects');}).catch(e=>setError(e.message)).finally(()=>setBusy(false)); }}><LogOut size={16}/></button></footer></aside><main className="app-main"><header className="app-topbar"><span>工作空间 <span className="breadcrumb-slash">/</span> {PAGE_LABELS[page] ?? '项目手册'}</span><span className="topbar-tag"><span className="status-dot"/>项目专属 · 同源交付</span></header><ErrorBox error={error} onClose={()=>setError('')}/>{compatReadonly&&<div className="notice" role="status">当前为兼容回退只读模式：项目、目录和历史交付可查看，暂不接受修改。</div>}{page==='help'?<HelpCenter actor={actor} capabilities={{materialEnabled,compatReadonly,sourceImportMethods:importMethods}} context={helpContext?{articleId:helpContext.articleId,sourcePage:helpContext.sourcePage,sourceLabel:helpContext.sourceLabel}:undefined} onBack={helpContext?()=>{setPage(helpContext.sourcePage);}:undefined}/>:page==='material-projects'?<Suspense fallback={<p role="status">正在读取素材项目…</p>}><WritingProjects api={api} actor={actor} onOpen={id=>{setProject(id);setPage('material-editor');}}/></Suspense>:page==='material-editor'?<Suspense fallback={<p role="status">正在打开素材编写工作台…</p>}><WritingEditor key={project} api={api} projectId={project} onBack={()=>navigate('material-projects')} onMembers={actor.role==='admin'?()=>{if(navigate('users'))setMemberProject(project);}:undefined}/></Suspense>:page==='materials'?<Suspense fallback={<p role="status">正在打开素材库…</p>}><Materials api={api} actor={actor}/></Suspense>:page==='word-templates'?<TemplateCenter api={api} onProject={id=>void openProject(id)} onBack={project?()=>void openProject(project):undefined} onHelp={()=>openHelp('word-templates')}/>:page==='ai-settings'?<AIServices api={api} onProject={id=>void openProject(id)} onBack={project?()=>void openProject(project):undefined} onHelp={()=>openHelp('ai-services')}/>:page==='users'?<Users api={api} materialEnabled={materialEnabled} actorId={actor.id} initialProjectId={memberProject||undefined} onResetSelf={()=>{setUsername(actor.username||actor.id);setActor(null);setPage('projects');}} onHelp={()=>openHelp('user-management')}/>:page==='account'?<Account api={api} protectedAccount={!!actor.protected} onChanged={()=>{setActor(null);setPage('projects');}}/>:page === 'git-settings' ? <GitServers api={api} onHelp={()=>openHelp('git-services')}/> : page === 'sources' ? <Sources api={api} actor={actor} onHelp={()=>openHelp('source-import')}/> : page === 'prd-projects' ? <Suspense fallback={<p role="status">正在打开项目需求规格…</p>}><PrdProjects api={api} actor={actor} onOpen={id => { setProject(id); setPage('prd-project'); }}/></Suspense> : page === 'prd-library' ? <Suspense fallback={<p role="status">正在打开标准需求库…</p>}><PrdLibrary api={api} actor={actor}/></Suspense> : page === 'prd-dictionary' && prdEnabled && actor.role === 'admin' ? <Suspense fallback={<p role="status">正在打开字典管理…</p>}><PrdDictionary api={api}/></Suspense> : page === 'prd-project' ? <Suspense fallback={<p role="status">正在打开项目需求规格…</p>}><PrdWorkspace key={project} api={api} projectId={project} onBack={() => navigate('prd-projects')}/></Suspense> : page === 'editor' ? <Suspense fallback={<p role="status">正在打开项目编辑器…</p>}><Editor key={project} api={api} projectId={project} onManageTemplates={()=>navigate('word-templates')} onManageAI={()=>navigate('ai-settings')} onBack={() => navigate('projects')} onHelp={articleId => openHelp(articleId)}/></Suspense> : <Projects api={api} actor={actor} onOpen={id => { setProject(id); setPage('editor'); }} onOpenPrd={prdEnabled ? (id => { setProject(id); setPage('prd-project'); }) : undefined} onHelp={()=>openHelp('project-create')}/>}</main></div>;
+    function enterProjectHub(id: string, initialTab?: ProjectHubTab) {
+        setProject(id);
+        setProjectTab(initialTab);
+        setPage('project-hub');
+    }
+    async function openProject(id: string, initialTab?: ProjectHubTab) {
+        try {
+            const p = await api.get<{ project_kind?: string }>('/projects/' + id);
+            if (p.project_kind === 'material') {
+                if (!materialEnabled) {
+                    setError('素材功能已暂时停用，已有数据保留。');
+                    return;
+                }
+                setProject(id);
+                setPage('material-editor');
+                return;
+            }
+            enterProjectHub(id, initialTab);
+        } catch (e) {
+            setError((e as Error).message);
+        }
+    }
+    return (
+        <div className="app-shell">
+            <aside className="app-sidebar">
+                <div className="brand brand-text-only">
+                    <span className="brand-wordmark">一册</span>
+                    <small className="brand-subtitle">手册编辑交付平台</small>
+                </div>
+                <div className="workspace-label">
+                    <span className="status-dot" />
+                    本地工作空间
+                </div>
+                <nav>
+                    <span className="nav-caption">工作台</span>
+                    <button
+                        className={page === 'projects' || page === 'project-hub' ? 'selected' : ''}
+                        onClick={() => navigate('projects')}
+                    >
+                        <FolderKanban size={19} />
+                        项目管理
+                    </button>
+                    {prdEnabled && (
+                        <button className={page === 'prd-library' ? 'selected' : ''} onClick={() => navigate('prd-library')}>
+                            <Layers size={19} />
+                            标准需求库
+                        </button>
+                    )}
+                    {prdEnabled && actor.role === 'admin' && (
+                        <button
+                            className={page === 'prd-dictionary' ? 'selected' : ''}
+                            onClick={() => navigate('prd-dictionary')}
+                        >
+                            <SlidersHorizontal size={19} />
+                            字典管理
+                        </button>
+                    )}
+                    {materialEnabled && (
+                        <button
+                            className={page === 'material-projects' || page === 'material-editor' ? 'selected' : ''}
+                            onClick={() => navigate('material-projects')}
+                        >
+                            <FolderKanban size={19} />
+                            素材编写项目
+                        </button>
+                    )}
+                    <button className={page === 'sources' ? 'selected' : ''} onClick={() => navigate('sources')}>
+                        <Layers size={19} />
+                        标准手册源
+                    </button>
+                    {materialEnabled && (
+                        <button className={page === 'materials' ? 'selected' : ''} onClick={() => navigate('materials')}>
+                            <Layers size={19} />
+                            素材库
+                        </button>
+                    )}
+                    <button className={page === 'word-templates' ? 'selected' : ''} onClick={() => navigate('word-templates')}>
+                        <BookOpen size={19} />
+                        Word 模板
+                    </button>
+                    {actor.role === 'admin' && (
+                        <button className={page === 'git-settings' ? 'selected' : ''} onClick={() => navigate('git-settings')}>
+                            <ShieldCheck size={19} />
+                            Git 服务配置
+                        </button>
+                    )}
+                    <button className={page === 'ai-settings' ? 'selected' : ''} onClick={() => navigate('ai-settings')}>
+                        <ShieldCheck size={19} />
+                        AI服务管理
+                    </button>
+                    {actor.role === 'admin' && (
+                        <button
+                            className={page === 'users' ? 'selected' : ''}
+                            onClick={() => {
+                                setMemberProject('');
+                                navigate('users');
+                            }}
+                        >
+                            <ShieldCheck size={19} />
+                            用户管理
+                        </button>
+                    )}
+                    <button className={page === 'account' ? 'selected' : ''} onClick={() => navigate('account')}>
+                        <ShieldCheck size={19} />
+                        账户设置
+                    </button>
+                    <button className={page === 'help' ? 'selected' : ''} onClick={() => openHelp()}>
+                        <CircleHelp size={19} />
+                        使用帮助
+                    </button>
+                </nav>
+                <div className="sidebar-note">
+                    <BookOpen size={25} />
+                    <p>
+                        标准内容，一次维护。
+                        <br />
+                        项目差异，各自清晰。
+                    </p>
+                    <small>源码 ZIP + Word DOCX</small>
+                </div>
+                <footer>
+                    <span className="avatar">{(actor.username || actor.id).slice(0, 1).toUpperCase()}</span>
+                    <span>
+                        <b>{actor.username || actor.id}</b>
+                        <small>
+                            {actor.protected
+                                ? '超级管理员'
+                                : { admin: '管理员', editor: '内容编辑', viewer: '只读账户' }[actor.role]}
+                        </small>
+                    </span>
+                    <button
+                        aria-label="退出工作空间"
+                        disabled={busy}
+                        onClick={() => {
+                            if (window.onbeforeunload && !confirm('有未保存内容，确认退出？')) return;
+                            setBusy(true);
+                            void api
+                                .send('/auth/logout', 'POST', {})
+                                .then(() => {
+                                    setActor(null);
+                                    setPage('projects');
+                                })
+                                .catch((e) => setError(e.message))
+                                .finally(() => setBusy(false));
+                        }}
+                    >
+                        <LogOut size={16} />
+                    </button>
+                </footer>
+            </aside>
+            <main className="app-main">
+                <header className="app-topbar">
+                    <span>
+                        工作空间 <span className="breadcrumb-slash">/</span> {PAGE_LABELS[page] ?? '项目管理'}
+                    </span>
+                    <span className="topbar-tag">
+                        <span className="status-dot" />
+                        项目专属 · 同源交付
+                    </span>
+                </header>
+                <ErrorBox error={error} onClose={() => setError('')} />
+                {compatReadonly && (
+                    <div className="notice" role="status">
+                        当前为兼容回退只读模式：项目、目录和历史交付可查看，暂不接受修改。
+                    </div>
+                )}
+                {page === 'help' ? (
+                    <HelpCenter
+                        actor={actor}
+                        capabilities={{ materialEnabled, compatReadonly, sourceImportMethods: importMethods }}
+                        context={
+                            helpContext
+                                ? {
+                                      articleId: helpContext.articleId,
+                                      sourcePage: helpContext.sourcePage,
+                                      sourceLabel: helpContext.sourceLabel,
+                                  }
+                                : undefined
+                        }
+                        onBack={
+                            helpContext
+                                ? () => {
+                                      setPage(helpContext.sourcePage);
+                                  }
+                                : undefined
+                        }
+                    />
+                ) : page === 'material-projects' ? (
+                    <Suspense fallback={<p role="status">正在读取素材项目…</p>}>
+                        <WritingProjects
+                            api={api}
+                            actor={actor}
+                            onOpen={(id) => {
+                                setProject(id);
+                                setPage('material-editor');
+                            }}
+                        />
+                    </Suspense>
+                ) : page === 'material-editor' ? (
+                    <Suspense fallback={<p role="status">正在打开素材编写工作台…</p>}>
+                        <WritingEditor
+                            key={project}
+                            api={api}
+                            projectId={project}
+                            onBack={() => navigate('material-projects')}
+                            onMembers={
+                                actor.role === 'admin'
+                                    ? () => {
+                                          if (navigate('users')) setMemberProject(project);
+                                      }
+                                    : undefined
+                            }
+                        />
+                    </Suspense>
+                ) : page === 'materials' ? (
+                    <Suspense fallback={<p role="status">正在打开素材库…</p>}>
+                        <Materials api={api} actor={actor} />
+                    </Suspense>
+                ) : page === 'word-templates' ? (
+                    <TemplateCenter
+                        api={api}
+                        onProject={(id) => void openProject(id)}
+                        onBack={project ? () => void openProject(project) : undefined}
+                        onHelp={() => openHelp('word-templates')}
+                    />
+                ) : page === 'ai-settings' ? (
+                    <AIServices
+                        api={api}
+                        onProject={(id) => void openProject(id)}
+                        onBack={project ? () => void openProject(project) : undefined}
+                        onHelp={() => openHelp('ai-services')}
+                    />
+                ) : page === 'users' ? (
+                    <Users
+                        api={api}
+                        materialEnabled={materialEnabled}
+                        actorId={actor.id}
+                        initialProjectId={memberProject || undefined}
+                        onResetSelf={() => {
+                            setUsername(actor.username || actor.id);
+                            setActor(null);
+                            setPage('projects');
+                        }}
+                        onHelp={() => openHelp('user-management')}
+                    />
+                ) : page === 'account' ? (
+                    <Account
+                        api={api}
+                        protectedAccount={!!actor.protected}
+                        onChanged={() => {
+                            setActor(null);
+                            setPage('projects');
+                        }}
+                    />
+                ) : page === 'git-settings' ? (
+                    <GitServers api={api} onHelp={() => openHelp('git-services')} />
+                ) : page === 'sources' ? (
+                    <Sources api={api} actor={actor} onHelp={() => openHelp('source-import')} />
+                ) : page === 'prd-library' ? (
+                    <Suspense fallback={<p role="status">正在打开标准需求库…</p>}>
+                        <PrdLibrary api={api} actor={actor} />
+                    </Suspense>
+                ) : page === 'prd-dictionary' && prdEnabled && actor.role === 'admin' ? (
+                    <Suspense fallback={<p role="status">正在打开字典管理…</p>}>
+                        <PrdDictionary api={api} />
+                    </Suspense>
+                ) : page === 'project-hub' ? (
+                    <Suspense fallback={<p role="status">正在打开项目工作台…</p>}>
+                        <ProjectHub
+                            key={project}
+                            api={api}
+                            actor={actor}
+                            projectId={project}
+                            prdEnabled={prdEnabled}
+                            initialTab={projectTab}
+                            onBack={() => navigate('projects')}
+                            onManageTemplates={() => navigate('word-templates')}
+                            onManageAI={() => navigate('ai-settings')}
+                            onHelp={(articleId) => openHelp(articleId)}
+                            onDeleted={() => {
+                                setProject('');
+                                setPage('projects');
+                            }}
+                        />
+                    </Suspense>
+                ) : (
+                    <Projects
+                        api={api}
+                        actor={actor}
+                        prdEnabled={prdEnabled}
+                        onOpen={(id, tab) => enterProjectHub(id, tab)}
+                        onHelp={() => openHelp('project-create')}
+                    />
+                )}
+            </main>
+        </div>
+    );
 }

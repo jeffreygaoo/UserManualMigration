@@ -12,6 +12,45 @@ export type Operation = {
     position?: number;
     parent_node_id?: string|null;
 };
+export type ManualWorkspaceSummary = {
+    enabled: boolean;
+    baseline_id: string | null;
+    edit_version: number | null;
+};
+export type PrdWorkspaceSummary = {
+    enabled: boolean;
+    document_title: string;
+    draft_revision: number | null;
+    item_count: number;
+    delivery_count: number;
+};
+export type ProjectWorkspacesStatus = {
+    manual: ManualWorkspaceSummary;
+    prd: PrdWorkspaceSummary;
+};
+export type ProjectKind = 'standard' | 'prd' | 'container' | 'material';
+export type UnifiedProjectSummary = {
+    id: string;
+    owner: string;
+    creator_name: string;
+    name: string;
+    customer: string;
+    platform_name: string;
+    status: 'draft' | 'archived' | string;
+    project_kind: ProjectKind | string;
+    baseline_id: string | null;
+    edit_version: number;
+    can_write: boolean;
+    created_at: string;
+    updated_at: string;
+    workspaces: ProjectWorkspacesStatus;
+};
+export type UnifiedProjectOverview = UnifiedProjectSummary & {
+    can_manage_members: boolean;
+    can_delete: boolean;
+    member_count: number;
+};
+export type ProjectHubTab = 'prd' | 'manual' | 'settings';
 export type Project = {
     owner: string;
     creator_name: string;

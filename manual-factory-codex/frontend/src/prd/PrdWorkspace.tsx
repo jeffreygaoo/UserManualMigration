@@ -64,10 +64,12 @@ export default function PrdWorkspace({
     api,
     projectId,
     onBack,
+    embedded = false,
 }: {
     api: Api;
     projectId: string;
     onBack: () => void;
+    embedded?: boolean;
 }) {
     const [tab, setTab] = useState<'author' | 'delivery'>('author');
     const [data, setData] = useState<PrdWorkspaceData | null>(null);
@@ -429,7 +431,7 @@ export default function PrdWorkspace({
     }
 
     if (loading) return <Busy />;
-    if (!data) return <div className="page"><ErrorBox error={error} /><Button onClick={onBack}>返回项目列表</Button></div>;
+    if (!data) return <div className="page"><ErrorBox error={error} />{!embedded && <Button onClick={onBack}>返回项目列表</Button>}</div>;
 
     // Build flattened TOC display with sibling order & indentation (FE-3)
     const tocByParent = new Map<string | null, PrdTocNode[]>();
@@ -465,14 +467,16 @@ export default function PrdWorkspace({
         : '来源与版本';
 
     return (
-        <div className={`page ${focusMode ? 'prd-focus-mode' : ''}`} data-testid="prd-workspace-root">
+        <div className={`page ${embedded ? 'prd-embedded' : ''} ${focusMode ? 'prd-focus-mode' : ''}`} data-testid="prd-workspace-root">
             {!focusMode && (
                 <>
                     <div className="page-heading">
                         <div>
-                            <button className="link-button" onClick={onBack} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
-                                <ArrowLeft size={14} />返回项目列表
-                            </button>
+                            {!embedded && (
+                                <button className="link-button" onClick={onBack} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
+                                    <ArrowLeft size={14} />返回项目列表
+                                </button>
+                            )}
                             <h1>{data.workspace.document_title || data.project.name}</h1>
                             <p>
                                 客户：{data.project.customer || '未填写'} · 当前修订 <b>R{data.workspace.draft_revision}</b> · 已纳入 {data.items.length} 条需求

@@ -75,6 +75,9 @@ const messages: Record<string, string> = {
     PRD_RULE_BUILTIN: '内置默认导入规则模板受保护，不可修改或删除，可复制为自定义模板后编辑。',
     PRD_RULE_IN_USE: '该导入规则模板已被历史导入批次引用，无法删除，请改为停用。',
     PRD_RULE_EXISTS: '导入规则模板名称已存在，请使用其他名称。',
+    WORKSPACE_ALREADY_ENABLED: '该工作区已开启，无需重复创建。',
+    PROJECT_KIND_UNSUPPORTED: '当前项目类型不支持该工作区操作。',
+    FEATURE_DISABLED: '当前部署未启用该功能。',
 };
 export class ApiError extends Error {
     constructor(public code: string, public status: number, message: string) { super(messages[code] || message || '操作失败，请稍后重试。'); }
