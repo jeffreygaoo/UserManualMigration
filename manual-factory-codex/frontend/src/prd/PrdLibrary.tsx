@@ -214,9 +214,11 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                 <div className="prd-inline-actions">
                     {canMaintain && (
                         <>
-                            <Button onClick={() => setTab(tab === 'import' ? 'library' : 'import')}>
-                                <Upload size={15} />{tab === 'import' ? '返回标准需求库' : '导入 Word 需规'}
-                            </Button>
+                            {tab !== 'import' && (
+                                <Button onClick={() => setTab('import')}>
+                                    <Upload size={15} />导入 Word 需规
+                                </Button>
+                            )}
                             <Button kind="primary" onClick={() => { setNewLine(selectedLine || 'ai_compute'); setShowCreate(true); }}>
                                 <FilePlus2 size={15} />新增标准子功能
                             </Button>
@@ -275,9 +277,9 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                             <div className="prd-row-meta">
                                                 <span>{r.product_line_name} / {r.module_name}{r.submodule_name ? ` / ${r.submodule_name}` : ''}</span>
                                                 <Badge tone={r.edit_status === 'published' ? 'green' : 'neutral'}>{EDIT_LABELS[r.edit_status]}</Badge>
-                                                <Badge tone={r.implementation_status === 'not_developed' ? 'neutral' : 'green'}>{IMPL_LABELS[r.implementation_status]}</Badge>
+                                                <Badge tone={r.implementation_status === 'implemented' ? 'green' : r.implementation_status === 'pending_confirmation' ? 'amber' : 'neutral'}>{IMPL_LABELS[r.implementation_status]}</Badge>
                                                 <span>{r.latest_version_no > 0 ? `v${r.latest_version_no}` : '未发布'}</span>
-                                                {!!r.pending_items.length && <span style={{ color: '#b45309' }}>待确认 {r.pending_items.length}</span>}
+                                                {!!r.pending_items.length && <Badge tone="amber">待确认 {r.pending_items.length}</Badge>}
                                             </div>
                                         </div>
                                     </div>

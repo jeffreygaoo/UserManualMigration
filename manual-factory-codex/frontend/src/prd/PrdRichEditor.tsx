@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Image from '@tiptap/extension-image';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { Bold, Code, ImagePlus, Italic, List, ListOrdered, Merge, Split, Table2, Trash2, Undo2, Redo2 } from 'lucide-react';
 import type { RichDoc } from './types';
 import { EMPTY_RICH_DOC } from './types';
+import { extractClipboardImageFiles, uploadPrdImageFile, type PrdUploadScope } from './prdAssets';
 
 function resolveAssetUrl(src: unknown, assetId?: unknown): string | undefined {
     const aid = typeof assetId === 'string' && assetId.trim() ? assetId.trim() : '';
@@ -40,18 +41,34 @@ export default function PrdRichEditor({
     identity,
     uploadScope,
     label,
+    hideToolbar = false,
+    autoGrow = false,
+    onFocusEditor,
 }: {
     value: RichDoc | null | undefined;
     onChange?: (doc: RichDoc) => void;
     editable?: boolean;
     identity: string;
-    uploadScope?: { kind: 'standard' | 'project'; id: string };
+    uploadScope?: PrdUploadScope;
     label?: string;
+    hideToolbar?: boolean;
+    autoGrow?: boolean;
+    onFocusEditor?: (editor: Editor) => void;
 }) {
     const [uploading, setUploading] = useState(false);
     const [uploadErr, setUploadErr] = useState('');
     const changeRef = useRef(onChange);
     changeRef.current = onChange;
+    const focusRef = useRef(onFocusEditor);
+    focusRef.current = onFocusEditor;
+    const editableRef = useRef(editable);
+    editableRef.current = editable;
+    const uploadingRef = useRef(uploading);
+    uploadingRef.current = uploading;
+    const scopeRef = useRef(uploadScope);
+    scopeRef.current = uploadScope;
+    const uploadHandlerRef = useRef<(files: File[]) => Promise<void>>(async () => {});
+
     const syncedRef = useRef<{ identity: string; serialized: string }>({
         identity,
         serialized: JSON.stringify(value || EMPTY_RICH_DOC),
@@ -74,6 +91,17 @@ export default function PrdRichEditor({
                     'aria-label': label || '需求富文本编辑器',
                     'data-testid': 'prd-rich-editor',
                 },
+                handlePaste: (_view, event) => {
+                    if (!editableRef.current || uploadingRef.current || !scopeRef.current) return false;
+                    const imageFiles = extractClipboardImageFiles(event.clipboardData);
+                    if (!imageFiles.length) return false;
+                    event.preventDefault();
+                    void uploadHandlerRef.current(imageFiles);
+                    return true;
+                },
+            },
+            onFocus: ({ editor: ed }) => {
+                focusRef.current?.(ed);
             },
             onUpdate: ({ editor: ed, transaction }) => {
                 if (!ed.isEditable || !transaction.docChanged) return;
@@ -98,37 +126,27 @@ export default function PrdRichEditor({
         editor.commands.setContent(incoming, { emitUpdate: false });
     }, [editor, identity, value]);
 
-    async function handleUploadImage(file: File) {
-        if (!editor || !uploadScope || uploading) return;
+    async function handleUploadImages(files: File[]) {
+        if (!editor || !scopeRef.current || uploadingRef.current || !files.length) return;
         setUploading(true);
         setUploadErr('');
         try {
-            const caption = file.name.replace(/\.[^.]+$/, '').slice(0, 120);
-            const url = `/api/v1/prd/assets/upload?scope_kind=${encodeURIComponent(uploadScope.kind)}&scope_id=${encodeURIComponent(uploadScope.id)}&caption=${encodeURIComponent(caption)}`;
-            const resp = await fetch(url, {
-                method: 'POST',
-                headers: { 'X-Requested-With': 'ManualFactory', 'Content-Type': file.type || 'application/octet-stream' },
-                credentials: 'same-origin',
-                body: await file.arrayBuffer(),
-            });
-            if (!resp.ok) {
-                const payload = await resp.json().catch(() => null);
-                throw new Error(payload?.error?.message || '图片上传失败');
+            for (const file of files) {
+                const uploaded = await uploadPrdImageFile(file, scopeRef.current);
+                editor
+                    .chain()
+                    .focus()
+                    .insertContent({
+                        type: 'image',
+                        attrs: {
+                            assetId: uploaded.id,
+                            src: uploaded.src,
+                            alt: uploaded.caption,
+                            caption: uploaded.caption,
+                        },
+                    })
+                    .run();
             }
-            const uploaded = (await resp.json()) as { id: string; src: string; caption?: string };
-            editor
-                .chain()
-                .focus()
-                .insertContent({
-                    type: 'image',
-                    attrs: {
-                        assetId: uploaded.id,
-                        src: uploaded.src,
-                        alt: uploaded.caption || caption,
-                        caption: uploaded.caption || caption,
-                    },
-                })
-                .run();
             const json = editor.getJSON() as RichDoc;
             syncedRef.current = { identity, serialized: JSON.stringify(json) };
             changeRef.current?.(json);
@@ -139,11 +157,13 @@ export default function PrdRichEditor({
         }
     }
 
+    uploadHandlerRef.current = handleUploadImages;
+
     if (!editor) return null;
 
     return (
-        <div className="prd-rich-box">
-            {editable && (
+        <div className={`prd-rich-box ${autoGrow ? 'prd-rich-autogrow' : ''}`}>
+            {editable && !hideToolbar && (
                 <div className="prd-rich-toolbar" role="toolbar" aria-label={label ? `${label}工具栏` : '格式工具栏'}>
                     <button type="button" title="加粗" className={editor.isActive('bold') ? 'active' : ''} onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={14} /></button>
                     <button type="button" title="斜体" className={editor.isActive('italic') ? 'active' : ''} onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={14} /></button>
@@ -171,7 +191,7 @@ export default function PrdRichEditor({
                                 onChange={(e) => {
                                     const f = e.target.files?.[0];
                                     e.target.value = '';
-                                    if (f) void handleUploadImage(f);
+                                    if (f) void handleUploadImages([f]);
                                 }}
                             />
                         </label>
@@ -180,8 +200,9 @@ export default function PrdRichEditor({
                     <button type="button" title="重做" onClick={() => editor.chain().focus().redo().run()}><Redo2 size={14} /></button>
                 </div>
             )}
+            {uploading && <p role="status" style={{ margin: '6px 10px', color: '#0369a1', fontSize: 12 }}>正在上传粘贴的图片…</p>}
             {uploadErr && <p role="alert" style={{ margin: '6px 10px', color: '#b91c1c', fontSize: 12 }}>{uploadErr}</p>}
-            <div className="prd-rich-content">
+            <div className={`prd-rich-content ${autoGrow ? 'prd-rich-content-autogrow' : ''}`}>
                 <EditorContent editor={editor} />
             </div>
         </div>

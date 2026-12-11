@@ -4,9 +4,8 @@ import { Api } from '../api';
 import type { Actor } from '../types';
 import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal } from '../ui';
 import './prd.css';
-import PrdBatchSelect from './PrdBatchSelect';
+import PrdRequirementTreeSelect from './PrdRequirementTreeSelect';
 import type { PrdProductLine, PrdRequirementSummary } from './types';
-import { IMPL_LABELS } from './types';
 
 type PrdProjectSummary = {
     id: string;
@@ -45,7 +44,6 @@ export default function PrdProjects({
     const [platform, setPlatform] = useState('');
     const [docTitle, setDocTitle] = useState('');
     const [lines, setLines] = useState<PrdProductLine[]>([]);
-    const [lineFilter, setLineFilter] = useState('');
     const [stdReqs, setStdReqs] = useState<PrdRequirementSummary[]>([]);
     const [pickedIds, setPickedIds] = useState<string[]>([]);
     const [busy, setBusy] = useState(false);
@@ -69,7 +67,6 @@ export default function PrdProjects({
         setShowCreate(true);
         setError('');
         setPickedIds([]);
-        setLineFilter('');
         try {
             const [pl, reqs] = await Promise.all([
                 api.get<PrdProductLine[]>('/prd/product-lines'),
@@ -111,8 +108,6 @@ export default function PrdProjects({
     const filtered = items.filter((p) =>
         (p.name + ' ' + p.customer + ' ' + (p.document_title || '')).toLowerCase().includes(query.toLowerCase()),
     );
-
-    const visibleStdReqs = stdReqs.filter((r) => !lineFilter || r.product_line_id === lineFilter);
 
     return (
         <div className="page">
@@ -203,59 +198,14 @@ export default function PrdProjects({
 
                         <div className="field">
                             <span>初始选配标准需求（可选，创建后也可随时在工作台增删）</span>
-                            <div className="prd-inline-actions" style={{ margin: '6px 0' }}>
-                                <select value={lineFilter} onChange={(e) => setLineFilter(e.target.value)}>
-                                    <option value="">全部产品线</option>
-                                    {lines.map((l) => (
-                                        <option key={l.id} value={l.id}>{l.name}</option>
-                                    ))}
-                                </select>
-                                <PrdBatchSelect
-                                    requirements={visibleStdReqs}
-                                    onAdd={(ids) => setPickedIds((prev) => Array.from(new Set([...prev, ...ids])))}
-                                    disabled={busy}
-                                />
-                                {visibleStdReqs.length > 0 && (
-                                    <Button
-                                        type="button"
-                                        onClick={() => {
-                                            const visIds = visibleStdReqs.map((r) => r.id);
-                                            const allSelected = visIds.every((id) => pickedIds.includes(id));
-                                            setPickedIds((prev) =>
-                                                allSelected ? prev.filter((id) => !visIds.includes(id)) : Array.from(new Set([...prev, ...visIds])),
-                                            );
-                                        }}
-                                    >
-                                        {visibleStdReqs.every((r) => pickedIds.includes(r.id)) ? '取消全选当前列表' : '全选当前列表'}
-                                    </Button>
-                                )}
-                                <small className="muted">已选 {pickedIds.length} 条</small>
-                            </div>
-                            {!stdReqs.length ? (
-                                <p className="muted" style={{ fontSize: 12 }}>
-                                    当前标准需求库尚无已发布条目；你可以先直接创建空白 PRD 项目，稍后再导入标准需求或新增项目专属需求。
-                                </p>
-                            ) : (
-                                <div className="prd-list" style={{ maxHeight: 200, overflowY: 'auto' }}>
-                                    {visibleStdReqs.map((r) => (
-                                        <label key={r.id} className="prd-row" style={{ cursor: 'pointer', padding: '6px 10px' }}>
-                                            <input
-                                                type="checkbox"
-                                                checked={pickedIds.includes(r.id)}
-                                                onChange={(e) =>
-                                                    setPickedIds((prev) => (e.target.checked ? [...prev, r.id] : prev.filter((x) => x !== r.id)))
-                                                }
-                                            />
-                                            <div className="prd-row-main">
-                                                <b>{r.req_code} · {r.title}</b>
-                                                <span className="prd-row-meta">
-                                                    {r.product_line_name} / {r.module_name} · v{r.latest_version_no} · {IMPL_LABELS[r.implementation_status]}
-                                                </span>
-                                            </div>
-                                        </label>
-                                    ))}
-                                </div>
-                            )}
+                            <PrdRequirementTreeSelect
+                                requirements={stdReqs}
+                                productLines={lines}
+                                selectedIds={pickedIds}
+                                onChange={setPickedIds}
+                                disabled={busy}
+                                emptyText="当前标准需求库尚无已发布条目；你可以先直接创建空白 PRD 项目，稍后再导入标准需求或新增项目专属需求。"
+                            />
                         </div>
 
                         <div className="form-footer" style={{ marginTop: 12 }}>

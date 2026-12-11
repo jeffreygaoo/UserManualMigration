@@ -69,6 +69,12 @@ const messages: Record<string, string> = {
     PRD_CANDIDATE_PUBLISHED: '该候选条目已发布，无法修改。',
     PRD_VERSION_IMMUTABLE: '已发布版本已锁定，不可直接修改，请先新建草稿版本。',
     PRD_AI_SPLIT_STALE: '预览后候选正文块已发生变化，请重新生成拆分方案后再确认应用。',
+    PRD_CODE_PREFIX_IMMUTABLE: '编号前缀创建后已锁定，不可修改。',
+    PRD_PRODUCT_LINE_EXISTS: '产品线名称或编号前缀已存在，请更换后重试。',
+    PRD_PRODUCT_LINE_IN_USE: '该产品线已关联标准需求、导入批次或目录节点，无法删除，请改为停用。',
+    PRD_RULE_BUILTIN: '内置默认导入规则模板受保护，不可修改或删除，可复制为自定义模板后编辑。',
+    PRD_RULE_IN_USE: '该导入规则模板已被历史导入批次引用，无法删除，请改为停用。',
+    PRD_RULE_EXISTS: '导入规则模板名称已存在，请使用其他名称。',
 };
 export class ApiError extends Error {
     constructor(public code: string, public status: number, message: string) { super(messages[code] || message || '操作失败，请稍后重试。'); }

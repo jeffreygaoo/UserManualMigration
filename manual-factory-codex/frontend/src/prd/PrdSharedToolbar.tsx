@@ -1,0 +1,203 @@
+import { useEffect, useState } from 'react';
+import type { Editor } from '@tiptap/react';
+import { Bold, Code, ImagePlus, Italic, List, ListOrdered, Merge, Redo2, Split, Table2, Trash2, Undo2 } from 'lucide-react';
+import { uploadPrdImageFile, type PrdUploadScope } from './prdAssets';
+
+export default function PrdSharedToolbar({
+    editor,
+    uploadScope,
+    activeSectionLabel,
+    disabled = false,
+}: {
+    editor: Editor | null;
+    uploadScope?: PrdUploadScope;
+    activeSectionLabel?: string;
+    disabled?: boolean;
+}) {
+    const [, setTick] = useState(0);
+    const [uploading, setUploading] = useState(false);
+    const [uploadErr, setUploadErr] = useState('');
+
+    useEffect(() => {
+        if (!editor) return;
+        const rerender = () => setTick((t) => t + 1);
+        editor.on('transaction', rerender);
+        editor.on('selectionUpdate', rerender);
+        return () => {
+            editor.off('transaction', rerender);
+            editor.off('selectionUpdate', rerender);
+        };
+    }, [editor]);
+
+    const ready = Boolean(editor && !disabled && !uploading);
+    const inTable = Boolean(editor && editor.isActive('table'));
+
+    async function handleUploadImage(file: File) {
+        if (!editor || !uploadScope || uploading) return;
+        setUploading(true);
+        setUploadErr('');
+        try {
+            const uploaded = await uploadPrdImageFile(file, uploadScope);
+            editor
+                .chain()
+                .focus()
+                .insertContent({
+                    type: 'image',
+                    attrs: {
+                        assetId: uploaded.id,
+                        src: uploaded.src,
+                        alt: uploaded.caption,
+                        caption: uploaded.caption,
+                    },
+                })
+                .run();
+        } catch (err) {
+            setUploadErr((err as Error).message || '图片上传失败');
+        } finally {
+            setUploading(false);
+        }
+    }
+
+    return (
+        <div className="prd-shared-toolbar" role="toolbar" aria-label="共享格式工具栏" data-testid="prd-shared-toolbar">
+            <div className="prd-shared-toolbar-main">
+                <div className="prd-rich-toolbar prd-shared-toolbar-controls">
+                    <button
+                        type="button"
+                        title="加粗"
+                        disabled={!ready}
+                        className={editor?.isActive('bold') ? 'active' : ''}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => editor?.chain().focus().toggleBold().run()}
+                    >
+                        <Bold size={14} />
+                    </button>
+                    <button
+                        type="button"
+                        title="斜体"
+                        disabled={!ready}
+                        className={editor?.isActive('italic') ? 'active' : ''}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => editor?.chain().focus().toggleItalic().run()}
+                    >
+                        <Italic size={14} />
+                    </button>
+                    <button
+                        type="button"
+                        title="无序列表"
+                        disabled={!ready}
+                        className={editor?.isActive('bulletList') ? 'active' : ''}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => editor?.chain().focus().toggleBulletList().run()}
+                    >
+                        <List size={14} />
+                    </button>
+                    <button
+                        type="button"
+                        title="有序列表"
+                        disabled={!ready}
+                        className={editor?.isActive('orderedList') ? 'active' : ''}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => editor?.chain().focus().toggleOrderedList().run()}
+                    >
+                        <ListOrdered size={14} />
+                    </button>
+                    <button
+                        type="button"
+                        title="代码块"
+                        disabled={!ready}
+                        className={editor?.isActive('codeBlock') ? 'active' : ''}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => editor?.chain().focus().toggleCodeBlock().run()}
+                    >
+                        <Code size={14} />
+                    </button>
+                    <button
+                        type="button"
+                        title="插入表格"
+                        disabled={!ready}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
+                    >
+                        <Table2 size={14} />表格
+                    </button>
+                    {uploadScope && (
+                        <label
+                            title={ready ? '上传并插入图片（也支持在正文直接 Ctrl+V 粘贴截图）' : '请先点击下方编辑区'}
+                            style={{ opacity: ready ? 1 : 0.5, pointerEvents: ready ? 'auto' : 'none' }}
+                        >
+                            <ImagePlus size={14} />插图
+                            <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp,image/gif"
+                                style={{ display: 'none' }}
+                                disabled={!ready}
+                                onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (f) void handleUploadImage(f);
+                                }}
+                            />
+                        </label>
+                    )}
+                    <button
+                        type="button"
+                        title="撤销"
+                        disabled={!ready}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => editor?.chain().focus().undo().run()}
+                    >
+                        <Undo2 size={14} />
+                    </button>
+                    <button
+                        type="button"
+                        title="重做"
+                        disabled={!ready}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => editor?.chain().focus().redo().run()}
+                    >
+                        <Redo2 size={14} />
+                    </button>
+                </div>
+                <span className="prd-shared-toolbar-hint">
+                    {activeSectionLabel ? `当前焦点：${activeSectionLabel}（支持 Ctrl+V 粘贴截图）` : '点击下方任意章节开始编辑（支持 Ctrl+V 粘贴截图）'}
+                </span>
+            </div>
+
+            {inTable && editor && !disabled && (
+                <div className="prd-table-quickbar" data-testid="prd-table-quickbar">
+                    <span className="prd-table-quickbar-label">表格快捷操作：</span>
+                    <button type="button" title="合并单元格" onMouseDown={(e) => e.preventDefault()} onClick={() => editor.chain().focus().mergeCells().run()}>
+                        <Merge size={13} />合并单元格
+                    </button>
+                    <button type="button" title="拆分单元格" onMouseDown={(e) => e.preventDefault()} onClick={() => editor.chain().focus().splitCell().run()}>
+                        <Split size={13} />拆分单元格
+                    </button>
+                    <button type="button" title="上方插行" onMouseDown={(e) => e.preventDefault()} onClick={() => editor.chain().focus().addRowBefore().run()}>
+                        上方插行
+                    </button>
+                    <button type="button" title="下方插行" onMouseDown={(e) => e.preventDefault()} onClick={() => editor.chain().focus().addRowAfter().run()}>
+                        下方插行
+                    </button>
+                    <button type="button" title="删除当前行" onMouseDown={(e) => e.preventDefault()} onClick={() => editor.chain().focus().deleteRow().run()}>
+                        删行
+                    </button>
+                    <button type="button" title="左侧插列" onMouseDown={(e) => e.preventDefault()} onClick={() => editor.chain().focus().addColumnBefore().run()}>
+                        左侧插列
+                    </button>
+                    <button type="button" title="右侧插列" onMouseDown={(e) => e.preventDefault()} onClick={() => editor.chain().focus().addColumnAfter().run()}>
+                        右侧插列
+                    </button>
+                    <button type="button" title="删除当前列" onMouseDown={(e) => e.preventDefault()} onClick={() => editor.chain().focus().deleteColumn().run()}>
+                        删列
+                    </button>
+                    <button type="button" className="danger" title="删除整个表格" onMouseDown={(e) => e.preventDefault()} onClick={() => editor.chain().focus().deleteTable().run()}>
+                        <Trash2 size={13} />删表
+                    </button>
+                </div>
+            )}
+
+            {uploadErr && <p role="alert" style={{ margin: '4px 10px 6px', color: '#b91c1c', fontSize: 12 }}>{uploadErr}</p>}
+        </div>
+    );
+}

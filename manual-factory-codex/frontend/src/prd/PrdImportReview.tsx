@@ -1,12 +1,20 @@
-import { useEffect, useState } from 'react';
-import { Download, GitMerge, RefreshCw, Scissors, Sparkles, Upload, CheckCircle2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Download, GitMerge, RefreshCw, Scissors, Sparkles, Upload, CheckCircle2, CheckSquare } from 'lucide-react';
 import { Api } from '../api';
 import { Badge, Button, Busy, Empty, ErrorBox, Field } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdAiSplitModal from './PrdAiSplitModal';
 import PrdRichEditor from './PrdRichEditor';
-import type { ImplementationStatus, PrdImportBatch, PrdImportCandidate, PrdProductLine, RichDoc } from './types';
-import { IMPL_LABELS } from './types';
+import type {
+    ImplementationStatus,
+    PrdImportBatch,
+    PrdImportCandidate,
+    PrdImportRuleTemplate,
+    PrdOutlineItem,
+    PrdProductLine,
+    RichDoc,
+} from './types';
+import { BATCH_STATE_LABELS, DIAGNOSTIC_CODE_LABELS, IMPL_LABELS } from './types';
 
 function blockLabel(block: Record<string, unknown>): string {
     if (typeof block.text === 'string') return block.text;
@@ -15,6 +23,38 @@ function blockLabel(block: Record<string, unknown>): string {
     if (!Array.isArray(block.content)) return '';
     return block.content.map(blockLabel).filter(Boolean).join(' ');
 }
+
+export function findMatchingOutlineIndex(
+    outline: PrdOutlineItem[] | undefined,
+    cand: PrdImportCandidate | undefined,
+): number | null {
+    if (!outline || !outline.length || !cand) return null;
+    const rawBodyIdx = cand.source_locator?.body_index;
+    const candBodyIdx = typeof rawBodyIdx === 'number' ? rawBodyIdx : null;
+    if (candBodyIdx !== null) {
+        const exact = outline.find((o) => o.locator?.body_index === candBodyIdx);
+        if (exact) return exact.index;
+        let nearest: PrdOutlineItem | null = null;
+        for (const o of outline) {
+            const idx = typeof o.locator?.body_index === 'number' ? o.locator.body_index : null;
+            if (idx !== null && idx <= candBodyIdx) {
+                nearest = o;
+            }
+        }
+        if (nearest) return nearest.index;
+    }
+    const path = (cand.source_path || '').trim();
+    if (path) {
+        const byPath = outline.find((o) => o.path === path || o.raw_title === path);
+        if (byPath) return byPath.index;
+        const bySuffix = outline.find((o) => path.endsWith(o.title) || o.path.endsWith(path));
+        if (bySuffix) return bySuffix.index;
+    }
+    const byTitle = outline.find((o) => o.title === cand.title);
+    return byTitle ? byTitle.index : null;
+}
+
+type CandidateFilter = 'all' | 'pending' | 'published' | 'ignored' | 'duplicate';
 
 export default function PrdImportReview({
     api,
@@ -28,11 +68,14 @@ export default function PrdImportReview({
     onPublished?: () => void;
 }) {
     const [batches, setBatches] = useState<PrdImportBatch[]>([]);
+    const [ruleTemplates, setRuleTemplates] = useState<PrdImportRuleTemplate[]>([]);
+    const [ruleTemplateId, setRuleTemplateId] = useState('');
     const [activeBatchId, setActiveBatchId] = useState('');
     const [batch, setBatch] = useState<PrdImportBatch | null>(null);
     const [activeCandId, setActiveCandId] = useState('');
+    const [candFilter, setCandFilter] = useState<CandidateFilter>('all');
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
-    const [lineForUpload, setLineForUpload] = useState(selectedLine || 'ai_compute');
+    const [lineForUpload, setLineForUpload] = useState(selectedLine || productLines[0]?.id || 'ai_compute');
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -41,6 +84,8 @@ export default function PrdImportReview({
     const [splitAfter, setSplitAfter] = useState('');
     const [showAiSplit, setShowAiSplit] = useState(false);
     const [showAiComplete, setShowAiComplete] = useState(false);
+
+    const outlineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
     // Editable state for active candidate
     const [editTitle, setEditTitle] = useState('');
@@ -88,6 +133,14 @@ export default function PrdImportReview({
 
     useEffect(() => {
         void reloadBatches();
+        void api
+            .get<PrdImportRuleTemplate[]>('/prd/import-rules')
+            .then((list) => {
+                if (Array.isArray(list)) setRuleTemplates(list);
+            })
+            .catch(() => {
+                // Backward-compatible fallback when import-rules endpoint is absent
+            });
     }, [api]);
 
     useEffect(() => {
@@ -109,7 +162,32 @@ export default function PrdImportReview({
         return () => window.clearInterval(timer);
     }, [batch?.id, batch?.state]);
 
-    const activeCand: PrdImportCandidate | undefined = (batch?.candidates || []).find((c) => c.id === activeCandId);
+    const allCandidates = batch?.candidates || [];
+    const filteredCandidates = useMemo(() => {
+        return allCandidates.filter((c) => {
+            if (candFilter === 'all') return true;
+            if (candFilter === 'pending') return c.status === 'pending';
+            if (candFilter === 'published') return c.status === 'published';
+            if (candFilter === 'ignored') return c.status === 'ignored';
+            if (candFilter === 'duplicate') return c.status !== 'published' && Boolean(c.matched_requirement || c.target_req_id);
+            return true;
+        });
+    }, [allCandidates, candFilter]);
+
+    const activeCand: PrdImportCandidate | undefined = allCandidates.find((c) => c.id === activeCandId);
+
+    const matchedOutlineIndex = useMemo(
+        () => findMatchingOutlineIndex(batch?.outline, activeCand),
+        [batch?.outline, activeCand],
+    );
+
+    useEffect(() => {
+        if (matchedOutlineIndex === null) return;
+        const el = outlineRefs.current.get(matchedOutlineIndex);
+        if (el && typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+    }, [matchedOutlineIndex, activeCandId]);
 
     const hasUnsavedChanges = Boolean(
         activeCand &&
@@ -157,7 +235,14 @@ export default function PrdImportReview({
         setError('');
         setNotice('');
         try {
-            const url = `/api/v1/prd/imports/upload?product_line_id=${encodeURIComponent(lineForUpload)}&filename=${encodeURIComponent(file.name)}`;
+            const params = new URLSearchParams({
+                product_line_id: lineForUpload,
+                filename: file.name,
+            });
+            if (ruleTemplateId) {
+                params.set('rule_template_id', ruleTemplateId);
+            }
+            const url = `/api/v1/prd/imports/upload?${params.toString()}`;
             const resp = await fetch(url, {
                 method: 'POST',
                 headers: { 'X-Requested-With': 'ManualFactory', 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
@@ -277,22 +362,58 @@ export default function PrdImportReview({
         }
     }
 
+    const pendingVisibleIds = filteredCandidates.filter((c) => c.status === 'pending').map((c) => c.id);
+    const allPendingSelected =
+        pendingVisibleIds.length > 0 && pendingVisibleIds.every((id) => selectedIds.includes(id));
+
+    function toggleSelectAllPending() {
+        if (!pendingVisibleIds.length) return;
+        if (allPendingSelected) {
+            setSelectedIds((prev) => prev.filter((id) => !pendingVisibleIds.includes(id)));
+        } else {
+            setSelectedIds((prev) => Array.from(new Set([...prev, ...pendingVisibleIds])));
+        }
+    }
+
     if (loading) return <Busy />;
+
+    const filterCounts: Record<CandidateFilter, number> = {
+        all: allCandidates.length,
+        pending: allCandidates.filter((c) => c.status === 'pending').length,
+        published: allCandidates.filter((c) => c.status === 'published').length,
+        ignored: allCandidates.filter((c) => c.status === 'ignored').length,
+        duplicate: allCandidates.filter((c) => c.status !== 'published' && Boolean(c.matched_requirement || c.target_req_id)).length,
+    };
 
     return (
         <div>
-            <div className="prd-card" style={{ marginBottom: 16 }}>
-                <div className="prd-inline-actions" style={{ justifyContent: 'space-between' }}>
-                    <div className="prd-inline-actions">
-                        <label style={{ fontSize: 13 }}>
-                            目标产品线：
-                            <select value={lineForUpload} onChange={(e) => setLineForUpload(e.target.value)} style={{ marginLeft: 6 }}>
+            <div className="prd-card prd-import-toolbar-card" style={{ marginBottom: 16 }}>
+                <div className="prd-import-toolbar">
+                    <div className="prd-import-toolbar-group">
+                        <label className="prd-toolbar-field">
+                            <span>产品线</span>
+                            <select aria-label="目标产品线" value={lineForUpload} onChange={(e) => setLineForUpload(e.target.value)}>
                                 {productLines.map((l) => (
                                     <option key={l.id} value={l.id}>{l.name}</option>
                                 ))}
                             </select>
                         </label>
-                        <label className="button primary" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 14px', borderRadius: 8 }}>
+                        <label className="prd-toolbar-field">
+                            <span>导入规则</span>
+                            <select
+                                aria-label="导入规则模板"
+                                value={ruleTemplateId}
+                                onChange={(e) => setRuleTemplateId(e.target.value)}
+                            >
+                                <option value="">默认规则模板</option>
+                                {ruleTemplates.map((rt) => (
+                                    <option key={rt.id} value={rt.id}>
+                                        {rt.name}{rt.is_builtin ? '（内置）' : ''}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                        <label className="button primary prd-link-btn" style={{ cursor: 'pointer' }}>
                             <Upload size={15} />上传本地 DOCX
                             <input
                                 type="file"
@@ -306,22 +427,23 @@ export default function PrdImportReview({
                                 }}
                             />
                         </label>
-                        <a className="button" href="/api/v1/prd/imports/template" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <a className="button prd-link-btn" href="/api/v1/prd/imports/template">
                             <Download size={14} />下载标准导入模板
                         </a>
                     </div>
-                    <div className="prd-inline-actions">
+
+                    <div className="prd-import-toolbar-group">
                         <select value={activeBatchId} onChange={(e) => setActiveBatchId(e.target.value)} aria-label="选择导入批次">
                             <option value="">选择历史导入批次</option>
                             {batches.map((b) => (
                                 <option key={b.id} value={b.id}>
-                                    {b.filename} ({b.state} · {b.published_count ?? 0}/{b.candidate_count ?? 0})
+                                    {b.filename}（{BATCH_STATE_LABELS[b.state] || b.state} · {b.published_count ?? 0}/{b.candidate_count ?? 0}{b.rule_template_name ? ` · ${b.rule_template_name}` : ''}）
                                 </option>
                             ))}
                         </select>
                         {batch && (
                             <>
-                                <a className="button" href={`/api/v1/prd/imports/${batch.id}/original`} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                <a className="button prd-link-btn" href={`/api/v1/prd/imports/${batch.id}/original`} target="_blank" rel="noreferrer">
                                     <Download size={14} />下载原件
                                 </a>
                                 {(batch.state === 'failed' || batch.state === 'partial') && (
@@ -342,32 +464,58 @@ export default function PrdImportReview({
                 <div className="prd-grid-2" style={{ gridTemplateColumns: '320px 1fr' }}>
                     <div className="prd-card">
                         <h3>Word 原文章节预览 ({batch.outline?.length || 0})</h3>
-                        <p className="muted" style={{ fontSize: 12 }}>状态：{batch.state} · 解析器：{batch.parser_version || '等待解析'}</p>
+                        <p className="muted" style={{ fontSize: 12 }}>
+                            状态：{BATCH_STATE_LABELS[batch.state] || batch.state} · 规则：{batch.rule_template_name || '默认规则'} · 解析器：{batch.parser_version || '等待解析'}
+                        </p>
                         {batch.error_message && <p className="warning-text">{batch.error_message}</p>}
                         {!!batch.diagnostics?.length && (
                             <div style={{ marginBottom: 10 }}>
                                 <h4>转换诊断 ({batch.diagnostics.length})</h4>
                                 {batch.diagnostics.map((d, i) => (
-                                    <div key={i} className="prd-diff-box" style={{ borderColor: '#fde68a', background: '#fffbeb' }}>
-                                        <b>{d.code}</b>: {d.message}
+                                    <div key={i} className="prd-diag-card">
+                                        <div className="prd-diag-head">
+                                            <b>{DIAGNOSTIC_CODE_LABELS[d.code] || '解析诊断提示'}</b>
+                                            <span className="prd-diag-code">{d.code}</span>
+                                        </div>
+                                        <div className="prd-diag-msg">{d.message}</div>
                                     </div>
                                 ))}
                             </div>
                         )}
                         <div style={{ maxHeight: 540, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                            {(batch.outline || []).map((o) => (
-                                <div key={o.index} style={{ paddingLeft: Math.min(4, Math.max(0, o.level - 1)) * 10, fontSize: 12, borderLeft: '2px solid #e2e8f0' }}>
-                                    <b>H{o.level} {o.title}</b>
-                                    {o.preview && <div className="muted">{o.preview.slice(0, 90)}</div>}
-                                </div>
-                            ))}
+                            {(batch.outline || []).map((o) => {
+                                const isActiveOutline = matchedOutlineIndex === o.index;
+                                return (
+                                    <div
+                                        key={o.index}
+                                        ref={(el) => {
+                                            if (el) outlineRefs.current.set(o.index, el);
+                                            else outlineRefs.current.delete(o.index);
+                                        }}
+                                        className={`prd-outline-item ${isActiveOutline ? 'active' : ''}`}
+                                        data-active={isActiveOutline ? 'true' : 'false'}
+                                        data-testid={`outline-item-${o.index}`}
+                                        style={{ paddingLeft: 8 + Math.min(4, Math.max(0, o.level - 1)) * 10 }}
+                                    >
+                                        <b>H{o.level} {o.title}</b>
+                                        {o.preview && <div className="muted">{o.preview.slice(0, 90)}</div>}
+                                    </div>
+                                );
+                            })}
                         </div>
                     </div>
 
                     <div className="prd-card">
-                        <div className="prd-inline-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
-                            <h3>候选需求审核 ({batch.candidates?.length || 0})</h3>
+                        <div className="prd-inline-actions" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+                            <h3 style={{ margin: 0 }}>候选需求审核 ({filteredCandidates.length}/{allCandidates.length})</h3>
                             <div className="prd-inline-actions">
+                                <Button
+                                    type="button"
+                                    disabled={busy || !pendingVisibleIds.length}
+                                    onClick={toggleSelectAllPending}
+                                >
+                                    <CheckSquare size={14} />{allPendingSelected ? '取消全选待发布' : '全选待发布'}
+                                </Button>
                                 <Button disabled={busy || selectedIds.length < 2} onClick={() => void mergeSelected()}>
                                     <GitMerge size={14} />合并所选 ({selectedIds.length})
                                 </Button>
@@ -380,35 +528,65 @@ export default function PrdImportReview({
                             </div>
                         </div>
 
+                        <div className="prd-filter-bar" role="group" aria-label="候选状态筛选">
+                            {(
+                                [
+                                    ['all', '全部'],
+                                    ['pending', '待审核'],
+                                    ['published', '已发布'],
+                                    ['ignored', '已忽略'],
+                                    ['duplicate', '疑似重复'],
+                                ] as Array<[CandidateFilter, string]>
+                            ).map(([key, label]) => (
+                                <button
+                                    key={key}
+                                    type="button"
+                                    className={`prd-filter-pill ${candFilter === key ? 'active' : ''}`}
+                                    onClick={() => setCandFilter(key)}
+                                >
+                                    {label} ({filterCounts[key]})
+                                </button>
+                            ))}
+                        </div>
+
                         <div className="prd-list" style={{ maxHeight: 220, overflowY: 'auto', marginBottom: 14 }}>
-                            {(batch.candidates || []).map((c) => (
-                                <div key={c.id} className={`prd-row ${c.id === activeCandId ? 'selected' : ''}`} onClick={() => setActiveCandId(c.id)} style={{ cursor: 'pointer' }}>
-                                    <input
-                                        type="checkbox"
-                                        checked={selectedIds.includes(c.id)}
-                                        disabled={c.status === 'published'}
-                                        onClick={(e) => e.stopPropagation()}
-                                        onChange={(e) => {
-                                            setSelectedIds((prev) => (e.target.checked ? [...prev, c.id] : prev.filter((x) => x !== c.id)));
-                                        }}
-                                    />
-                                    <div className="prd-row-main">
-                                        <b>{c.title}</b>
-                                        <div className="prd-row-meta">
-                                            <span>{c.module_name}{c.submodule_name ? ` / ${c.submodule_name}` : ''}</span>
-                                            <Badge tone={c.status === 'published' ? 'green' : 'neutral'}>{c.status === 'published' ? '已发布' : c.status === 'ignored' ? '已忽略' : '待审核'}</Badge>
-                                            <Badge tone={c.implementation_status === 'not_developed' ? 'neutral' : 'green'}>{IMPL_LABELS[c.implementation_status]}</Badge>
-                                            {c.target_req_id && <span style={{ color: '#0369a1', fontWeight: 600 }}>将更新已有需求</span>}
-                                            {!c.target_req_id && c.matched_requirement && c.status !== 'published' && (
-                                                <span style={{ color: '#b45309', fontWeight: 600 }}>
-                                                    疑似已存在：{c.matched_requirement.req_code} (v{c.matched_requirement.latest_version_no || 0})
-                                                </span>
-                                            )}
-                                            {!!c.pending_items.length && <span style={{ color: '#b45309' }}>待确认 {c.pending_items.length}</span>}
+                            {!filteredCandidates.length ? (
+                                <p className="muted" style={{ fontSize: 12, margin: '8px 0' }}>当前筛选条件下没有候选需求。</p>
+                            ) : (
+                                filteredCandidates.map((c) => (
+                                    <div key={c.id} className={`prd-row ${c.id === activeCandId ? 'selected' : ''}`} onClick={() => setActiveCandId(c.id)} style={{ cursor: 'pointer' }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={selectedIds.includes(c.id)}
+                                            disabled={c.status === 'published'}
+                                            aria-label={`选择候选 ${c.title}`}
+                                            onClick={(e) => e.stopPropagation()}
+                                            onChange={(e) => {
+                                                setSelectedIds((prev) => (e.target.checked ? [...prev, c.id] : prev.filter((x) => x !== c.id)));
+                                            }}
+                                        />
+                                        <div className="prd-row-main">
+                                            <b>{c.title}</b>
+                                            <div className="prd-row-meta">
+                                                <span>{c.module_name}{c.submodule_name ? ` / ${c.submodule_name}` : ''}</span>
+                                                <Badge tone={c.status === 'published' ? 'green' : c.status === 'pending' ? 'amber' : 'neutral'}>
+                                                    {c.status === 'published' ? '已发布' : c.status === 'ignored' ? '已忽略' : '待审核'}
+                                                </Badge>
+                                                <Badge tone={c.implementation_status === 'implemented' ? 'green' : c.implementation_status === 'pending_confirmation' ? 'amber' : 'neutral'}>
+                                                    {IMPL_LABELS[c.implementation_status]}
+                                                </Badge>
+                                                {c.target_req_id && <span style={{ color: '#0369a1', fontWeight: 600 }}>将更新已有需求</span>}
+                                                {!c.target_req_id && c.matched_requirement && c.status !== 'published' && (
+                                                    <span style={{ color: '#b45309', fontWeight: 600 }}>
+                                                        疑似已存在：{c.matched_requirement.req_code} (v{c.matched_requirement.latest_version_no || 0})
+                                                    </span>
+                                                )}
+                                                {!!c.pending_items.length && <Badge tone="amber">待确认 {c.pending_items.length} 项</Badge>}
+                                            </div>
                                         </div>
                                     </div>
-                                </div>
-                            ))}
+                                ))
+                            )}
                         </div>
 
                         {activeCand && (

@@ -11,7 +11,45 @@ export type PrdProductLine = {
     name: string;
     code_prefix: string;
     position: number;
+    enabled?: boolean;
     requirement_count: number;
+    batch_count?: number;
+    can_delete?: boolean;
+    created_at?: string;
+};
+
+export type PrdImportRuleConfig = {
+    preconditions_headings: string[];
+    description_headings: string[];
+    constraints_headings: string[];
+    historical_description_headings: string[];
+    container_ignore_headings: string[];
+    not_developed_keywords: string[];
+    pending_confirmation_keywords: string[];
+};
+
+export type PrdImportRuleTemplate = {
+    id: string;
+    name: string;
+    description: string;
+    rules: PrdImportRuleConfig;
+    is_builtin: boolean;
+    enabled: boolean;
+    batch_count: number;
+    can_delete: boolean;
+    created_by: string;
+    created_at: string;
+    updated_at: string;
+};
+
+export const DEFAULT_IMPORT_RULE_CONFIG: PrdImportRuleConfig = {
+    preconditions_headings: ['前提条件', '前置条件'],
+    description_headings: ['需求说明', '功能说明', '功能描述'],
+    constraints_headings: ['约束及异常管理', '约束与异常处理', '异常处理', '约束条件'],
+    historical_description_headings: ['页面字段', '操作说明', '页面展示', '业务规则', '交互说明'],
+    container_ignore_headings: ['功能需求', '需求说明', '功能描述', '系统功能'],
+    not_developed_keywords: ['未开发', '规划中', '待开发'],
+    pending_confirmation_keywords: ['待确认', '待定', 'TBD'],
 };
 
 export type PrdCatalogNode = {
@@ -140,6 +178,8 @@ export type PrdImportBatch = {
     created_by: string;
     created_at: string;
     updated_at: string;
+    rule_template_id?: string | null;
+    rule_template_name?: string;
     candidate_count?: number;
     published_count?: number;
     outline?: PrdOutlineItem[];
@@ -287,6 +327,29 @@ export const EDIT_LABELS: Record<EditStatus, string> = {
     draft: '草稿',
     published: '已发布',
     archived: '已归档',
+};
+
+export const BATCH_STATE_LABELS: Record<PrdImportBatch['state'], string> = {
+    queued: '排队中',
+    running: '解析中',
+    partial: '部分成功（含诊断）',
+    succeeded: '解析完成',
+    failed: '解析失败',
+};
+
+export const DIAGNOSTIC_CODE_LABELS: Record<string, string> = {
+    MISSING_PRECONDITIONS: '缺少前提条件章节',
+    MISSING_DESCRIPTION: '缺少需求说明章节',
+    MISSING_CONSTRAINTS: '缺少约束及异常管理章节',
+    NO_HEADINGS_FOUND: '未识别到有效标题层级',
+    EMPTY_CANDIDATE_CONTENT: '候选需求正文为空',
+    HISTORICAL_HEADING_MAPPED: '已按历史章节规则归入需求说明',
+    UNMAPPED_SECTION: '存在未映射章节内容',
+    DUPLICATE_TITLE: '存在同名候选需求',
+    UNSUPPORTED_IMAGE: '包含暂不支持的图片格式',
+    TABLE_COMPLEX_MERGE: '包含复杂合并单元格表格',
+    PARSE_WARNING: '文档解析提示',
+    PARSE_ERROR: '文档解析异常',
 };
 
 export type PrdAiServiceItem = {
