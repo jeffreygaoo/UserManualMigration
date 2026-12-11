@@ -1091,10 +1091,9 @@ class PrdLibrary:
 
     def _validate_import_selection(
         self, con, batch, candidate_ids: list[str],
-        expected_targets: dict[str, dict[str, Any]] | None, enforce_conflict_check: bool,
+        expected_targets: dict[str, dict[str, Any]],
     ):
-        strict = expected_targets is not None or enforce_conflict_check
-        _, match = self._import_requirement_matches(con, batch['product_line_id']) if strict else (None, None)
+        _, match = self._import_requirement_matches(con, batch['product_line_id'])
         selection, blocked, conflicts, changed = [], [], [], []
         for cid in dict.fromkeys(candidate_ids):
             cand = con.execute(
@@ -1115,23 +1114,22 @@ class PrdLibrary:
                 req = con.execute('SELECT * FROM prd_requirements WHERE id=?', (target_id,)).fetchone()
                 if not req:
                     raise FactoryError('NOT_FOUND', 'Target standard requirement not found')
-            elif match is not None:
+            else:
                 matched = match(cand['title'], cand['module_name'])
                 if matched:
                     conflicts.append({'candidate_id': cid, 'matched_requirement': matched})
 
-            expected = (expected_targets or {}).get(cid)
-            if expected is not None:
-                expected_version = expected.get('expected_version_no')
-                actual_version = req['latest_version_no'] if req else None
-                if (
-                    ('target_req_id' in expected and expected['target_req_id'] != target_id)
-                    or (target_id and expected_version is not None and expected_version != actual_version)
-                ):
-                    changed.append({
-                        'candidate_id': cid, 'target_req_id': target_id,
-                        'expected_version_no': expected_version, 'actual_version_no': actual_version,
-                    })
+            expected = expected_targets.get(cid, {})
+            expected_version = expected.get('expected_version_no')
+            actual_version = req['latest_version_no'] if req else None
+            if (
+                expected.get('target_req_id') != target_id
+                or expected_version != actual_version
+            ):
+                changed.append({
+                    'candidate_id': cid, 'target_req_id': target_id,
+                    'expected_version_no': expected_version, 'actual_version_no': actual_version,
+                })
             selection.append((cand, description, req))
 
         for issues, code, message in (
@@ -1152,12 +1150,21 @@ class PrdLibrary:
         publish_immediately: bool = True,
         idempotency_key: str | None = None,
         expected_targets: dict[str, dict[str, Any]] | None = None,
-        enforce_conflict_check: bool = False,
     ) -> dict[str, Any]:
         """Publish selected candidates to the standard requirement library (new or updating existing draft)."""
         self.require_maintainer(actor)
         if not candidate_ids:
             raise FactoryError('INPUT_INVALID', '请至少选择 1 条候选需求')
+        candidate_ids = list(dict.fromkeys(candidate_ids))
+        expected_targets = {
+            cid: {key: target.get(key) for key in ('target_req_id', 'expected_version_no')}
+            for cid, target in (expected_targets or {}).items() if cid in candidate_ids
+        }
+        request_hash = hashlib.sha256(json.dumps({
+            'candidate_ids': sorted(candidate_ids),
+            'publish_immediately': publish_immediately,
+            'expected_targets': expected_targets,
+        }, sort_keys=True).encode()).hexdigest()
         created: list[dict[str, Any]] = []
         with self.db.transaction() as con:
             batch = con.execute('SELECT * FROM prd_import_batches WHERE id=?', (batch_id,)).fetchone()
@@ -1165,17 +1172,21 @@ class PrdLibrary:
                 raise FactoryError('NOT_FOUND', '导入批次不存在')
             if idempotency_key is not None:
                 receipt = con.execute(
-                    'SELECT batch_id, response_json FROM prd_import_publish_receipts WHERE idempotency_key=?',
+                    'SELECT batch_id, actor_id, response_json FROM prd_import_publish_receipts WHERE idempotency_key=?',
                     (idempotency_key,),
                 ).fetchone()
                 if receipt:
                     if receipt['batch_id'] != batch_id:
                         raise FactoryError('INPUT_INVALID', 'The idempotency key belongs to another import batch')
-                    return {**json.loads(receipt['response_json']), 'idempotent_replay': True}
+                    stored = json.loads(receipt['response_json'])
+                    if receipt['actor_id'] != actor.id or stored.get('request_hash') != request_hash:
+                        raise FactoryError('PRD_IMPORT_IDEMPOTENCY_CONFLICT',
+                                           'The idempotency key cannot be reused for this import request')
+                    return {**stored['response'], 'idempotent_replay': True}
 
             line = self._require_product_line(con, batch['product_line_id'])
             selection = self._validate_import_selection(
-                con, batch, candidate_ids, expected_targets, enforce_conflict_check,
+                con, batch, candidate_ids, expected_targets,
             )
             for cand, desc_doc, req in selection:
                 cid = cand['id']
@@ -1271,6 +1282,7 @@ class PrdLibrary:
             if idempotency_key is not None:
                 con.execute(
                     'INSERT INTO prd_import_publish_receipts VALUES(?,?,?,?,?)',
-                    (idempotency_key, batch_id, actor.id, _encode(response), now()),
+                    (idempotency_key, batch_id, actor.id,
+                     _encode({'request_hash': request_hash, 'response': response}), now()),
                 )
             return response

@@ -72,6 +72,14 @@ class PrdWorkflowSimplificationTests(PrdWorkflowFixture):
         self.assertIsNone(skipped['published_version_no'])
         self.assertEqual(self.publish(route, other)['published'][0]['action'], 'created')
 
+    def test_idempotency_key_rejects_changed_selection_in_same_batch(self):
+        route, (first, second) = self.upload_batch()
+        self.publish(route, first, idempotency_key='same-key')
+        error = self.publish(route, second, status=409, idempotency_key='same-key')['error']
+        self.assertEqual(error['code'], 'PRD_IMPORT_IDEMPOTENCY_CONFLICT')
+        self.assertEqual(self.req('GET', route)['candidates'][1]['readiness_state'], 'ready')
+        self.assertTrue(self.publish(route, first, idempotency_key='same-key')['idempotent_replay'])
+
     def test_name_conflict_rename_confirm_target_and_replay(self):
         original_route, originals = self.upload_batch()
         original_a, original_b = self.publish(original_route, *originals)['published']
@@ -79,7 +87,7 @@ class PrdWorkflowSimplificationTests(PrdWorkflowFixture):
         for candidate in (update, rename):
             self.assertEqual(candidate['readiness_state'], 'conflict')
             self.assertFalse(candidate['default_selected'])
-        failure = self.publish(route, update, rename, status=409)['error']
+        failure = self.publish(route, update, rename, status=409, expected_targets=None)['error']
         self.assertEqual(failure['code'], 'PRD_IMPORT_CONFLICT')
         self.assertEqual(
             [(issue['candidate_id'], issue['matched_requirement']['id']) for issue in failure['details']['issues']],
@@ -120,6 +128,10 @@ class PrdWorkflowSimplificationTests(PrdWorkflowFixture):
             'expected_latest_version_no': 1, 'title': original['title'],
             'module_name': original['module_name'], 'description': 'Version two',
         })
+        for targets in (None, {}, {update['id']: {'target_req_id': target_id}}):
+            missing = self.publish(route, create, update, status=409, expected_targets=targets)['error']
+            self.assertEqual(missing['code'], 'PRD_IMPORT_TARGET_CHANGED')
+            self.assertEqual(missing['details']['issues'][0]['actual_version_no'], 2)
         error = self.publish(route, create, update, status=409, expected_targets={
             update['id']: {'target_req_id': target_id, 'expected_version_no': 1},
         })['error']

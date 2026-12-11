@@ -199,7 +199,10 @@ class PrdWorkflowTests(PrdWorkflowFixture):
 
         # Link target_req_id and publish -> upgrades existing requirement to v2 without creating a duplicate!
         self.req('PUT', f"/prd/imports/{b2_id}/candidates/{c_dup['id']}", {'target_req_id': req1_id})
-        pub2 = self.req('POST', f'/prd/imports/{b2_id}/publish', {'candidate_ids': [c_dup['id']], 'publish_immediately': True})
+        pub2 = self.req('POST', f'/prd/imports/{b2_id}/publish', {
+            'candidate_ids': [c_dup['id']], 'publish_immediately': True,
+            'expected_targets': {c_dup['id']: {'target_req_id': req1_id, 'expected_version_no': 1}},
+        })
         self.assertEqual(pub2['published'][0]['requirement_id'], req1_id)
         self.assertEqual(pub2['published'][0]['version_no'], 2)
 

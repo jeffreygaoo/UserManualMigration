@@ -27045,9 +27045,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Prd Requirement Save And Publish Api V1 Prd Requirements  Req Id  Save And Publish Post"
+                  "$ref": "#/components/schemas/RequirementDetail"
                 }
               }
             }
@@ -27185,9 +27183,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Prd Requirement Upsert Draft Api V1 Prd Requirements  Req Id  Draft Put"
+                  "$ref": "#/components/schemas/RequirementDetail"
                 }
               }
             }
@@ -28148,9 +28144,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Prd Import Get Api V1 Prd Imports  Batch Id  Get"
+                  "$ref": "#/components/schemas/ImportBatchDetail"
                 }
               }
             }
@@ -28984,9 +28978,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Prd Candidates Publish Api V1 Prd Imports  Batch Id  Publish Post"
+                  "$ref": "#/components/schemas/ImportPublishResult"
                 }
               }
             }
@@ -34228,7 +34220,8 @@
                 "type": "null"
               }
             ],
-            "title": "Expected Targets"
+            "title": "Expected Targets",
+            "description": "For every selected update, include its confirmed target ID and latest version number."
           }
         },
         "additionalProperties": false,
@@ -34982,6 +34975,18 @@
           "message": {
             "type": "string",
             "title": "Message"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
           }
         },
         "type": "object",
@@ -35614,6 +35619,475 @@
           "doc_id"
         ],
         "title": "ImageReference"
+      },
+      "ImportBatchDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "product_line_id": {
+            "type": "string",
+            "title": "Product Line Id"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "parser_version": {
+            "type": "string",
+            "title": "Parser Version"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "rule_template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Template Id"
+          },
+          "rule_template_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Template Name"
+          },
+          "outline": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Outline"
+          },
+          "diagnostics": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Diagnostics"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ImportCandidateDetail"
+            },
+            "type": "array",
+            "title": "Candidates"
+          },
+          "existing_requirements": {
+            "items": {
+              "$ref": "#/components/schemas/ImportRequirementRef"
+            },
+            "type": "array",
+            "title": "Existing Requirements"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "product_line_id",
+          "filename",
+          "sha256",
+          "bytes",
+          "parser_version",
+          "state",
+          "attempts",
+          "error_code",
+          "error_message",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "rule_template_id",
+          "rule_template_name",
+          "outline",
+          "diagnostics",
+          "candidates",
+          "existing_requirements"
+        ],
+        "title": "ImportBatchDetail"
+      },
+      "ImportCandidateDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "batch_id": {
+            "type": "string",
+            "title": "Batch Id"
+          },
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "module_name": {
+            "type": "string",
+            "title": "Module Name"
+          },
+          "submodule_name": {
+            "type": "string",
+            "title": "Submodule Name"
+          },
+          "source_path": {
+            "type": "string",
+            "title": "Source Path"
+          },
+          "source_locator": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Source Locator"
+          },
+          "mapping_mode": {
+            "type": "string",
+            "title": "Mapping Mode"
+          },
+          "implementation_status": {
+            "type": "string",
+            "title": "Implementation Status"
+          },
+          "target_req_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Req Id"
+          },
+          "matched_requirement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportRequirementRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preconditions": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Preconditions"
+          },
+          "description": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Description"
+          },
+          "constraints": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Constraints"
+          },
+          "pending_items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pending Items"
+          },
+          "diagnostics": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Diagnostics"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "published",
+              "ignored"
+            ],
+            "title": "Status"
+          },
+          "published_req_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Req Id"
+          },
+          "published_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Version Id"
+          },
+          "readiness_state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "ready_with_pending",
+              "conflict",
+              "blocked",
+              "published"
+            ],
+            "title": "Readiness State"
+          },
+          "default_selected": {
+            "type": "boolean",
+            "title": "Default Selected"
+          },
+          "blocking_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Blocking Reasons"
+          },
+          "published_req_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Req Code"
+          },
+          "published_version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Version No"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "batch_id",
+          "position",
+          "title",
+          "module_name",
+          "submodule_name",
+          "source_path",
+          "source_locator",
+          "mapping_mode",
+          "implementation_status",
+          "target_req_id",
+          "matched_requirement",
+          "preconditions",
+          "description",
+          "constraints",
+          "pending_items",
+          "diagnostics",
+          "status",
+          "published_req_id",
+          "published_version_id",
+          "readiness_state",
+          "default_selected",
+          "blocking_reasons",
+          "published_req_code",
+          "published_version_no",
+          "updated_at"
+        ],
+        "title": "ImportCandidateDetail"
+      },
+      "ImportPublishResult": {
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "title": "Batch Id"
+          },
+          "idempotent_replay": {
+            "type": "boolean",
+            "title": "Idempotent Replay"
+          },
+          "published": {
+            "items": {
+              "$ref": "#/components/schemas/ImportPublishedCandidate"
+            },
+            "type": "array",
+            "title": "Published"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch_id",
+          "idempotent_replay",
+          "published"
+        ],
+        "title": "ImportPublishResult"
+      },
+      "ImportPublishedCandidate": {
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "title": "Candidate Id"
+          },
+          "requirement_id": {
+            "type": "string",
+            "title": "Requirement Id"
+          },
+          "req_code": {
+            "type": "string",
+            "title": "Req Code"
+          },
+          "version_id": {
+            "type": "string",
+            "title": "Version Id"
+          },
+          "version_no": {
+            "type": "integer",
+            "title": "Version No"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "created",
+              "updated"
+            ],
+            "title": "Action"
+          }
+        },
+        "type": "object",
+        "required": [
+          "candidate_id",
+          "requirement_id",
+          "req_code",
+          "version_id",
+          "version_no",
+          "action"
+        ],
+        "title": "ImportPublishedCandidate"
+      },
+      "ImportRequirementRef": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "req_code": {
+            "type": "string",
+            "title": "Req Code"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "module_name": {
+            "type": "string",
+            "title": "Module Name"
+          },
+          "submodule_name": {
+            "type": "string",
+            "title": "Submodule Name"
+          },
+          "latest_version_no": {
+            "type": "integer",
+            "title": "Latest Version No"
+          },
+          "edit_status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "archived"
+            ],
+            "title": "Edit Status"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "req_code",
+          "title",
+          "module_name",
+          "submodule_name",
+          "latest_version_no",
+          "edit_status"
+        ],
+        "title": "ImportRequirementRef"
       },
       "ImportRuleConfig": {
         "properties": {
@@ -37935,6 +38409,95 @@
         ],
         "title": "RequirementCreate"
       },
+      "RequirementDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "req_code": {
+            "type": "string",
+            "title": "Req Code"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "module_name": {
+            "type": "string",
+            "title": "Module Name"
+          },
+          "submodule_name": {
+            "type": "string",
+            "title": "Submodule Name"
+          },
+          "latest_version_no": {
+            "type": "integer",
+            "title": "Latest Version No"
+          },
+          "edit_status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "archived"
+            ],
+            "title": "Edit Status"
+          },
+          "product_line_id": {
+            "type": "string",
+            "title": "Product Line Id"
+          },
+          "product_line_name": {
+            "type": "string",
+            "title": "Product Line Name"
+          },
+          "implementation_status": {
+            "type": "string",
+            "title": "Implementation Status"
+          },
+          "latest_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version Id"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/RequirementVersionDetail"
+            },
+            "type": "array",
+            "title": "Versions"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "req_code",
+          "title",
+          "module_name",
+          "submodule_name",
+          "latest_version_no",
+          "edit_status",
+          "product_line_id",
+          "product_line_name",
+          "implementation_status",
+          "latest_version_id",
+          "updated_at",
+          "versions"
+        ],
+        "title": "RequirementDetail"
+      },
       "RequirementDraftUpdate": {
         "properties": {
           "title": {
@@ -38163,6 +38726,182 @@
           "module_name"
         ],
         "title": "RequirementSavePublish"
+      },
+      "RequirementVersionDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "requirement_id": {
+            "type": "string",
+            "title": "Requirement Id"
+          },
+          "version_no": {
+            "type": "integer",
+            "title": "Version No"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published"
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "module_name": {
+            "type": "string",
+            "title": "Module Name"
+          },
+          "submodule_name": {
+            "type": "string",
+            "title": "Submodule Name"
+          },
+          "preconditions": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Preconditions"
+          },
+          "description": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Description"
+          },
+          "constraints": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Constraints"
+          },
+          "applicable_versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Applicable Versions"
+          },
+          "dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dependencies"
+          },
+          "pending_items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pending Items"
+          },
+          "implementation_status": {
+            "type": "string",
+            "title": "Implementation Status"
+          },
+          "source_batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Batch Id"
+          },
+          "source_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Filename"
+          },
+          "source_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Path"
+          },
+          "source_locator": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Source Locator"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "requirement_id",
+          "version_no",
+          "status",
+          "title",
+          "module_name",
+          "submodule_name",
+          "preconditions",
+          "description",
+          "constraints",
+          "applicable_versions",
+          "dependencies",
+          "pending_items",
+          "implementation_status",
+          "source_batch_id",
+          "source_filename",
+          "source_path",
+          "source_locator",
+          "published_by",
+          "published_at",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "RequirementVersionDetail"
       },
       "RetryRequest": {
         "properties": {

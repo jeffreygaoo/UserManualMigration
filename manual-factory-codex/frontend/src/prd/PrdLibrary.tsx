@@ -226,6 +226,23 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
         };
     }
 
+    function handleSaveError(e: unknown) {
+        const err = e as Error & { code?: string; status?: number; details?: Record<string, unknown> | null };
+        const details = e instanceof ApiError ? e.details : err.details;
+        if (err.code === 'PRD_VERSION_CONFLICT' || err.status === 409) {
+            setVersionConflict({
+                message: err.message,
+                latestVersionNo:
+                    typeof details?.latest_version_no === 'number' ? details.latest_version_no : null,
+                latestVersionId:
+                    typeof details?.latest_version_id === 'string' ? details.latest_version_id : null,
+                publishedBy: typeof details?.published_by === 'string' ? details.published_by : null,
+                publishedAt: typeof details?.published_at === 'string' ? details.published_at : null,
+            });
+        }
+        setError(err.message);
+    }
+
     async function saveTempDraft() {
         if (!detail || !editing) return;
         setBusy(true);
@@ -255,7 +272,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
             setNotice('草稿已暂存，可随时退出后再次点击「编辑」继续处理。');
             await reload();
         } catch (e) {
-            setError((e as Error).message);
+            handleSaveError(e);
         } finally {
             setBusy(false);
         }
@@ -292,20 +309,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
             }
             await reload();
         } catch (e) {
-            const err = e as Error & { code?: string; status?: number; details?: Record<string, unknown> | null };
-            const details = e instanceof ApiError ? e.details : err.details;
-            if (err.code === 'PRD_VERSION_CONFLICT' || err.status === 409) {
-                setVersionConflict({
-                    message: err.message,
-                    latestVersionNo:
-                        typeof details?.latest_version_no === 'number' ? details.latest_version_no : null,
-                    latestVersionId:
-                        typeof details?.latest_version_id === 'string' ? details.latest_version_id : null,
-                    publishedBy: typeof details?.published_by === 'string' ? details.published_by : null,
-                    publishedAt: typeof details?.published_at === 'string' ? details.published_at : null,
-                });
-            }
-            setError(err.message);
+            handleSaveError(e);
         } finally {
             setBusy(false);
         }

@@ -672,7 +672,10 @@ describe('V1.2.3 PRD Workflow Simplification (FE-1 ~ FE-4)', () => {
             expect(titleInput().value).toBe('提交训练任务');
         });
 
-        it('initializes edit form from published version without draft and preserves all inputs on 409 PRD_VERSION_CONFLICT', async () => {
+        it.each([
+            ['保存并发布新版（v2）', 'save-and-publish', 'POST'],
+            ['暂存草稿', 'draft', 'PUT'],
+        ])('preserves edits and shows the latest version on conflict when using %s', async (button, endpoint, verb) => {
             const v1 = makeVersion({ id: 'ver_1', version_no: 1, status: 'published', title: '创建推理服务' });
             const v2Remote = makeVersion({
                 id: 'ver_2',
@@ -721,7 +724,7 @@ describe('V1.2.3 PRD Workflow Simplification (FE-1 ~ FE-4)', () => {
                     throw new Error(`Unexpected GET ${path}`);
                 },
                 send: (path, method) => {
-                    if (path === '/prd/requirements/req_1/save-and-publish' && method === 'POST') {
+                    if (path === `/prd/requirements/req_1/${endpoint}` && method === verb) {
                         throw new ApiError('PRD_VERSION_CONFLICT', 409, 'version conflict', {
                             latest_version_no: 2,
                             latest_version_id: 'ver_2',
@@ -770,9 +773,8 @@ describe('V1.2.3 PRD Workflow Simplification (FE-1 ~ FE-4)', () => {
                 setNativeValue(pendingInput(), '确认自动扩缩容阈值');
             });
 
-            // Click 保存并发布新版（v2） -> 409 PRD_VERSION_CONFLICT
             await act(async () => {
-                findBtn('保存并发布新版（v2）').click();
+                findBtn(button).click();
             });
             await flush();
 

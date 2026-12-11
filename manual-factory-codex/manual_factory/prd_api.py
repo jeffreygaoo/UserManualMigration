@@ -343,7 +343,124 @@ class CandidatePublish(StrictModel):
     candidate_ids: list[str] = Field(min_length=1, max_length=200)
     publish_immediately: bool = True
     idempotency_key: str | None = Field(default=None, max_length=64)
-    expected_targets: dict[str, ExpectedImportTarget] | None = None
+    expected_targets: dict[str, ExpectedImportTarget] | None = Field(
+        default=None, description='For every selected update, include its confirmed target ID and latest version number.'
+    )
+
+
+class PrdResponseModel(BaseModel):
+    model_config = ConfigDict(extra='allow')
+
+
+class ImportRequirementRef(PrdResponseModel):
+    id: str
+    req_code: str
+    title: str
+    module_name: str
+    submodule_name: str
+    latest_version_no: int
+    edit_status: Literal['draft', 'published', 'archived']
+
+
+class ImportCandidateDetail(PrdResponseModel):
+    id: str
+    batch_id: str
+    position: int
+    title: str
+    module_name: str
+    submodule_name: str
+    source_path: str
+    source_locator: dict[str, Any]
+    mapping_mode: str
+    implementation_status: str
+    target_req_id: str | None
+    matched_requirement: ImportRequirementRef | None
+    preconditions: dict[str, Any]
+    description: dict[str, Any]
+    constraints: dict[str, Any]
+    pending_items: list[str]
+    diagnostics: list[dict[str, Any]]
+    status: Literal['pending', 'published', 'ignored']
+    published_req_id: str | None
+    published_version_id: str | None
+    readiness_state: Literal['ready', 'ready_with_pending', 'conflict', 'blocked', 'published']
+    default_selected: bool
+    blocking_reasons: list[str]
+    published_req_code: str | None
+    published_version_no: int | None
+    updated_at: str
+
+
+class ImportBatchDetail(PrdResponseModel):
+    id: str
+    product_line_id: str
+    filename: str
+    sha256: str
+    bytes: int
+    parser_version: str
+    state: str
+    attempts: int
+    error_code: str | None
+    error_message: str | None
+    created_by: str
+    created_at: str
+    updated_at: str
+    rule_template_id: str | None
+    rule_template_name: str | None
+    outline: list[dict[str, Any]]
+    diagnostics: list[dict[str, Any]]
+    candidates: list[ImportCandidateDetail]
+    existing_requirements: list[ImportRequirementRef]
+
+
+class ImportPublishedCandidate(BaseModel):
+    candidate_id: str
+    requirement_id: str
+    req_code: str
+    version_id: str
+    version_no: int
+    action: Literal['created', 'updated']
+
+
+class ImportPublishResult(BaseModel):
+    batch_id: str
+    idempotent_replay: bool
+    published: list[ImportPublishedCandidate]
+
+
+class RequirementVersionDetail(PrdResponseModel):
+    id: str
+    requirement_id: str
+    version_no: int
+    status: Literal['draft', 'published']
+    title: str
+    module_name: str
+    submodule_name: str
+    preconditions: dict[str, Any]
+    description: dict[str, Any]
+    constraints: dict[str, Any]
+    applicable_versions: list[str]
+    dependencies: list[str]
+    pending_items: list[str]
+    implementation_status: str
+    source_batch_id: str | None
+    source_filename: str | None
+    source_path: str | None
+    source_locator: dict[str, Any]
+    published_by: str | None
+    published_at: str | None
+    created_by: str
+    created_at: str
+    updated_at: str
+
+
+class RequirementDetail(ImportRequirementRef):
+    product_line_id: str
+    product_line_name: str
+    implementation_status: str
+    latest_version_id: str | None
+    updated_at: str
+    versions: list[RequirementVersionDetail]
 
 
 class PrdProjectCreate(StrictModel):
@@ -535,7 +652,7 @@ def mount(router: APIRouter, service, Actor) -> None:
     def prd_requirement_draft(req_id: ReqId, actor: Actor) -> dict[str, Any]:
         return lib.create_draft_version(actor, req_id)
 
-    @router.post('/prd/requirements/{req_id}/save-and-publish')
+    @router.post('/prd/requirements/{req_id}/save-and-publish', response_model=RequirementDetail)
     def prd_requirement_save_and_publish(req_id: ReqId, body: RequirementSavePublish, actor: Actor) -> dict[str, Any]:
         return lib.save_requirement_edit(
             actor, req_id,
@@ -544,7 +661,7 @@ def mount(router: APIRouter, service, Actor) -> None:
             publish=True,
         )
 
-    @router.put('/prd/requirements/{req_id}/draft')
+    @router.put('/prd/requirements/{req_id}/draft', response_model=RequirementDetail)
     def prd_requirement_upsert_draft(req_id: ReqId, body: RequirementSavePublish, actor: Actor) -> dict[str, Any]:
         return lib.save_requirement_edit(
             actor, req_id,
@@ -595,7 +712,7 @@ def mount(router: APIRouter, service, Actor) -> None:
     def prd_imports_list(actor: Actor, product_line_id: str | None = None) -> list[dict[str, Any]]:
         return lib.list_import_batches(actor, product_line_id)
 
-    @router.get('/prd/imports/{batch_id}')
+    @router.get('/prd/imports/{batch_id}', response_model=ImportBatchDetail)
     def prd_import_get(batch_id: BatchId, actor: Actor) -> dict[str, Any]:
         return lib.get_import_batch(actor, batch_id)
 
@@ -627,7 +744,7 @@ def mount(router: APIRouter, service, Actor) -> None:
     def prd_candidate_merge(batch_id: BatchId, body: CandidateMerge, actor: Actor) -> dict[str, Any]:
         return lib.merge_candidates(actor, batch_id, body.candidate_ids, body.merged_title)
 
-    @router.post('/prd/imports/{batch_id}/publish')
+    @router.post('/prd/imports/{batch_id}/publish', response_model=ImportPublishResult)
     def prd_candidates_publish(batch_id: BatchId, body: CandidatePublish, actor: Actor) -> dict[str, Any]:
         return lib.publish_candidates(actor, batch_id, **body.model_dump(exclude_unset=True))
 

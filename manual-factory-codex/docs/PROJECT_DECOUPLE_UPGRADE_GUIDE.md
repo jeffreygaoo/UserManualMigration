@@ -1,7 +1,8 @@
-# 项目容器解耦（V1.2.1 / Schema 6）升级与回退方案
+# 项目容器解耦（V1.2.3 / Schema 7）升级与回退方案
 
-> **文档维护约定**：本文档为项目容器解耦及 Schema 6 演进的**唯一权威升级手册**。后续若数据结构、迁移脚本、兼容开关、接口契约或回退步骤发生任何变更，**必须同步更新本文档及文末「变更记录」**。  
-> **适用范围**：从 V1.0.0（Schema 2）、V1.1.0（Schema 3）、V1.1.1（Schema 4）或 V1.2.0（Schema 5）平滑升级至 V1.2.1（Schema 6）。
+> **文档维护约定**：本文档为项目容器解耦及 Schema 6、7 演进的**唯一权威升级手册**。后续若数据结构、迁移脚本、兼容开关、接口契约或回退步骤发生任何变更，**必须同步更新本文档及文末「变更记录」**。
+
+> **适用范围**：从 V1.0.0（Schema 2）、V1.1.0（Schema 3）、V1.1.1（Schema 4）、V1.2.0（Schema 5）或 V1.2.1（Schema 6）平滑升级至 V1.2.3（Schema 7）。
 
 ---
 
@@ -21,7 +22,13 @@
    - `MF_COMPAT_READONLY=1`：兼容只读模式保持可用，紧急情况下可先切只读保查看与下载。
    - `MF_ENABLE_PRD=0`：可独立关闭全部需规工作区入口与 `/prd/*`、`/workspaces/prd` 接口，不影响用户手册核心业务。
 
-### 1.2 接口向后兼容性矩阵
+### 1.2 Schema 7 增量迁移
+
+启动时检测到现有数据库版本低于 7，应用会在迁移前通过 SQLite Online Backup API 在 `MF_STORAGE` 生成 `before-prd-workflow-schema-<uuid>.sqlite3`。热备保留升级前的 Schema 版本和数据。Schema 7 新增 `prd_import_publish_receipts` 表及其索引，用于保存批量发布请求的幂等回执。直接从 Schema 2–5 升级时也会生成 §1.1 的 Schema 6 热备。
+
+调用批量发布接口更新现有标准需求时，每个更新候选都须通过 `expected_targets` 提交已确认的目标 ID 和最新版本号。若旧幂等回执缺少请求指纹，服务端返回 `409 PRD_IMPORT_IDEMPOTENCY_CONFLICT`。客户端应先重新读取批次，确认已发布条目，再对待处理条目发起新提交。
+
+### 1.3 接口向后兼容性矩阵
 | 接口类别 | 兼容性结论 | 说明 |
 | --- | --- | --- |
 | `GET /api/v1/projects` | **100% 向后兼容** | 默认 `view=legacy` 仍返回含手册工作区的项目；新增 `view=unified&workspace_filter=all\|manual\|prd` 供统一「项目管理」使用。 |
@@ -50,14 +57,14 @@
 ```powershell
 # 1. 停止当前运行中的 API 与 Worker（Ctrl+C 或停止服务）
 # 2. 手工备份当前数据目录
-Copy-Item -Recurse "<MF_STORAGE>" "<MF_STORAGE>_backup_before_v121"
+Copy-Item -Recurse "<MF_STORAGE>" "<MF_STORAGE>_backup_before_v123"
 
 # 3. 更新代码并重新构建前端生产产物
 cd manual-factory-codex/frontend
 npm ci
 npm run build
 
-# 4. 启动新版服务（首次启动自动生成 before-project-decouple-schema-*.sqlite3 热备并幂等升级至 Schema 6）
+# 4. 启动新版服务（首次启动自动生成 before-prd-workflow-schema-*.sqlite3 热备并幂等升级至 Schema 7）
 cd ..
 python -m manual_factory.launcher --host 127.0.0.1 --port 8000
 ```
@@ -65,16 +72,17 @@ python -m manual_factory.launcher --host 127.0.0.1 --port 8000
 ### 3.2 容器 / 服务端升级步骤（待正式发布确认后执行）
 1. 停止旧版服务容器（确保 API 与 Worker 均已退出，避免并发写入 SQLite）。
 2. 对挂载的持久化卷执行快照/冷备。
-3. 切换至包含 V1.2.1 前端构建产物与后端代码的新版本镜像（保持原有 `MF_STORAGE`、`MF_ENABLE_PRD` 等环境变量不变）。
+3. 切换至包含 V1.2.3 前端构建产物与后端代码的新版本镜像（保持原有 `MF_STORAGE`、`MF_ENABLE_PRD` 等环境变量不变）。
 4. 启动新版本容器，观察启动日志无 `SCHEMA_TOO_NEW` 或外键校验错误。
-5. 核对 `MF_STORAGE` 下已生成 `before-project-decouple-schema-*.sqlite3` 热备文件，且 `schema_version` 最大值为 `6`。
+5. 核对 `MF_STORAGE` 下已生成 `before-prd-workflow-schema-*.sqlite3`。在热备中确认 `schema_version` 最大值与升级前一致，在运行库中确认最大值为 `7`。
 
 ---
 
 ## 四、升级后验收清单
 
 1. **数据库与迁移检查**：
-   - `SELECT MAX(version) FROM schema_version;` 返回 `6`；
+   - `SELECT MAX(version) FROM schema_version;` 返回 `7`；
+   - `prd_import_publish_receipts` 表及 `prd_publish_receipts_batch` 索引存在；
    - `PRAGMA foreign_key_check;` 返回空；
    - `manual_workspaces` 行数与历史 `projects WHERE baseline_id IS NOT NULL AND status != 'deleted'` 一致。
 2. **存量数据零回归**：
@@ -90,7 +98,7 @@ python -m manual_factory.launcher --host 127.0.0.1 --port 8000
 
 ## 五、回退与应急预案
 
-> **重要警告**：旧版程序（Schema 2/3/4/5）**无法直接打开 Schema 6 数据库**（会触发 `SCHEMA_TOO_NEW` 保护）。回退时必须**将代码/镜像与数据库备份成对回退**，切勿直接用旧版镜像挂载 Schema 6 数据库，也切勿未归档就覆盖升级期间新产生的数据。
+> **重要警告**：旧版程序（Schema 2–6）**无法直接打开 Schema 7 数据库**（会触发 `SCHEMA_TOO_NEW` 保护）。回退时必须**将代码/镜像与数据库备份成对回退**，切勿直接用旧版镜像挂载 Schema 7 数据库，也切勿未归档就覆盖升级期间新产生的数据。
 
 ### 5.1 应急只读降级（不回退数据，优先保查询与下载）
 若升级后仅发现非数据损坏类写操作异常，可先启用兼容只读模式：
@@ -98,15 +106,15 @@ python -m manual_factory.launcher --host 127.0.0.1 --port 8000
 2. 此时所有写接口被拒绝，用户仍可浏览项目、查看正文和下载历史交付物。
 
 ### 5.2 完整版本回退步骤
-1. 停止 V1.2.1 服务（API 与 Worker），确认无进程占用 `factory.sqlite3`。
+1. 停止 V1.2.3 服务（API 与 Worker），确认无进程占用 `factory.sqlite3`。
 2. **安全归档新版数据（防止 WAL 丢失）**：
    - 切勿在未落盘 WAL 的情况下直接重命名 `factory.sqlite3` 并删除 `-wal`/`-shm`（异常停机后已提交但尚未 checkpoint 的记录仍存于 `-wal` 中）。
    - **推荐方式**：使用 SQLite Online Backup API 将当前库（自动合并 `-wal`）完整归档为独立只读副本，或先执行 `PRAGMA wal_checkpoint(TRUNCATE);` 并确认返回 `busy=0` 后，再连同主库一起归档：
      ```powershell
-     python -c "import sqlite3; from pathlib import Path; src=sqlite3.connect(r'<MF_STORAGE>\factory.sqlite3'); dst=sqlite3.connect(r'<MF_STORAGE>\factory.sqlite3.v121-rolled-back-archive'); src.backup(dst); dst.close(); src.close(); print('Archived OK')"
+     python -c "import sqlite3; from pathlib import Path; src=sqlite3.connect(r'<MF_STORAGE>\factory.sqlite3'); dst=sqlite3.connect(r'<MF_STORAGE>\factory.sqlite3.v123-rolled-back-archive'); src.backup(dst); dst.close(); src.close(); print('Archived OK')"
      ```
    - 如发生异常停机且无法执行上述命令，请将 `factory.sqlite3`、`factory.sqlite3-wal`、`factory.sqlite3-shm` **三文件成套复制**至归档目录，再继续下一步。
-3. **恢复升级前数据库**：清理当前 `MF_STORAGE` 下的 `factory.sqlite3` 及残留的 `factory.sqlite3-wal` / `factory.sqlite3-shm`，然后将自动热备 `MF_STORAGE/before-project-decouple-schema-<uuid>.sqlite3`（或升级前手工冷备的 `factory.sqlite3`）复制恢复为 `MF_STORAGE/factory.sqlite3`。
+3. **恢复升级前数据库**：清理当前 `MF_STORAGE` 下的 `factory.sqlite3` 及残留的 `factory.sqlite3-wal` / `factory.sqlite3-shm`，然后将本次升级生成的 `MF_STORAGE/before-prd-workflow-schema-<uuid>.sqlite3`（或对应的手工冷备）复制恢复为 `MF_STORAGE/factory.sqlite3`。恢复前核对备份时间和 Schema 版本，并确认它们与目标版本匹配。
 4. 切回上一版本代码/镜像并启动服务。
 5. 验证旧版首页登录、历史项目列表与交付物下载恢复正常。
 
