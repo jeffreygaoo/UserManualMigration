@@ -555,12 +555,12 @@ class ApiTests(unittest.TestCase):
         # persisted project. No document-read endpoint is called before export.
         self.client.close()
         with self.service.db.transaction() as con:
-            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],2)
+            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],4)
             con.execute('DROP TABLE save_mutations')
         self.app=create_app(self.settings);self.client=TestClient(self.app,headers={"X-Requested-With":"ManualFactory"});self.service=self.app.state.service
         with self.service.db.read() as con:
             self.assertIsNotNone(con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='save_mutations'").fetchone())
-            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],2)
+            self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0],4)
         job=self.request('POST',self.base+'/exports',{'expected_revision':1,'outputs':['zip','docx']},status=202)
         self.assertEqual(Worker(self.settings).run_once(),job['id'])
         finished=self.request('GET','/exports/'+job['id'])
@@ -733,7 +733,7 @@ class ApiTests(unittest.TestCase):
         if not (Path(__file__).resolve().parents[1]/'frontend/dist/index.html').exists(): self.skipTest('Frontend not built')
         response=self.client.get('/')
         self.assertEqual(response.status_code,200)
-        self.assertIn('项目手册工厂',response.text)
+        self.assertIn('一册・手册编辑交付平台',response.text)
 
     def test_unexpected_errors_are_structured_without_details(self):
         client=TestClient(self.app,raise_server_exceptions=False)

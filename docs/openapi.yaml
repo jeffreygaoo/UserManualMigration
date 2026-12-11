@@ -4,10 +4,10 @@ info:
   version: 1.1.1
   description: |
     需求规格说明书工作区「AI 拆分与补写」功能增量接口协议。
-    所有接口均挂载在现有 FastAPI 应用中，复用现有 Cookie Session 鉴权与 FactoryError 错误响应格式。
+    所有接口均挂载在现有 FastAPI `/api/v1` 路由前缀下，复用现有 Cookie Session 鉴权与 `{"error": {"code", "message"}}` 错误响应格式。
 servers:
-  - url: /api
-    description: Local & Production API prefix (or root depending on deployment proxy)
+  - url: /api/v1
+    description: FastAPI v1 API prefix
 
 paths:
   /prd/ai/services:
@@ -23,6 +23,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/PrdAiServicesResponse'
         '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
           $ref: '#/components/responses/ErrorResponse'
 
   /prd/imports/{batch_id}/candidates/{cand_id}/ai-split/preview:
@@ -51,6 +53,8 @@ paths:
                 $ref: '#/components/schemas/AiSplitPreviewResponse'
         '400':
           $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
         '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
@@ -61,13 +65,18 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '429':
           $ref: '#/components/responses/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/ErrorResponse'
+        '504':
+          $ref: '#/components/responses/ErrorResponse'
 
   /prd/imports/{batch_id}/candidates/{cand_id}/ai-split/apply:
     post:
       summary: 确认并应用 AI 拆分方案
       description: |
         按用户确认/微调后的分段列表，在单事务中将原候选无损拆分为多个候选条目（mapping_mode='ai_split'）。
-        校验 block_count_hash 一致性，若期间正文块被修改则返回 409 PRD_AI_SPLIT_STALE。
+        校验 blocks_sha256 一致性，若期间正文块被修改或方案已应用则返回 409 PRD_AI_SPLIT_STALE；
+        若分段区间非法则返回 422 AI_OUTPUT_INVALID。
       operationId: prdAiSplitApply
       tags: [PRD AI Split]
       parameters:
@@ -87,6 +96,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/AiSplitApplyResponse'
         '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '401':
           $ref: '#/components/responses/ErrorResponse'
         '403':
           $ref: '#/components/responses/ErrorResponse'
@@ -121,6 +132,8 @@ paths:
                 $ref: '#/components/schemas/AiCompleteResponse'
         '400':
           $ref: '#/components/responses/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
         '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
@@ -130,6 +143,10 @@ paths:
         '422':
           $ref: '#/components/responses/ErrorResponse'
         '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/ErrorResponse'
+        '504':
           $ref: '#/components/responses/ErrorResponse'
 
   /prd/ai/generations/{generation_id}/feedback:
@@ -158,9 +175,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PrdAiGenerationSummary'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
         '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
           $ref: '#/components/responses/ErrorResponse'
 
   /prd/ai/generations:
@@ -199,9 +220,13 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/PrdAiGenerationSummary'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
         '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
           $ref: '#/components/responses/ErrorResponse'
 
 components:
@@ -234,18 +259,35 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ErrorBody'
+            $ref: '#/components/schemas/ErrorEnvelope'
 
   schemas:
-    ErrorBody:
+    ErrorDetail:
       type: object
       required: [code, message]
       properties:
         code:
           type: string
-          examples: [AI_SELECTION_REQUIRED, AI_BUSY, AI_OUTPUT_INVALID, AI_STRUCTURE_CHANGED, PRD_AI_SPLIT_STALE]
+          examples:
+            - INPUT_INVALID
+            - FEATURE_DISABLED
+            - AI_SELECTION_REQUIRED
+            - AI_BUSY
+            - AI_RATE_LIMIT
+            - AI_NETWORK
+            - AI_TIMEOUT
+            - AI_OUTPUT_INVALID
+            - AI_STRUCTURE_CHANGED
+            - PRD_AI_SPLIT_STALE
         message:
           type: string
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
 
     RichDoc:
       type: object
@@ -308,10 +350,22 @@ components:
           default: ''
           description: 可选的补充拆分指导，例如“按按钮操作拆分为独立子功能”
 
+    AiSplitBlockPreview:
+      type: object
+      required: [index, type, summary]
+      properties:
+        index:
+          type: integer
+          minimum: 0
+        type:
+          type: string
+        summary:
+          type: string
+
     AiSplitSegment:
       type: object
       additionalProperties: false
-      required: [title, start_block, end_block]
+      required: [title, module_name, submodule_name, start_block, end_block, reason, block_preview]
       properties:
         title:
           type: string
@@ -320,11 +374,9 @@ components:
         module_name:
           type: string
           maxLength: 120
-          default: ''
         submodule_name:
           type: string
           maxLength: 120
-          default: ''
         start_block:
           type: integer
           minimum: 0
@@ -334,19 +386,10 @@ components:
         reason:
           type: string
           maxLength: 500
-          default: ''
         block_preview:
           type: array
-          description: 仅预览响应返回，用于展示该段包含的块摘要
           items:
-            type: object
-            properties:
-              index:
-                type: integer
-              type:
-                type: string
-              summary:
-                type: string
+            $ref: '#/components/schemas/AiSplitBlockPreview'
 
     AiSplitPreviewResponse:
       type: object
@@ -440,16 +483,13 @@ components:
           maxLength: 64
           description: candidate 为 pcnd_...；standard_draft 为 rqv_...；project_item 为 pri_...
         batch_id:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: scope_kind=candidate 时必填
         requirement_id:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: scope_kind=standard_draft 时必填
         project_id:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: scope_kind=project_item 时必填
         connection_id:
           type: string
@@ -462,7 +502,6 @@ components:
         mode:
           type: string
           enum: [fill_missing, expand, rewrite]
-          default: fill_missing
         target_sections:
           type: array
           minItems: 1
@@ -476,8 +515,7 @@ components:
           maxLength: 2000
           default: ''
         draft_overrides:
-          type: object
-          nullable: true
+          type: [object, 'null']
           additionalProperties: false
           description: 可选，传入编辑器中尚未保存的最新草稿内容作为补写上下文
           properties:
@@ -544,11 +582,9 @@ components:
         duration_ms:
           type: integer
         input_tokens:
-          type: integer
-          nullable: true
+          type: [integer, 'null']
         output_tokens:
-          type: integer
-          nullable: true
+          type: [integer, 'null']
 
     PrdAiGenerationSummary:
       type: object
@@ -576,11 +612,9 @@ components:
           type: string
           enum: [previewed, applied, discarded, failed]
         error_code:
-          type: string
-          nullable: true
+          type: [string, 'null']
         applied_at:
-          type: string
-          nullable: true
+          type: [string, 'null']
         created_at:
           type: string
         updated_at:
