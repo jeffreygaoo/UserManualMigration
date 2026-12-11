@@ -1,5 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, GitMerge, RefreshCw, Scissors, Sparkles, Upload, CheckCircle2, CheckSquare } from 'lucide-react';
+import {
+    CheckCircle2,
+    CheckSquare,
+    ChevronLeft,
+    ChevronRight,
+    Download,
+    EyeOff,
+    GitMerge,
+    Pencil,
+    RefreshCw,
+    RotateCcw,
+    Save,
+    Scissors,
+    Sparkles,
+    Upload,
+    X,
+} from 'lucide-react';
 import { Api } from '../api';
 import { Badge, Button, Busy, Empty, ErrorBox, Field } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
@@ -82,6 +98,7 @@ export default function PrdImportReview({
     const [notice, setNotice] = useState('');
     const [splitTitle, setSplitTitle] = useState('');
     const [splitAfter, setSplitAfter] = useState('');
+    const [drawerOpen, setDrawerOpen] = useState(false);
     const [showAiSplit, setShowAiSplit] = useState(false);
     const [showAiComplete, setShowAiComplete] = useState(false);
 
@@ -100,6 +117,20 @@ export default function PrdImportReview({
     const [editDesc, setEditDesc] = useState<RichDoc>({ type: 'doc', content: [{ type: 'paragraph' }] });
     const [editCons, setEditCons] = useState<RichDoc>({ type: 'doc', content: [{ type: 'paragraph' }] });
 
+    function loadCandidateDraft(cand: PrdImportCandidate) {
+        setEditTitle(cand.title);
+        setEditMod(cand.module_name);
+        setEditSub(cand.submodule_name);
+        setEditPath(cand.source_path);
+        setEditImpl(cand.implementation_status);
+        setEditTargetReqId(cand.target_req_id || '');
+        setEditStatus(cand.status === 'ignored' ? 'ignored' : 'pending');
+        setEditPending((cand.pending_items || []).join('\n'));
+        setEditPre(cand.preconditions);
+        setEditDesc(cand.description);
+        setEditCons(cand.constraints);
+    }
+
     useEffect(() => { setSplitAfter(''); }, [activeCandId]);
 
     const reloadBatches = async () => {
@@ -114,10 +145,10 @@ export default function PrdImportReview({
         }
     };
 
-    const reloadDetail = async (bid: string) => {
+    const reloadDetail = async (bid: string): Promise<PrdImportBatch | null> => {
         if (!bid) {
             setBatch(null);
-            return;
+            return null;
         }
         try {
             const detail = await api.get<PrdImportBatch>(`/prd/imports/${bid}`);
@@ -125,9 +156,14 @@ export default function PrdImportReview({
             const cands = detail.candidates || [];
             if (cands.length && !cands.some((c) => c.id === activeCandId)) {
                 setActiveCandId(cands[0].id);
+            } else if (!cands.length) {
+                setActiveCandId('');
+                setDrawerOpen(false);
             }
+            return detail;
         } catch (e) {
             setError((e as Error).message);
+            return null;
         }
     };
 
@@ -149,6 +185,8 @@ export default function PrdImportReview({
 
     useEffect(() => {
         if (!activeBatchId) return;
+        setDrawerOpen(false);
+        setSelectedIds([]);
         void reloadDetail(activeBatchId);
     }, [activeBatchId]);
 
@@ -175,6 +213,17 @@ export default function PrdImportReview({
     }, [allCandidates, candFilter]);
 
     const activeCand: PrdImportCandidate | undefined = allCandidates.find((c) => c.id === activeCandId);
+
+    const navCandidates = useMemo(() => {
+        if (activeCand && filteredCandidates.some((c) => c.id === activeCand.id)) {
+            return filteredCandidates;
+        }
+        return allCandidates;
+    }, [filteredCandidates, allCandidates, activeCand]);
+
+    const currentNavIndex = activeCand ? navCandidates.findIndex((c) => c.id === activeCand.id) : -1;
+    const prevCand = currentNavIndex > 0 ? navCandidates[currentNavIndex - 1] : null;
+    const nextCand = currentNavIndex >= 0 && currentNavIndex < navCandidates.length - 1 ? navCandidates[currentNavIndex + 1] : null;
 
     const matchedOutlineIndex = useMemo(
         () => findMatchingOutlineIndex(batch?.outline, activeCand),
@@ -204,12 +253,64 @@ export default function PrdImportReview({
                 JSON.stringify(editCons) !== JSON.stringify(activeCand.constraints)),
     );
 
-    function handleOpenAiSplit() {
-        if (!activeCand || activeCand.status !== 'pending') return;
-        if (hasUnsavedChanges) {
-            setError('当前候选存在未保存修改，请先点击「保存候选修改」后再执行 AI 拆分，以免未保存草稿丢失。');
+    function confirmDiscardIfDirty(message: string): boolean {
+        if (!hasUnsavedChanges) return true;
+        return window.confirm(message);
+    }
+
+    function requestCloseDrawer() {
+        if (!confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并关闭编辑抽屉吗？')) {
+            return;
+        }
+        if (activeCand) loadCandidateDraft(activeCand);
+        setDrawerOpen(false);
+    }
+
+    function requestSwitchCandidate(targetCand: PrdImportCandidate) {
+        if (targetCand.id === activeCandId) return;
+        if (!confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？')) {
+            return;
+        }
+        setError('');
+        loadCandidateDraft(targetCand);
+        setActiveCandId(targetCand.id);
+    }
+
+    function handleSelectRow(cand: PrdImportCandidate) {
+        if (cand.id === activeCandId) return;
+        if (drawerOpen && !confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？')) {
+            return;
+        }
+        loadCandidateDraft(cand);
+        setActiveCandId(cand.id);
+    }
+
+    function handleOpenEditDrawer(cand: PrdImportCandidate) {
+        if (cand.id !== activeCandId) {
+            if (drawerOpen && !confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？')) {
+                return;
+            }
+            loadCandidateDraft(cand);
+            setActiveCandId(cand.id);
+        }
+        setError('');
+        setDrawerOpen(true);
+    }
+
+    function handleOpenAiSplit(targetCand?: PrdImportCandidate) {
+        const cand = targetCand || activeCand;
+        if (!cand || cand.status !== 'pending') return;
+        if (cand.id === activeCandId && hasUnsavedChanges) {
+            setError('当前候选存在未保存修改，请先点击「保存修改」后再执行 AI 拆分，以免未保存草稿丢失。');
             setShowAiSplit(false);
             return;
+        }
+        if (cand.id !== activeCandId) {
+            if (drawerOpen && !confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？')) {
+                return;
+            }
+            loadCandidateDraft(cand);
+            setActiveCandId(cand.id);
         }
         setError('');
         setShowAiSplit(true);
@@ -217,18 +318,20 @@ export default function PrdImportReview({
 
     useEffect(() => {
         if (!activeCand) return;
-        setEditTitle(activeCand.title);
-        setEditMod(activeCand.module_name);
-        setEditSub(activeCand.submodule_name);
-        setEditPath(activeCand.source_path);
-        setEditImpl(activeCand.implementation_status);
-        setEditTargetReqId(activeCand.target_req_id || '');
-        setEditStatus(activeCand.status === 'ignored' ? 'ignored' : 'pending');
-        setEditPending((activeCand.pending_items || []).join('\n'));
-        setEditPre(activeCand.preconditions);
-        setEditDesc(activeCand.description);
-        setEditCons(activeCand.constraints);
+        loadCandidateDraft(activeCand);
     }, [activeCand?.id, activeCand?.updated_at]);
+
+    useEffect(() => {
+        if (!drawerOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && !showAiSplit && !showAiComplete) {
+                e.preventDefault();
+                requestCloseDrawer();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [drawerOpen, showAiSplit, showAiComplete, hasUnsavedChanges, activeCand]);
 
     async function handleUpload(file: File) {
         setBusy(true);
@@ -264,8 +367,9 @@ export default function PrdImportReview({
         }
     }
 
-    async function saveCandidate() {
-        if (!batch || !activeCand) return;
+    async function saveCandidate(options?: { advanceToNext?: boolean }): Promise<boolean> {
+        if (!batch || !activeCand) return false;
+        const nextTargetId = options?.advanceToNext ? nextCand?.id || '' : '';
         setBusy(true);
         setError('');
         try {
@@ -282,7 +386,54 @@ export default function PrdImportReview({
                 description: editDesc,
                 constraints: editCons,
             });
-            setNotice('候选需求修改已保存。');
+            const refreshed = await reloadDetail(batch.id);
+            if (options?.advanceToNext && nextTargetId) {
+                const refreshedNext = refreshed?.candidates?.find((c) => c.id === nextTargetId);
+                if (refreshedNext) {
+                    loadCandidateDraft(refreshedNext);
+                    setActiveCandId(refreshedNext.id);
+                } else {
+                    setActiveCandId(nextTargetId);
+                }
+                setNotice('候选需求修改已保存，已切换至下一条候选。');
+            } else {
+                setNotice('候选需求修改已保存。');
+            }
+            return true;
+        } catch (e) {
+            setError((e as Error).message);
+            return false;
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function toggleIgnoreCandidate(cand: PrdImportCandidate) {
+        if (!batch || cand.status === 'published') return;
+        const nextStatus: 'pending' | 'ignored' = cand.status === 'ignored' ? 'pending' : 'ignored';
+        setBusy(true);
+        setError('');
+        try {
+            await api.send(`/prd/imports/${batch.id}/candidates/${cand.id}`, 'PUT', {
+                title: cand.title,
+                module_name: cand.module_name,
+                submodule_name: cand.submodule_name,
+                source_path: cand.source_path,
+                implementation_status: cand.implementation_status,
+                target_req_id: cand.target_req_id || null,
+                status: nextStatus,
+                pending_items: cand.pending_items || [],
+                preconditions: cand.preconditions,
+                description: cand.description,
+                constraints: cand.constraints,
+            });
+            if (nextStatus === 'ignored') {
+                setSelectedIds((prev) => prev.filter((id) => id !== cand.id));
+            }
+            if (cand.id === activeCandId) {
+                setEditStatus(nextStatus);
+            }
+            setNotice(nextStatus === 'ignored' ? `已忽略候选「${cand.title}」。` : `已恢复候选「${cand.title}」为待审核。`);
             await reloadDetail(batch.id);
         } catch (e) {
             setError((e as Error).message);
@@ -377,6 +528,12 @@ export default function PrdImportReview({
 
     if (loading) return <Busy />;
 
+    const isBatchParsing = Boolean(batch && (batch.state === 'queued' || batch.state === 'running'));
+    const parsingText =
+        batch?.state === 'queued'
+            ? '正在排队等待后台解析，请稍候…'
+            : '正在解析 Word 文档与提取候选需求，请稍候…';
+
     const filterCounts: Record<CandidateFilter, number> = {
         all: allCandidates.length,
         pending: allCandidates.filter((c) => c.status === 'pending').length,
@@ -389,7 +546,7 @@ export default function PrdImportReview({
         <div>
             <div className="prd-card prd-import-toolbar-card" style={{ marginBottom: 16 }}>
                 <div className="prd-import-toolbar">
-                    <div className="prd-import-toolbar-group">
+                    <div className="prd-import-toolbar-row" data-testid="prd-import-toolbar-upload">
                         <label className="prd-toolbar-field">
                             <span>产品线</span>
                             <select aria-label="目标产品线" value={lineForUpload} onChange={(e) => setLineForUpload(e.target.value)}>
@@ -432,37 +589,40 @@ export default function PrdImportReview({
                         </a>
                     </div>
 
-                    <div className="prd-import-toolbar-group">
-                        <select value={activeBatchId} onChange={(e) => setActiveBatchId(e.target.value)} aria-label="选择导入批次">
-                            <option value="">选择历史导入批次</option>
-                            {batches.map((b) => (
-                                <option key={b.id} value={b.id}>
-                                    {b.filename}（{BATCH_STATE_LABELS[b.state] || b.state} · {b.published_count ?? 0}/{b.candidate_count ?? 0}{b.rule_template_name ? ` · ${b.rule_template_name}` : ''}）
-                                </option>
-                            ))}
-                        </select>
+                    <div className="prd-import-toolbar-row" data-testid="prd-import-toolbar-batch">
+                        <label className="prd-toolbar-field prd-toolbar-batch-field">
+                            <span>当前批次</span>
+                            <select value={activeBatchId} onChange={(e) => setActiveBatchId(e.target.value)} aria-label="选择导入批次">
+                                <option value="">选择历史导入批次</option>
+                                {batches.map((b) => (
+                                    <option key={b.id} value={b.id}>
+                                        {b.filename}（{BATCH_STATE_LABELS[b.state] || b.state} · {b.published_count ?? 0}/{b.candidate_count ?? 0}{b.rule_template_name ? ` · ${b.rule_template_name}` : ''}）
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
                         {batch && (
-                            <>
+                            <div className="prd-import-toolbar-actions">
                                 <a className="button prd-link-btn" href={`/api/v1/prd/imports/${batch.id}/original`} target="_blank" rel="noreferrer">
                                     <Download size={14} />下载原件
                                 </a>
                                 {(batch.state === 'failed' || batch.state === 'partial') && (
                                     <Button disabled={busy} onClick={() => void retryBatch()}><RefreshCw size={14} />重试解析</Button>
                                 )}
-                            </>
+                            </div>
                         )}
                     </div>
                 </div>
             </div>
 
-            <ErrorBox error={error} onClose={() => setError('')} />
+            {!drawerOpen && <ErrorBox error={error} onClose={() => setError('')} />}
             {notice && <p role="status">{notice}</p>}
 
             {!batch ? (
                 <Empty title="尚未选择 DOCX 导入批次">上传本地需求规格说明书（.docx）后，可在此对比原文章节与候选需求并发布入库。</Empty>
             ) : (
-                <div className="prd-grid-2" style={{ gridTemplateColumns: '320px 1fr' }}>
-                    <div className="prd-card">
+                <div className="prd-import-grid" data-testid="prd-import-grid">
+                    <div className="prd-card prd-import-pane">
                         <h3>Word 原文章节预览 ({batch.outline?.length || 0})</h3>
                         <p className="muted" style={{ fontSize: 12 }}>
                             状态：{BATCH_STATE_LABELS[batch.state] || batch.state} · 规则：{batch.rule_template_name || '默认规则'} · 解析器：{batch.parser_version || '等待解析'}
@@ -482,7 +642,7 @@ export default function PrdImportReview({
                                 ))}
                             </div>
                         )}
-                        <div style={{ maxHeight: 540, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div className="prd-import-outline-list">
                             {(batch.outline || []).map((o) => {
                                 const isActiveOutline = matchedOutlineIndex === o.index;
                                 return (
@@ -505,7 +665,7 @@ export default function PrdImportReview({
                         </div>
                     </div>
 
-                    <div className="prd-card">
+                    <div className="prd-card prd-import-pane">
                         <div className="prd-inline-actions" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
                             <h3 style={{ margin: 0 }}>候选需求审核 ({filteredCandidates.length}/{allCandidates.length})</h3>
                             <div className="prd-inline-actions">
@@ -549,176 +709,316 @@ export default function PrdImportReview({
                             ))}
                         </div>
 
-                        <div className="prd-list" style={{ maxHeight: 220, overflowY: 'auto', marginBottom: 14 }}>
-                            {!filteredCandidates.length ? (
-                                <p className="muted" style={{ fontSize: 12, margin: '8px 0' }}>当前筛选条件下没有候选需求。</p>
-                            ) : (
-                                filteredCandidates.map((c) => (
-                                    <div key={c.id} className={`prd-row ${c.id === activeCandId ? 'selected' : ''}`} onClick={() => setActiveCandId(c.id)} style={{ cursor: 'pointer' }}>
-                                        <input
-                                            type="checkbox"
-                                            checked={selectedIds.includes(c.id)}
-                                            disabled={c.status === 'published'}
-                                            aria-label={`选择候选 ${c.title}`}
-                                            onClick={(e) => e.stopPropagation()}
-                                            onChange={(e) => {
-                                                setSelectedIds((prev) => (e.target.checked ? [...prev, c.id] : prev.filter((x) => x !== c.id)));
-                                            }}
-                                        />
-                                        <div className="prd-row-main">
-                                            <b>{c.title}</b>
-                                            <div className="prd-row-meta">
-                                                <span>{c.module_name}{c.submodule_name ? ` / ${c.submodule_name}` : ''}</span>
-                                                <Badge tone={c.status === 'published' ? 'green' : c.status === 'pending' ? 'amber' : 'neutral'}>
-                                                    {c.status === 'published' ? '已发布' : c.status === 'ignored' ? '已忽略' : '待审核'}
-                                                </Badge>
-                                                <Badge tone={c.implementation_status === 'implemented' ? 'green' : c.implementation_status === 'pending_confirmation' ? 'amber' : 'neutral'}>
-                                                    {IMPL_LABELS[c.implementation_status]}
-                                                </Badge>
-                                                {c.target_req_id && <span style={{ color: '#0369a1', fontWeight: 600 }}>将更新已有需求</span>}
-                                                {!c.target_req_id && c.matched_requirement && c.status !== 'published' && (
-                                                    <span style={{ color: '#b45309', fontWeight: 600 }}>
-                                                        疑似已存在：{c.matched_requirement.req_code} (v{c.matched_requirement.latest_version_no || 0})
-                                                    </span>
-                                                )}
-                                                {!!c.pending_items.length && <Badge tone="amber">待确认 {c.pending_items.length} 项</Badge>}
-                                            </div>
-                                        </div>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-
-                        {activeCand && (
-                            <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 12 }}>
-                                <div className="form-columns">
-                                    <Field label="子功能名称"><input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
-                                    <Field label="实现状态">
-                                        <select value={editImpl} onChange={(e) => setEditImpl(e.target.value as ImplementationStatus)} disabled={activeCand.status === 'published'}>
-                                            <option value="implemented">已实现</option>
-                                            <option value="pending_confirmation">待确认</option>
-                                            <option value="not_developed">未开发</option>
-                                        </select>
-                                    </Field>
-                                </div>
-                                <div className="form-columns">
-                                    <Field label="所属模块"><input value={editMod} onChange={(e) => setEditMod(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
-                                    <Field label="子模块"><input value={editSub} onChange={(e) => setEditSub(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
-                                </div>
-                                <Field label="原文标题路径"><input value={editPath} onChange={(e) => setEditPath(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
-                                {activeCand.status !== 'published' && (
-                                    <div className="prd-diff-box" style={{ marginBottom: 10, borderColor: activeCand.matched_requirement ? '#f59e0b' : '#cbd5e1', background: activeCand.matched_requirement ? '#fffbeb' : '#f8fafc' }}>
-                                        {activeCand.matched_requirement && (
-                                            <div style={{ marginBottom: 8 }}>
-                                                <b style={{ color: '#92400e' }}>
-                                                    检测到平台已存在同名需求：{activeCand.matched_requirement.req_code} · {activeCand.matched_requirement.title}（v{activeCand.matched_requirement.latest_version_no || 0}）
-                                                </b>
-                                                <div className="prd-inline-actions" style={{ marginTop: 6 }}>
+                        {isBatchParsing ? (
+                            <div className="prd-import-parsing-state" data-testid="prd-import-parsing-state">
+                                <Busy text={parsingText} />
+                                <p className="prd-import-parsing-hint">页面将自动轮询解析进度，完成后自动展示候选需求列表。</p>
+                            </div>
+                        ) : (
+                            <div className="prd-list prd-import-cand-list">
+                                {!filteredCandidates.length ? (
+                                    <p className="muted" style={{ fontSize: 12, margin: '8px 0' }}>当前筛选条件下没有候选需求。</p>
+                                ) : (
+                                    filteredCandidates.map((c) => {
+                                        const canAiSplit = c.status === 'pending' && (c.description.content?.length ?? 0) >= 2;
+                                        return (
+                                            <div
+                                                key={c.id}
+                                                className={`prd-row prd-import-cand-row ${c.id === activeCandId ? 'selected' : ''}`}
+                                                data-testid={`candidate-row-${c.id}`}
+                                                onClick={() => handleSelectRow(c)}
+                                                style={{ cursor: 'pointer' }}
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    checked={selectedIds.includes(c.id)}
+                                                    disabled={c.status === 'published'}
+                                                    aria-label={`选择候选 ${c.title}`}
+                                                    onClick={(e) => e.stopPropagation()}
+                                                    onChange={(e) => {
+                                                        setSelectedIds((prev) => (e.target.checked ? [...prev, c.id] : prev.filter((x) => x !== c.id)));
+                                                    }}
+                                                />
+                                                <div className="prd-row-main">
+                                                    <div className="prd-import-cand-head">
+                                                        <b>{c.title}</b>
+                                                        <span className="prd-import-cand-path">
+                                                            {c.module_name}{c.submodule_name ? ` / ${c.submodule_name}` : ''}
+                                                        </span>
+                                                    </div>
+                                                    <div className="prd-row-meta">
+                                                        <Badge tone={c.status === 'published' ? 'green' : c.status === 'pending' ? 'amber' : 'neutral'}>
+                                                            {c.status === 'published' ? '已发布' : c.status === 'ignored' ? '已忽略' : '待审核'}
+                                                        </Badge>
+                                                        <Badge tone={c.implementation_status === 'implemented' ? 'green' : c.implementation_status === 'pending_confirmation' ? 'amber' : 'neutral'}>
+                                                            {IMPL_LABELS[c.implementation_status]}
+                                                        </Badge>
+                                                        {c.target_req_id && <span style={{ color: '#0369a1', fontWeight: 600 }}>将更新已有需求</span>}
+                                                        {!c.target_req_id && c.matched_requirement && c.status !== 'published' && (
+                                                            <span style={{ color: '#b45309', fontWeight: 600 }}>
+                                                                疑似已存在：{c.matched_requirement.req_code} (v{c.matched_requirement.latest_version_no || 0})
+                                                            </span>
+                                                        )}
+                                                        {!!c.pending_items.length && <Badge tone="amber">待确认 {c.pending_items.length} 项</Badge>}
+                                                    </div>
+                                                </div>
+                                                <div className="prd-import-row-actions" onClick={(e) => e.stopPropagation()}>
                                                     <Button
                                                         type="button"
-                                                        disabled={busy}
-                                                        onClick={() => {
-                                                            setEditTargetReqId(activeCand.matched_requirement!.id);
-                                                            setEditStatus('pending');
-                                                        }}
+                                                        aria-label={`编辑 ${c.title}`}
+                                                        onClick={() => handleOpenEditDrawer(c)}
                                                     >
-                                                        更新为已有需求的新版本
+                                                        <Pencil size={13} />编辑
                                                     </Button>
-                                                    <Button
-                                                        type="button"
-                                                        disabled={busy}
-                                                        onClick={() => {
-                                                            setEditTargetReqId('');
-                                                            setEditStatus('ignored');
-                                                        }}
-                                                    >
-                                                        忽略跳过
-                                                    </Button>
-                                                    <Button
-                                                        type="button"
-                                                        disabled={busy}
-                                                        onClick={() => {
-                                                            setEditTargetReqId('');
-                                                            setEditStatus('pending');
-                                                        }}
-                                                    >
-                                                        仍作为新需求入库
-                                                    </Button>
+                                                    {c.status === 'pending' && (
+                                                        <Button
+                                                            type="button"
+                                                            aria-label={`AI 拆分 ${c.title}`}
+                                                            disabled={busy || !canAiSplit}
+                                                            title={
+                                                                !canAiSplit
+                                                                    ? '正文块数需不少于 2 块才可使用 AI 拆分'
+                                                                    : c.id === activeCandId && hasUnsavedChanges
+                                                                      ? '当前候选存在未保存修改，请先点击「保存修改」后再执行 AI 拆分'
+                                                                      : '使用 AI 智能识别并拆分多个子功能'
+                                                            }
+                                                            onClick={() => handleOpenAiSplit(c)}
+                                                        >
+                                                            <Sparkles size={13} />AI 拆分
+                                                        </Button>
+                                                    )}
+                                                    {c.status !== 'published' && (
+                                                        <Button
+                                                            type="button"
+                                                            aria-label={`${c.status === 'ignored' ? '恢复' : '忽略'} ${c.title}`}
+                                                            disabled={busy}
+                                                            onClick={() => void toggleIgnoreCandidate(c)}
+                                                        >
+                                                            {c.status === 'ignored' ? (
+                                                                <><RotateCcw size={13} />恢复</>
+                                                            ) : (
+                                                                <><EyeOff size={13} />忽略</>
+                                                            )}
+                                                        </Button>
+                                                    )}
                                                 </div>
                                             </div>
-                                        )}
-                                        <div className="form-columns">
-                                            <Field label="入库去向（新建或更新已有标准需求）">
-                                                <select value={editTargetReqId} onChange={(e) => setEditTargetReqId(e.target.value)}>
-                                                    <option value="">新建标准需求条目</option>
-                                                    {(batch.existing_requirements || []).map((er) => (
-                                                        <option key={er.id} value={er.id}>
-                                                            更新 {er.req_code} · {er.title} (v{er.latest_version_no || 0})
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                            </Field>
-                                            <Field label="审核状态">
-                                                <select value={editStatus} onChange={(e) => setEditStatus(e.target.value as 'pending' | 'ignored')}>
-                                                    <option value="pending">待发布</option>
-                                                    <option value="ignored">忽略跳过</option>
-                                                </select>
-                                            </Field>
-                                        </div>
-                                    </div>
-                                )}
-                                <Field label="待确认事项（每行一条）"><textarea rows={2} value={editPending} onChange={(e) => setEditPending(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
-
-                                <Field label="前提条件">
-                                    <PrdRichEditor key={`${activeCand.id}-pre`} identity={`${activeCand.id}-pre`} value={editPre} onChange={setEditPre} editable={activeCand.status !== 'published'} label="前提条件" />
-                                </Field>
-                                <Field label="需求说明">
-                                    <PrdRichEditor key={`${activeCand.id}-desc`} identity={`${activeCand.id}-desc`} value={editDesc} onChange={setEditDesc} editable={activeCand.status !== 'published'} label="需求说明" />
-                                </Field>
-                                <Field label="约束及异常管理">
-                                    <PrdRichEditor key={`${activeCand.id}-cons`} identity={`${activeCand.id}-cons`} value={editCons} onChange={setEditCons} editable={activeCand.status !== 'published'} label="约束及异常管理" />
-                                </Field>
-
-                                {activeCand.status !== 'published' && (
-                                    <div className="prd-inline-actions" style={{ marginTop: 10, justifyContent: 'space-between' }}>
-                                        <div className="prd-inline-actions">
-                                            <input placeholder="拆分新子功能标题…" value={splitTitle} onChange={(e) => setSplitTitle(e.target.value)} style={{ width: 200 }} />
-                                            <select key={activeCand.id} aria-label="已保存正文的拆分位置" value={splitAfter} onChange={(e) => setSplitAfter(e.target.value)}>
-                                                <option value="">选择已保存正文的拆分位置</option>
-                                                {(activeCand.description.content ?? []).slice(0, -1).map((block, index) => (
-                                                    <option key={index} value={index + 1}>第 {index + 1} 块之后 · {blockLabel(block).slice(0, 45) || '空段落'}</option>
-                                                ))}
-                                            </select>
-                                            <Button disabled={busy || !splitTitle.trim() || !splitAfter || JSON.stringify(editDesc) !== JSON.stringify(activeCand.description)} onClick={() => void splitCandidate()}><Scissors size={14} />移动后续正文到新条目</Button>
-                                            {activeCand.status === 'pending' && (
-                                                <Button
-                                                    type="button"
-                                                    disabled={busy || (activeCand.description.content?.length ?? 0) < 2}
-                                                    title={
-                                                        (activeCand.description.content?.length ?? 0) < 2
-                                                            ? '正文块数需不少于 2 块才可使用 AI 拆分'
-                                                            : hasUnsavedChanges
-                                                              ? '当前候选存在未保存修改，请先点击「保存候选修改」后再执行 AI 拆分'
-                                                              : '使用 AI 智能识别并拆分多个子功能'
-                                                    }
-                                                    onClick={handleOpenAiSplit}
-                                                >
-                                                    <Sparkles size={14} />AI 智能拆分
-                                                </Button>
-                                            )}
-                                            <Button type="button" disabled={busy} onClick={() => setShowAiComplete(true)}>
-                                                <Sparkles size={14} />AI 补写
-                                            </Button>
-                                        </div>
-                                        <div className="prd-inline-actions">
-                                            <Button disabled={busy} onClick={() => void saveCandidate()}>保存候选修改</Button>
-                                            <Button kind="primary" disabled={busy} onClick={() => void publishSelected([activeCand.id], true)}>发布此条目</Button>
-                                        </div>
-                                    </div>
+                                        );
+                                    })
                                 )}
                             </div>
                         )}
                     </div>
+                </div>
+            )}
+
+            {drawerOpen && batch && activeCand && (
+                <div
+                    className="prd-import-drawer-backdrop"
+                    data-testid="prd-import-drawer-backdrop"
+                    onMouseDown={(e) => {
+                        if (e.target === e.currentTarget) {
+                            requestCloseDrawer();
+                        }
+                    }}
+                >
+                    <section
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={`编辑候选需求：${activeCand.title}`}
+                        className="prd-import-drawer"
+                        data-testid="prd-import-edit-drawer"
+                    >
+                        <header className="prd-import-drawer-header">
+                            <div className="prd-import-drawer-title-row">
+                                <div className="prd-import-drawer-title-main">
+                                    <h2 data-testid="prd-import-drawer-heading">
+                                        {currentNavIndex >= 0
+                                            ? `第 ${currentNavIndex + 1} / ${navCandidates.length} 条 · ${activeCand.title}`
+                                            : activeCand.title}
+                                    </h2>
+                                    <Badge tone={activeCand.status === 'published' ? 'green' : activeCand.status === 'pending' ? 'amber' : 'neutral'}>
+                                        {activeCand.status === 'published' ? '已发布' : activeCand.status === 'ignored' ? '已忽略' : '待审核'}
+                                    </Badge>
+                                    <Badge tone={activeCand.implementation_status === 'implemented' ? 'green' : activeCand.implementation_status === 'pending_confirmation' ? 'amber' : 'neutral'}>
+                                        {IMPL_LABELS[activeCand.implementation_status]}
+                                    </Badge>
+                                    {hasUnsavedChanges && <Badge tone="amber">未保存</Badge>}
+                                </div>
+                                <button
+                                    type="button"
+                                    className="prd-import-drawer-close"
+                                    aria-label="关闭编辑抽屉"
+                                    onClick={requestCloseDrawer}
+                                >
+                                    <X size={18} />
+                                </button>
+                            </div>
+
+                            <div className="prd-import-drawer-actions">
+                                <div className="prd-inline-actions">
+                                    <Button
+                                        type="button"
+                                        disabled={busy || !prevCand}
+                                        onClick={() => prevCand && requestSwitchCandidate(prevCand)}
+                                    >
+                                        <ChevronLeft size={14} />上一条
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        disabled={busy || !nextCand}
+                                        onClick={() => nextCand && requestSwitchCandidate(nextCand)}
+                                    >
+                                        下一条<ChevronRight size={14} />
+                                    </Button>
+                                </div>
+                                {activeCand.status !== 'published' && (
+                                    <div className="prd-inline-actions">
+                                        <Button type="button" disabled={busy} onClick={() => setShowAiComplete(true)}>
+                                            <Sparkles size={14} />AI 补写
+                                        </Button>
+                                        {activeCand.status === 'pending' && (
+                                            <Button
+                                                type="button"
+                                                disabled={busy || (activeCand.description.content?.length ?? 0) < 2}
+                                                title={
+                                                    (activeCand.description.content?.length ?? 0) < 2
+                                                        ? '正文块数需不少于 2 块才可使用 AI 拆分'
+                                                        : hasUnsavedChanges
+                                                          ? '当前候选存在未保存修改，请先点击「保存修改」后再执行 AI 拆分'
+                                                          : '使用 AI 智能识别并拆分多个子功能'
+                                                }
+                                                onClick={() => handleOpenAiSplit(activeCand)}
+                                            >
+                                                <Sparkles size={14} />AI 智能拆分
+                                            </Button>
+                                        )}
+                                        <Button type="button" disabled={busy} onClick={() => void saveCandidate()}>
+                                            <Save size={14} />保存修改
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            kind="primary"
+                                            disabled={busy || !nextCand}
+                                            onClick={() => void saveCandidate({ advanceToNext: true })}
+                                        >
+                                            保存并下一条
+                                        </Button>
+                                    </div>
+                                )}
+                            </div>
+                        </header>
+
+                        <div className="prd-import-drawer-body">
+                            <ErrorBox error={error} onClose={() => setError('')} />
+
+                            <div className="form-columns">
+                                <Field label="子功能名称"><input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
+                                <Field label="实现状态">
+                                    <select value={editImpl} onChange={(e) => setEditImpl(e.target.value as ImplementationStatus)} disabled={activeCand.status === 'published'}>
+                                        <option value="implemented">已实现</option>
+                                        <option value="pending_confirmation">待确认</option>
+                                        <option value="not_developed">未开发</option>
+                                    </select>
+                                </Field>
+                            </div>
+                            <div className="form-columns">
+                                <Field label="所属模块"><input value={editMod} onChange={(e) => setEditMod(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
+                                <Field label="子模块"><input value={editSub} onChange={(e) => setEditSub(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
+                            </div>
+                            <Field label="原文标题路径"><input value={editPath} onChange={(e) => setEditPath(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
+                            {activeCand.status !== 'published' && (
+                                <div className="prd-diff-box" style={{ marginBottom: 4, borderColor: activeCand.matched_requirement ? '#f59e0b' : '#cbd5e1', background: activeCand.matched_requirement ? '#fffbeb' : '#f8fafc' }}>
+                                    {activeCand.matched_requirement && (
+                                        <div style={{ marginBottom: 8 }}>
+                                            <b style={{ color: '#92400e' }}>
+                                                检测到平台已存在同名需求：{activeCand.matched_requirement.req_code} · {activeCand.matched_requirement.title}（v{activeCand.matched_requirement.latest_version_no || 0}）
+                                            </b>
+                                            <div className="prd-inline-actions" style={{ marginTop: 6 }}>
+                                                <Button
+                                                    type="button"
+                                                    disabled={busy}
+                                                    onClick={() => {
+                                                        setEditTargetReqId(activeCand.matched_requirement!.id);
+                                                        setEditStatus('pending');
+                                                    }}
+                                                >
+                                                    更新为已有需求的新版本
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    disabled={busy}
+                                                    onClick={() => {
+                                                        setEditTargetReqId('');
+                                                        setEditStatus('ignored');
+                                                    }}
+                                                >
+                                                    忽略跳过
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    disabled={busy}
+                                                    onClick={() => {
+                                                        setEditTargetReqId('');
+                                                        setEditStatus('pending');
+                                                    }}
+                                                >
+                                                    仍作为新需求入库
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    )}
+                                    <div className="form-columns">
+                                        <Field label="入库去向（新建或更新已有标准需求）">
+                                            <select value={editTargetReqId} onChange={(e) => setEditTargetReqId(e.target.value)}>
+                                                <option value="">新建标准需求条目</option>
+                                                {(batch.existing_requirements || []).map((er) => (
+                                                    <option key={er.id} value={er.id}>
+                                                        更新 {er.req_code} · {er.title} (v{er.latest_version_no || 0})
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </Field>
+                                        <Field label="审核状态">
+                                            <select value={editStatus} onChange={(e) => setEditStatus(e.target.value as 'pending' | 'ignored')}>
+                                                <option value="pending">待发布</option>
+                                                <option value="ignored">忽略跳过</option>
+                                            </select>
+                                        </Field>
+                                    </div>
+                                </div>
+                            )}
+                            <Field label="待确认事项（每行一条）"><textarea rows={2} value={editPending} onChange={(e) => setEditPending(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
+
+                            <Field label="前提条件">
+                                <PrdRichEditor key={`${activeCand.id}-pre`} identity={`${activeCand.id}-pre`} value={editPre} onChange={setEditPre} editable={activeCand.status !== 'published'} label="前提条件" />
+                            </Field>
+                            <Field label="需求说明">
+                                <PrdRichEditor key={`${activeCand.id}-desc`} identity={`${activeCand.id}-desc`} value={editDesc} onChange={setEditDesc} editable={activeCand.status !== 'published'} label="需求说明" />
+                            </Field>
+                            <Field label="约束及异常管理">
+                                <PrdRichEditor key={`${activeCand.id}-cons`} identity={`${activeCand.id}-cons`} value={editCons} onChange={setEditCons} editable={activeCand.status !== 'published'} label="约束及异常管理" />
+                            </Field>
+
+                            {activeCand.status !== 'published' && (
+                                <div className="prd-import-drawer-split-bar">
+                                    <div className="prd-inline-actions">
+                                        <input placeholder="拆分新子功能标题…" value={splitTitle} onChange={(e) => setSplitTitle(e.target.value)} style={{ width: 200 }} />
+                                        <select key={activeCand.id} aria-label="已保存正文的拆分位置" value={splitAfter} onChange={(e) => setSplitAfter(e.target.value)}>
+                                            <option value="">选择已保存正文的拆分位置</option>
+                                            {(activeCand.description.content ?? []).slice(0, -1).map((block, index) => (
+                                                <option key={index} value={index + 1}>第 {index + 1} 块之后 · {blockLabel(block).slice(0, 45) || '空段落'}</option>
+                                            ))}
+                                        </select>
+                                        <Button disabled={busy || !splitTitle.trim() || !splitAfter || JSON.stringify(editDesc) !== JSON.stringify(activeCand.description)} onClick={() => void splitCandidate()}><Scissors size={14} />移动后续正文到新条目</Button>
+                                    </div>
+                                    <Button kind="primary" disabled={busy} onClick={() => void publishSelected([activeCand.id], true)}>
+                                        <CheckCircle2 size={14} />发布此条目
+                                    </Button>
+                                </div>
+                            )}
+                        </div>
+                    </section>
                 </div>
             )}
 
@@ -759,7 +1059,7 @@ export default function PrdImportReview({
                         if (payload.pendingItems.length) {
                             setEditPending((prev) => mergePendingLines(prev, payload.pendingItems));
                         }
-                        setNotice('已将 AI 补写建议写入编辑器草稿，请核对后点击「保存候选修改」。');
+                        setNotice('已将 AI 补写建议写入编辑器草稿，请核对后点击「保存修改」。');
                     }}
                 />
             )}

@@ -777,6 +777,19 @@ describe('PRD AI Split & Completion frontend', () => {
             });
             await flush();
 
+            // Row-level inline AI 拆分 button is available before opening drawer
+            const rowAiSplitBtn = container.querySelector(`button[aria-label="AI 拆分 ${cand.title}"]`) as HTMLButtonElement;
+            expect(rowAiSplitBtn).toBeTruthy();
+            expect(rowAiSplitBtn.disabled).toBe(false);
+
+            // Click 编辑 to open slide-over edit drawer
+            const editBtn = container.querySelector(`button[aria-label="编辑 ${cand.title}"]`) as HTMLButtonElement;
+            expect(editBtn).toBeTruthy();
+            await act(async () => {
+                editBtn.click();
+            });
+            await flush();
+
             const aiSplitBtn = Array.from(container.querySelectorAll('button')).find((b) =>
                 b.textContent?.includes('AI 智能拆分'),
             ) as HTMLButtonElement;
@@ -951,6 +964,14 @@ describe('PRD AI Split & Completion frontend', () => {
             });
             await flush();
 
+            // 0. Open slide-over edit drawer for candidate
+            const editBtn = container.querySelector('button[aria-label="编辑 图形化桌面管理"]') as HTMLButtonElement;
+            expect(editBtn).toBeTruthy();
+            await act(async () => {
+                editBtn.click();
+            });
+            await flush();
+
             // 1. Run AI complete and adopt into editor WITHOUT saving
             const aiCompleteBtn = Array.from(container.querySelectorAll('button')).find((b) =>
                 b.textContent?.includes('AI 补写'),
@@ -1003,8 +1024,8 @@ describe('PRD AI Split & Completion frontend', () => {
             );
 
             // 3. Save candidate changes
-            const saveBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-                b.textContent?.includes('保存候选修改'),
+            const saveBtn = Array.from(container.querySelectorAll('button')).find(
+                (b) => b.textContent?.trim() === '保存修改',
             ) as HTMLButtonElement;
             await act(async () => {
                 saveBtn.click();
