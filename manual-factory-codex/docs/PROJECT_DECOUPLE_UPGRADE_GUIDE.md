@@ -118,3 +118,4 @@ python -m manual_factory.launcher --host 127.0.0.1 --port 8000
 | --- | --- | --- | --- |
 | 2026-12-11 | V1.2.1 (Schema 6) | 初版固化：记录 Schema 5→6 自动热备与 `manual_workspaces` 回填机制、双写兼容策略、升级/验收步骤及完整回退预案。 | 多 Agent 编排团队 |
 | 2026-12-11 | V1.2.1 (Schema 6) | 补充 §5.2 回退归档的 SQLite Backup API / WAL checkpoint 安全步骤及异常停机三文件成套留存要求（独立 QA 演练反馈）。 | 多 Agent 编排团队 |
+| 2026-12-11 | V1.2.3 (Schema 7) | 增量扩展 Schema 6→7：新增导入发布幂等回执表 `prd_import_publish_receipts`（不修改旧表），首次升至 Schema 7 自动生成 `before-prd-workflow-schema-<uuid>.sqlite3` 热备；完整兼容 Schema 2/3/4/5/6 平滑升级，回退同样遵循 §5.2 成套归档与对应热备恢复流程。 | 多 Agent 编排团队 |
