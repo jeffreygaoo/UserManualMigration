@@ -1,0 +1,275 @@
+"""Schema 3: PRD authoring, standard requirement library, project workspace, review & frozen delivery.
+
+Strictly additive tables (prd_*) so V1.0.0 manual tables remain untouched.
+"""
+from __future__ import annotations
+
+import sqlite3
+import uuid
+from contextlib import closing
+from pathlib import Path
+
+from .database import now
+
+PRODUCT_LINES = (
+    ('ai_compute', '智算', 'AI', 1),
+    ('hpc', '超算', 'HPC', 2),
+    ('api_platform', 'API 平台', 'API', 3),
+    ('agent', '智能体', 'AGT', 4),
+)
+
+TABLES = [
+    """CREATE TABLE IF NOT EXISTS prd_product_lines(
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        code_prefix TEXT NOT NULL UNIQUE,
+        position INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS prd_catalog_nodes(
+        id TEXT PRIMARY KEY,
+        product_line_id TEXT NOT NULL REFERENCES prd_product_lines(id),
+        parent_id TEXT REFERENCES prd_catalog_nodes(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        node_kind TEXT NOT NULL CHECK(node_kind IN ('module','submodule')),
+        position INTEGER NOT NULL DEFAULT 0,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS prd_catalog_tree ON prd_catalog_nodes(product_line_id,parent_id,position)",
+    """CREATE TABLE IF NOT EXISTS prd_assets(
+        id TEXT PRIMARY KEY,
+        scope_kind TEXT NOT NULL CHECK(scope_kind IN ('import','standard','project')),
+        scope_id TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        width INTEGER NOT NULL CHECK(width>0),
+        height INTEGER NOT NULL CHECK(height>0),
+        storage_key TEXT NOT NULL UNIQUE,
+        thumb_key TEXT,
+        caption TEXT NOT NULL DEFAULT '',
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS prd_assets_scope ON prd_assets(scope_kind,scope_id)",
+    """CREATE TABLE IF NOT EXISTS prd_import_batches(
+        id TEXT PRIMARY KEY,
+        product_line_id TEXT NOT NULL REFERENCES prd_product_lines(id),
+        filename TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        bytes INTEGER NOT NULL CHECK(bytes>=0),
+        storage_key TEXT NOT NULL UNIQUE,
+        parser_version TEXT NOT NULL DEFAULT '',
+        state TEXT NOT NULL CHECK(state IN ('queued','running','succeeded','partial','failed')),
+        claim TEXT,
+        lease_until REAL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        error_code TEXT,
+        error_message TEXT,
+        outline_json TEXT NOT NULL DEFAULT '[]',
+        diagnostics_json TEXT NOT NULL DEFAULT '[]',
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS prd_import_queue ON prd_import_batches(state,created_at)",
+    """CREATE TABLE IF NOT EXISTS prd_requirements(
+        id TEXT PRIMARY KEY,
+        req_code TEXT NOT NULL UNIQUE,
+        product_line_id TEXT NOT NULL REFERENCES prd_product_lines(id),
+        module_name TEXT NOT NULL,
+        submodule_name TEXT NOT NULL DEFAULT '',
+        catalog_node_id TEXT REFERENCES prd_catalog_nodes(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        edit_status TEXT NOT NULL CHECK(edit_status IN ('draft','published','archived')) DEFAULT 'draft',
+        implementation_status TEXT NOT NULL CHECK(implementation_status IN ('implemented','pending_confirmation','not_developed')) DEFAULT 'implemented',
+        latest_version_id TEXT,
+        latest_version_no INTEGER NOT NULL DEFAULT 0,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS prd_req_line ON prd_requirements(product_line_id,module_name,edit_status)",
+    """CREATE TABLE IF NOT EXISTS prd_requirement_versions(
+        id TEXT PRIMARY KEY,
+        requirement_id TEXT NOT NULL REFERENCES prd_requirements(id) ON DELETE CASCADE,
+        version_no INTEGER NOT NULL CHECK(version_no>0),
+        status TEXT NOT NULL CHECK(status IN ('draft','published')) DEFAULT 'draft',
+        title TEXT NOT NULL,
+        module_name TEXT NOT NULL,
+        submodule_name TEXT NOT NULL DEFAULT '',
+        preconditions_json TEXT NOT NULL,
+        description_json TEXT NOT NULL,
+        constraints_json TEXT NOT NULL,
+        applicable_versions_json TEXT NOT NULL DEFAULT '[]',
+        dependencies_json TEXT NOT NULL DEFAULT '[]',
+        pending_items_json TEXT NOT NULL DEFAULT '[]',
+        implementation_status TEXT NOT NULL CHECK(implementation_status IN ('implemented','pending_confirmation','not_developed')) DEFAULT 'implemented',
+        source_batch_id TEXT REFERENCES prd_import_batches(id) ON DELETE SET NULL,
+        source_filename TEXT NOT NULL DEFAULT '',
+        source_path TEXT NOT NULL DEFAULT '',
+        source_locator TEXT NOT NULL DEFAULT '{}',
+        published_by TEXT,
+        published_at TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(requirement_id,version_no)
+    )""",
+    "CREATE INDEX IF NOT EXISTS prd_req_ver_lookup ON prd_requirement_versions(requirement_id,status,version_no)",
+    """CREATE TABLE IF NOT EXISTS prd_import_candidates(
+        id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL REFERENCES prd_import_batches(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        module_name TEXT NOT NULL,
+        submodule_name TEXT NOT NULL DEFAULT '',
+        source_path TEXT NOT NULL DEFAULT '',
+        source_locator TEXT NOT NULL DEFAULT '{}',
+        mapping_mode TEXT NOT NULL DEFAULT 'three_section',
+        implementation_status TEXT NOT NULL CHECK(implementation_status IN ('implemented','pending_confirmation','not_developed')) DEFAULT 'implemented',
+        target_req_id TEXT REFERENCES prd_requirements(id) ON DELETE SET NULL,
+        preconditions_json TEXT NOT NULL,
+        description_json TEXT NOT NULL,
+        constraints_json TEXT NOT NULL,
+        pending_items_json TEXT NOT NULL DEFAULT '[]',
+        diagnostics_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL CHECK(status IN ('pending','published','ignored')) DEFAULT 'pending',
+        published_req_id TEXT REFERENCES prd_requirements(id) ON DELETE SET NULL,
+        published_version_id TEXT REFERENCES prd_requirement_versions(id) ON DELETE SET NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS prd_cand_batch ON prd_import_candidates(batch_id,position)",
+    """CREATE TABLE IF NOT EXISTS prd_projects(
+        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        document_title TEXT NOT NULL DEFAULT '',
+        word_template_id TEXT NOT NULL DEFAULT 'prd-zh-v1',
+        draft_revision INTEGER NOT NULL DEFAULT 1 CHECK(draft_revision>0),
+        toc_preset_initialized INTEGER NOT NULL DEFAULT 0,
+        updated_by TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS prd_project_items(
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        source_requirement_id TEXT REFERENCES prd_requirements(id) ON DELETE SET NULL,
+        source_version_id TEXT REFERENCES prd_requirement_versions(id) ON DELETE SET NULL,
+        source_version_no INTEGER,
+        source_product_line_id TEXT NOT NULL DEFAULT '',
+        source_req_code TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL,
+        module_name TEXT NOT NULL DEFAULT '',
+        submodule_name TEXT NOT NULL DEFAULT '',
+        preconditions_json TEXT NOT NULL,
+        description_json TEXT NOT NULL,
+        constraints_json TEXT NOT NULL,
+        pending_items_json TEXT NOT NULL DEFAULT '[]',
+        implementation_status TEXT NOT NULL CHECK(implementation_status IN ('implemented','pending_confirmation','not_developed')) DEFAULT 'implemented',
+        customized_fields_json TEXT NOT NULL DEFAULT '[]',
+        revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS prd_prj_items_lookup ON prd_project_items(project_id,source_requirement_id)",
+    """CREATE TABLE IF NOT EXISTS prd_project_toc(
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        parent_id TEXT REFERENCES prd_project_toc(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL DEFAULT 0,
+        node_kind TEXT NOT NULL CHECK(node_kind IN ('section','requirement')),
+        title TEXT NOT NULL,
+        item_id TEXT REFERENCES prd_project_items(id) ON DELETE CASCADE,
+        free_content_json TEXT NOT NULL DEFAULT '',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        preset_key TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS prd_prj_toc_tree ON prd_project_toc(project_id,parent_id,position)",
+    """CREATE TABLE IF NOT EXISTS prd_reviews(
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        reviewed_revision INTEGER NOT NULL CHECK(reviewed_revision>0),
+        status TEXT NOT NULL CHECK(status IN ('approved','rejected')),
+        comment TEXT NOT NULL DEFAULT '',
+        reviewer_id TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS prd_reviews_lookup ON prd_reviews(project_id,reviewed_revision,created_at)",
+    """CREATE TABLE IF NOT EXISTS prd_deliveries(
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        delivery_kind TEXT NOT NULL CHECK(delivery_kind IN ('draft','formal')),
+        draft_revision INTEGER NOT NULL,
+        review_id TEXT REFERENCES prd_reviews(id) ON DELETE SET NULL,
+        word_template_json TEXT NOT NULL,
+        version_label TEXT NOT NULL DEFAULT '',
+        release_date TEXT NOT NULL DEFAULT '',
+        snapshot_dir TEXT NOT NULL,
+        snapshot_sha256 TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('queued','running','succeeded','failed')),
+        claim TEXT,
+        lease_until REAL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        artifact_path TEXT,
+        artifact_sha256 TEXT,
+        artifact_bytes INTEGER,
+        render_report_json TEXT NOT NULL DEFAULT '{}',
+        validation_report_json TEXT NOT NULL DEFAULT '{}',
+        error_code TEXT,
+        error_message TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        started_at TEXT,
+        finished_at TEXT
+    )""",
+    "CREATE INDEX IF NOT EXISTS prd_deliveries_queue ON prd_deliveries(state,created_at)",
+    "CREATE INDEX IF NOT EXISTS prd_deliveries_project ON prd_deliveries(project_id,created_at)",
+]
+
+
+PROJECTS_V3 = """CREATE TABLE projects_v3(
+ id TEXT PRIMARY KEY, owner TEXT NOT NULL, baseline_id TEXT REFERENCES baselines(id),
+ name TEXT NOT NULL, customer TEXT NOT NULL, platform_name TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'draft', config TEXT NOT NULL,
+ edit_version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ project_kind TEXT NOT NULL DEFAULT 'standard' CHECK(project_kind IN ('standard','material','prd')),
+ CHECK((project_kind='standard' AND baseline_id IS NOT NULL) OR
+       (project_kind IN ('material','prd') AND baseline_id IS NULL)))"""
+
+
+def migrate(con: sqlite3.Connection, storage: Path | None = None) -> None:
+    """Idempotently migrate database from schema 2 to schema 3 with automatic backup."""
+    current = con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0] or 1
+    if storage is not None and current < 3 and con.execute("SELECT 1 FROM sqlite_master WHERE name='projects'").fetchone():
+        backup_path = storage / f'before-prd-schema-{uuid.uuid4().hex}.sqlite3'
+        with closing(sqlite3.connect(backup_path)) as backup:
+            con.backup(backup)
+
+    con.execute('PRAGMA foreign_keys=OFF')
+    con.execute('BEGIN IMMEDIATE')
+    try:
+        proj_sql_row = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='projects'").fetchone()
+        if proj_sql_row and "'prd'" not in (proj_sql_row['sql'] or ''):
+            con.execute(PROJECTS_V3)
+            con.execute('INSERT INTO projects_v3 SELECT * FROM projects')
+            con.execute('DROP TABLE projects')
+            con.execute('ALTER TABLE projects_v3 RENAME TO projects')
+        for stmt in TABLES:
+            con.execute(stmt)
+        ts = now()
+        for pid, name, prefix, pos in PRODUCT_LINES:
+            con.execute(
+                'INSERT OR IGNORE INTO prd_product_lines(id,name,code_prefix,position,created_at) VALUES(?,?,?,?,?)',
+                (pid, name, prefix, pos, ts),
+            )
+        if con.execute('PRAGMA foreign_key_check').fetchone():
+            raise ValueError('Foreign key validation failed during PRD schema migration')
+        con.execute('INSERT OR IGNORE INTO schema_version VALUES(3)')
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.execute('PRAGMA foreign_keys=ON')

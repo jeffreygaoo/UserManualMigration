@@ -1,0 +1,44 @@
+.prd-tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--border, #e2e8f0); margin-bottom: 16px; padding-bottom: 8px; flex-wrap: wrap; }
+.prd-tabs button { background: transparent; border: 1px solid transparent; padding: 6px 14px; border-radius: 8px; cursor: pointer; font-weight: 500; color: var(--muted-text, #475569); }
+.prd-tabs button.active { background: var(--primary-soft, #e0f2fe); color: var(--primary, #0369a1); border-color: var(--primary-border, #7dd3fc); }
+
+.prd-grid-2 { display: grid; grid-template-columns: 280px 1fr; gap: 16px; align-items: start; }
+.prd-grid-3 { display: grid; grid-template-columns: 280px 1fr 300px; gap: 16px; align-items: start; }
+@media (max-width: 1180px) { .prd-grid-3 { grid-template-columns: 240px 1fr; } }
+@media (max-width: 860px) { .prd-grid-2, .prd-grid-3 { grid-template-columns: 1fr; } }
+
+.prd-card { background: var(--surface, #fff); border: 1px solid var(--border, #e2e8f0); border-radius: 12px; padding: 14px; }
+.prd-card h3, .prd-card h4 { margin: 0 0 10px 0; font-size: 15px; }
+
+.prd-line-list { display: flex; flex-direction: column; gap: 6px; }
+.prd-line-btn { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; cursor: pointer; text-align: left; }
+.prd-line-btn:hover { background: var(--hover, #f1f5f9); }
+.prd-line-btn.active { background: var(--primary-soft, #e0f2fe); border-color: var(--primary-border, #7dd3fc); color: var(--primary, #0369a1); font-weight: 600; }
+
+.prd-list { display: flex; flex-direction: column; gap: 8px; }
+.prd-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border, #e2e8f0); border-radius: 10px; background: var(--surface, #fff); }
+.prd-row.selected { border-color: var(--primary, #0284c7); background: #f8fbff; }
+.prd-row-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.prd-row-meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 12px; color: #64748b; }
+
+.prd-toc-item { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; cursor: pointer; font-size: 13px; border: 1px solid transparent; }
+.prd-toc-item:hover { background: #f1f5f9; }
+.prd-toc-item.active { background: #e0f2fe; border-color: #7dd3fc; font-weight: 600; }
+.prd-toc-item.disabled { opacity: 0.55; text-decoration: line-through; }
+
+.prd-rich-box { border: 1px solid var(--border, #cbd5e1); border-radius: 10px; overflow: hidden; background: #fff; }
+.prd-rich-toolbar { display: flex; gap: 4px; flex-wrap: wrap; padding: 6px 8px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
+.prd-rich-toolbar button, .prd-rich-toolbar label { display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 4px 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; cursor: pointer; font-size: 12px; color: #334155; }
+.prd-rich-toolbar button:hover, .prd-rich-toolbar label:hover { background: #e2e8f0; }
+.prd-rich-toolbar button.active { background: #dbeafe; color: #1d4ed8; border-color: #93c5fd; }
+.prd-rich-content { padding: 10px 12px; min-height: 110px; }
+.prd-rich-content .ProseMirror { outline: none; min-height: 90px; }
+.prd-rich-content table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+.prd-rich-content th, .prd-rich-content td { border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: top; }
+.prd-rich-content th { background: #f1f5f9; font-weight: 600; }
+.prd-rich-content img { max-width: 100%; height: auto; border-radius: 6px; border: 1px solid #e2e8f0; }
+
+.prd-issue-btn { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px; border: 1px solid #fecaca; background: #fef2f2; cursor: pointer; color: #991b1b; font-size: 13px; }
+.prd-issue-btn.warning { border-color: #fde68a; background: #fffbeb; color: #92400e; }
+.prd-diff-box { font-size: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; margin-top: 6px; white-space: pre-wrap; }
+.prd-inline-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }

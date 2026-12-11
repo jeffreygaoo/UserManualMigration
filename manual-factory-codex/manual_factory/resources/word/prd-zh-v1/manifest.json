@@ -1,0 +1,12 @@
+{
+  "content_policy": "format-only; neutral PRD slots",
+  "design_version": "1.0",
+  "identity": {
+    "id": "prd-zh-v1",
+    "renderer_version": 1,
+    "sha256": "abd9b4b9cd9b059df4d5950a43d98ddd7096f0a4b73aec271f5f89d849430a47"
+  },
+  "name": "内置需求规格说明书模板",
+  "toc": "native_multilevel",
+  "visual_qa": "p0_verified"
+}

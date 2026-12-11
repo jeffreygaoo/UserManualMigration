@@ -31,7 +31,7 @@ class BodyLimitMiddleware:
     async def __call__(self,scope,receive,send):
         if scope['type']!='http': return await self.app(scope,receive,send)
         # ZIP route authenticates first, then streams into a bounded disk file.
-        if scope.get('path') in ('/api/v1/sources/import/zip','/api/v1/materials/upload') and scope.get('method')=='POST':
+        if scope.get('path') in ('/api/v1/sources/import/zip','/api/v1/materials/upload','/api/v1/prd/imports/upload') and scope.get('method')=='POST':
             return await self.app(scope,receive,send)
         # Bound actual streamed bytes, not just an untrusted Content-Length header.
         messages=[]; size=0
@@ -64,6 +64,7 @@ def create_app(settings=None):
     app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.24',
         description='Local manual workbench. Does not build or deploy imported repositories.')
     material_enabled=os.environ.get("MF_ENABLE_MATERIALS", "").lower() in ("1", "true", "yes")
+    prd_enabled=os.environ.get("MF_ENABLE_PRD", "1").lower() not in ("0", "false", "no")
     app.state.service=service
     app.add_middleware(BodyLimitMiddleware,limit=settings.max_body)
 
@@ -74,7 +75,8 @@ def create_app(settings=None):
                 'ARTIFACT_EXPIRED':410,'ARTIFACT_DELETED':410,'DELETE_CHANGED':409,'REFERENCE_CONFIRMATION_REQUIRED':409,
                 'GIT_TARGET_NOT_FOUND':404,'GIT_TARGET_CHANGED':409,'JOB_LEASE_LOST':409,'GIT_PUSH_CONFLICT':409,'GIT_PUSH_CONFIRMATION_REQUIRED':409,'GIT_PUSH_FORBIDDEN':403,
                 'GIT_AUTH_FAILED':401,'GIT_PUSH_TIMEOUT':504,
-                'LOGIN_RATE_LIMIT':429,'USER_EXISTS':409,'USER_PROTECTED':403,'LINK_STALE':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507}.get(exc.code,400)
+                'LOGIN_RATE_LIMIT':429,'USER_EXISTS':409,'USER_PROTECTED':403,'LINK_STALE':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507,
+                'PRD_VERSION_IMMUTABLE':409,'PRD_CANDIDATE_PUBLISHED':409}.get(exc.code,400)
         return JSONResponse({'error':exc.as_dict()},status_code=status)
 
     @app.exception_handler(RequestValidationError)
@@ -102,6 +104,8 @@ def create_app(settings=None):
     async def session_security(request,call_next):
         if not material_enabled and any(request.url.path==prefix or request.url.path.startswith(prefix+'/') for prefix in ('/api/v1/materials','/api/v1/material-projects')):
             return JSONResponse({'error':{'code':'FEATURE_DISABLED','message':'素材功能已暂时停用，已有数据保留。'}},status_code=403)
+        if not prd_enabled and (request.url.path=='/api/v1/prd' or request.url.path.startswith('/api/v1/prd/')):
+            return JSONResponse({'error':{'code':'FEATURE_DISABLED','message':'需求规格工作区功能未启用。'}},status_code=403)
         if os.environ.get('MF_COMPAT_READONLY')=='1' and request.url.path.startswith('/api/v1/') and request.method not in ('GET','HEAD','OPTIONS') and request.url.path not in ('/api/v1/auth/login','/api/v1/auth/logout'):
             return JSONResponse({'error':{'code':'COMPAT_READONLY','message':'当前为兼容回退只读模式，项目数据保留，暂不接受修改。'}},status_code=503)
         entry_page=request.method in ('GET','HEAD') and request.url.path in ('/','/index.html')
@@ -147,7 +151,7 @@ def create_app(settings=None):
 
     @router.get('/runtime/capabilities')
     def runtime_capabilities(actor:Actor)->dict[str,Any]:
-        return {'deployment_mode':settings.deployment_mode,'source_import_methods':list(settings.source_import_methods),'material_enabled':material_enabled,'compat_readonly':os.environ.get('MF_COMPAT_READONLY')=='1'}
+        return {'deployment_mode':settings.deployment_mode,'source_import_methods':list(settings.source_import_methods),'material_enabled':material_enabled,'prd_enabled':prd_enabled,'compat_readonly':os.environ.get('MF_COMPAT_READONLY')=='1'}
 
     @router.post('/auth/login')
     def login(body:s.UserLogin,request:Request,response:CookieResponse)->dict[str,Any]:
@@ -721,6 +725,8 @@ def create_app(settings=None):
         path=service.artifact(actor,job_id,kind)
         return FileResponse(path,filename='manual.'+kind,media_type='application/zip' if kind=='zip' else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
 
+    from .prd_api import mount as mount_prd
+    mount_prd(router,service,Actor)
     app.include_router(router)
     frontend=Path(__file__).resolve().parents[1]/'frontend'/'dist'
     if frontend.is_dir(): app.mount('/',StaticFiles(directory=frontend,html=True),name='workbench')

@@ -108,7 +108,7 @@ class Service:
             raise FactoryError("NOT_FOUND", "Project not found")
         if write and (actor.role == 'viewer' or (actor.role != 'admin' and not owner and access['access'] != 'write')):
             raise FactoryError("FORBIDDEN", "Project is read-only for this account")
-        if row['project_kind']=='material' and not allow_material:
+        if row['project_kind']!='standard' and not allow_material:
             raise FactoryError('PROJECT_KIND_UNSUPPORTED','This operation is only available for standard manual projects')
         result=decode(row,'config')
         # Older projects inherited the former default without storing its ID.

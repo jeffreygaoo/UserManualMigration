@@ -2,6 +2,7 @@
 import os,shutil,subprocess,tempfile,uuid
 from zipfile import BadZipFile
 from pathlib import Path
+from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
@@ -17,7 +18,7 @@ def field_run(paragraph,kind,instruction=None,text=None):
     run.append(node);paragraph._p.append(run)
 
 
-def native_toc(doc,marker):
+def native_toc(doc,marker,*,max_level=3):
     counters=[0]*9
     entries=[]
     import re
@@ -25,17 +26,21 @@ def native_toc(doc,marker):
         match=re.fullmatch(r'Heading ([1-9])',p.style.name)
         if not match:continue
         level=int(match[1]);counters[level-1]+=1;counters[level:]=[0]*(9-level)
-        if level>3:continue
+        if level>max_level:continue
         marks=p._p.xpath('./w:bookmarkStart')
         anchor=marks[0].get(qn('w:name')) if marks else 'toc_heading_'+str(i)
         if not marks:
             begin=OxmlElement('w:bookmarkStart');begin.set(qn('w:id'),str(100000+i));begin.set(qn('w:name'),anchor)
-            end=OxmlElement('w:bookmarkEnd');end.set(qn('w:id'),str(100000+i));p._p.insert(0,begin);p._p.append(end)
+            end=OxmlElement('w:bookmarkEnd');end.set(qn('w:id'),str(100000+i));p._p.insert(1 if p._p.pPr is not None else 0,begin);p._p.append(end)
         entries.append((p.text,anchor,level,'.'.join(str(n) for n in counters[:level])))
     first=doc.add_paragraph();marker._p.addprevious(first._p)
-    field_run(first,'begin');field_run(first,'instruction',' TOC \\o "1-3" \\h \\z \\u ');field_run(first,'separate')
+    field_run(first,'begin');field_run(first,'instruction',f' TOC \\o "1-{max_level}" \\h \\z \\u ');field_run(first,'separate')
     for title,anchor,level,number in entries:
-        p=doc.add_paragraph(style='TOC '+str(level));marker._p.addprevious(p._p)
+        style_name = 'TOC ' + str(level)
+        if style_name not in doc.styles:
+            style = doc.styles.add_style(style_name, WD_STYLE_TYPE.PARAGRAPH)
+            style.base_style = doc.styles['TOC 3'] if 'TOC 3' in doc.styles else doc.styles['Normal']
+        p=doc.add_paragraph(style=style_name);marker._p.addprevious(p._p)
         link=OxmlElement('w:hyperlink');link.set(qn('w:anchor'),anchor)
         run=OxmlElement('w:r');t=OxmlElement('w:t');t.text=number+'  '+title;run.append(t);link.append(run);p._p.append(link)
         p.add_run('\t');field_run(p,'begin');field_run(p,'instruction',' PAGEREF '+anchor+' \\h ');field_run(p,'separate');field_run(p,'text',text='更新目录');field_run(p,'end')

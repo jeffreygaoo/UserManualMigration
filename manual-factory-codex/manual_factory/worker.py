@@ -101,7 +101,10 @@ class Worker:
             push_job=self.service.git_push.run_once(lease_seconds=self.lease_seconds)
             if push_job: return push_job
             from .material_worker import MaterialWorker
-            return MaterialWorker(self.service).run_once()
+            mat_job=MaterialWorker(self.service).run_once()
+            if mat_job: return mat_job
+            from .prd_worker import PrdWorker
+            return PrdWorker(self.service, lease_seconds=self.lease_seconds).run_once()
         job['_deadline']=time.monotonic()+self.settings.export_timeout_seconds
         stop=threading.Event()
         thread=threading.Thread(target=self._heartbeat,args=(job,stop),daemon=True)
