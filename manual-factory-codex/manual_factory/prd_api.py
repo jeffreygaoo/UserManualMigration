@@ -35,7 +35,7 @@ ProductLineName = Annotated[str, Field(min_length=1, max_length=60)]
 RuleName = Annotated[str, Field(min_length=1, max_length=80)]
 RuleDescription = Annotated[str, Field(max_length=300)]
 RuleWord = Annotated[str, Field(min_length=1, max_length=40)]
-LinePosition = Annotated[StrictInt, Field(ge=-(2**63), le=2**63 - 1)]
+LinePosition = Annotated[StrictInt, Field(ge=0, le=100000)]
 
 
 class ProductLineCreateRequest(StrictModel):

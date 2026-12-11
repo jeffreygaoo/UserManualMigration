@@ -4,10 +4,13 @@ info:
   version: 1.2.0
   description: |
     需求规格说明书 V1.2.0 增强接口协议（覆盖 Backlog #2 导入规则模板、#3 产品线动态字典管理、#5 客户 Word 目录原子排序）。
-    所有接口均挂载在 FastAPI `/api/v1` 前缀下，复用现有 Cookie Session 鉴权与 `{"error": {"code", "message"}}` 错误响应格式。
+    所有接口均挂载在 FastAPI `/api/v1` 前缀下，复用现有 Cookie Session / Bearer Token 鉴权与 `{"error": {"code", "message"}}` 错误响应格式。
 servers:
   - url: /api/v1
     description: FastAPI v1 API prefix
+security:
+  - cookieAuth: []
+  - bearerAuth: []
 
 paths:
   /prd/product-lines:
@@ -34,6 +37,8 @@ paths:
         '401':
           $ref: '#/components/responses/ErrorResponse'
         '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
           $ref: '#/components/responses/ErrorResponse'
     post:
       summary: 新增产品线（仅管理员）
@@ -122,6 +127,8 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '409':
           $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
 
   /prd/import-rules:
     get:
@@ -147,6 +154,8 @@ paths:
         '401':
           $ref: '#/components/responses/ErrorResponse'
         '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
           $ref: '#/components/responses/ErrorResponse'
     post:
       summary: 创建自定义需求导入规则模板（仅管理员）
@@ -235,6 +244,8 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
         '409':
           $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
 
   /prd/imports/upload:
     post:
@@ -259,9 +270,14 @@ paths:
           description: 可选，指定导入规则模板 ID；缺省使用内置默认模板 pir_builtin_default
           schema:
             type: string
+            default: pir_builtin_default
       requestBody:
         required: true
         content:
+          application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+            schema:
+              type: string
+              format: binary
           application/octet-stream:
             schema:
               type: string
@@ -272,7 +288,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ImportBatchSummary'
         '400':
           $ref: '#/components/responses/ErrorResponse'
         '401':
@@ -280,6 +296,8 @@ paths:
         '403':
           $ref: '#/components/responses/ErrorResponse'
         '404':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
           $ref: '#/components/responses/ErrorResponse'
 
   /prd/projects/{project_id}/toc/reorder:
@@ -314,6 +332,17 @@ paths:
           $ref: '#/components/responses/ErrorResponse'
 
 components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: mf_session
+      description: 浏览器端 HttpOnly Session Cookie（写请求需附带 X-Requested-With: ManualFactory）
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: API Bearer Token 鉴权
+
   parameters:
     ProjectId:
       name: project_id
@@ -385,6 +414,8 @@ components:
           type: string
         position:
           type: integer
+          minimum: 0
+          maximum: 100000
         enabled:
           type: boolean
         requirement_count:
@@ -410,6 +441,8 @@ components:
           pattern: '^[A-Z][A-Z0-9]{1,11}$'
         position:
           type: [integer, 'null']
+          minimum: 0
+          maximum: 100000
         enabled:
           type: boolean
           default: true
@@ -427,6 +460,8 @@ components:
           description: 不允许修改；若传入且与当前值不同返回 400 PRD_CODE_PREFIX_IMMUTABLE
         position:
           type: [integer, 'null']
+          minimum: 0
+          maximum: 100000
         enabled:
           type: [boolean, 'null']
 
@@ -559,6 +594,83 @@ components:
         enabled:
           type: [boolean, 'null']
 
+    ImportBatchSummary:
+      type: object
+      required:
+        - id
+        - product_line_id
+        - filename
+        - sha256
+        - bytes
+        - parser_version
+        - state
+        - attempts
+        - rule_template_id
+        - rule_template_name
+        - created_by
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        product_line_id:
+          type: string
+        filename:
+          type: string
+        sha256:
+          type: string
+        bytes:
+          type: integer
+        parser_version:
+          type: string
+        state:
+          type: string
+          enum: [queued, running, succeeded, partial, failed]
+        attempts:
+          type: integer
+        error_code:
+          type: [string, 'null']
+        error_message:
+          type: [string, 'null']
+        rule_template_id:
+          type: [string, 'null']
+        rule_template_name:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+
+    PrdTocNode:
+      type: object
+      required: [id, project_id, parent_id, position, node_kind, title, item_id, enabled, preset_key, updated_at]
+      properties:
+        id:
+          type: string
+        project_id:
+          type: string
+        parent_id:
+          type: [string, 'null']
+        position:
+          type: integer
+        node_kind:
+          type: string
+          enum: [section, requirement]
+        title:
+          type: string
+        item_id:
+          type: [string, 'null']
+        free_content:
+          type: [object, 'null']
+        enabled:
+          type: boolean
+        preset_key:
+          type: string
+        updated_at:
+          type: string
+
     TocReorderRequest:
       type: object
       additionalProperties: false
@@ -581,6 +693,6 @@ components:
         toc:
           type: array
           items:
-            type: object
+            $ref: '#/components/schemas/PrdTocNode'
         draft_revision:
           type: integer
