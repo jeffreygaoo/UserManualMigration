@@ -78,6 +78,7 @@ class PrdProjectService:
         platform_name: str = '',
         document_title: str = '',
         requirement_ids: list[str] | None = None,
+        version_overrides: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         self.lib.require_maintainer(actor)
         clean_name = _clean_text(name, '项目名称', 200, required=True)
@@ -94,8 +95,9 @@ class PrdProjectService:
             )
             self._ensure_workspace(con, actor, {'id': pid, 'name': clean_name}, clean_doc_title)
             audit(con, actor.id, pid, 'prd.project.create', pid)
-        if requirement_ids:
-            self.commit_adopt(actor, pid, requirement_ids)
+            if requirement_ids:
+                project = self.lib.require_project_edit(con, actor, pid)
+                self._adopt(con, actor, project, requirement_ids, version_overrides=version_overrides)
         return self.get_workspace(actor, pid)
 
     # ---------- Workspace Initialization ----------
@@ -191,8 +193,14 @@ class PrdProjectService:
     def get_workspace(self, actor, project_id: str) -> dict[str, Any]:
         with self._read_workspace(actor, project_id) as (con, project, ws):
             items = [
-                self._public_item(r)
-                for r in con.execute('SELECT * FROM prd_project_items WHERE project_id=? ORDER BY created_at, id', (project_id,)).fetchall()
+                {**self._public_item(row), 'dependencies': json.loads(row['source_dependencies_json'] or '[]')}
+                for row in con.execute(
+                    """SELECT i.*, v.dependencies_json AS source_dependencies_json
+                       FROM prd_project_items i
+                       LEFT JOIN prd_requirement_versions v ON v.id=i.source_version_id
+                       WHERE i.project_id=? ORDER BY i.created_at, i.id""",
+                    (project_id,),
+                )
             ]
             # Annotate each adopted item with whether a newer published standard version exists
             for it in items:
@@ -244,7 +252,23 @@ class PrdProjectService:
         return self.get_workspace(actor, project_id)
 
     # ---------- P2: Cross-Product Selection Preview & Commit ----------
-    def preview_adopt(self, actor, project_id: str, requirement_ids: list[str]) -> dict[str, Any]:
+    def _adoption_version(self, con, req, version_overrides):
+        if version_overrides and req['id'] in version_overrides:
+            version = con.execute(
+                "SELECT * FROM prd_requirement_versions WHERE id=? AND requirement_id=? AND status='published'",
+                (version_overrides[req['id']], req['id']),
+            ).fetchone()
+            if not version:
+                raise FactoryError('INPUT_INVALID', '指定的标准需求版本不存在或尚未发布')
+            return version
+        if not req['latest_version_id']:
+            raise FactoryError('PRD_NOT_PUBLISHED', f"标准需求「{req['title']}」尚未发布正式版本，不可选配")
+        return con.execute('SELECT * FROM prd_requirement_versions WHERE id=?', (req['latest_version_id'],)).fetchone()
+
+    def preview_adopt(
+        self, actor, project_id: str, requirement_ids: list[str], *,
+        version_overrides: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         with self.db.read() as con:
             self.lib.require_project_edit(con, actor, project_id)
             existing_req_ids = {
@@ -264,19 +288,17 @@ class PrdProjectService:
                 ).fetchone()
                 if not req:
                     raise FactoryError('NOT_FOUND', f'标准需求不存在: {rid}')
-                if not req['latest_version_id']:
-                    raise FactoryError('PRD_NOT_PUBLISHED', f"标准需求「{req['title']}」尚未发布正式版本，不可选配")
+                ver = self._adoption_version(con, req, version_overrides)
                 if rid in existing_req_ids:
                     duplicates.append({'requirement_id': rid, 'req_code': req['req_code'], 'title': req['title']})
                     continue
-                ver = con.execute('SELECT * FROM prd_requirement_versions WHERE id=?', (req['latest_version_id'],)).fetchone()
                 deps = json.loads(ver['dependencies_json'] or '[]')
                 pends = json.loads(ver['pending_items_json'] or '[]')
                 for dep_id in deps:
                     if dep_id not in unique_ids and dep_id not in existing_req_ids and dep_id not in suggested_dep_ids:
                         suggested_dep_ids.append(dep_id)
                 if pends:
-                    pending_summary.append({'requirement_id': rid, 'title': req['title'], 'pending_items': pends})
+                    pending_summary.append({'requirement_id': rid, 'title': ver['title'], 'pending_items': pends})
                 to_adopt.append({
                     'requirement_id': rid,
                     'req_code': req['req_code'],
@@ -289,6 +311,10 @@ class PrdProjectService:
                     'version_no': ver['version_no'],
                     'implementation_status': ver['implementation_status'],
                     'pending_items': pends,
+                    'dependencies': deps,
+                    'preconditions': json.loads(ver['preconditions_json']),
+                    'description': json.loads(ver['description_json']),
+                    'constraints': json.loads(ver['constraints_json']),
                 })
 
             suggested_dependencies = []
@@ -343,12 +369,19 @@ class PrdProjectService:
         *,
         confirmed_dependency_ids: list[str] | None = None,
         parent_toc_id: str | None = None,
+        version_overrides: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         with self.db.transaction() as con:
             project = self.lib.require_project_edit(con, actor, project_id)
-            return self._adopt(con, actor, project, requirement_ids, confirmed_dependency_ids, parent_toc_id)
+            return self._adopt(
+                con, actor, project, requirement_ids, confirmed_dependency_ids, parent_toc_id,
+                version_overrides=version_overrides,
+            )
 
-    def _adopt(self, con, actor, project, requirement_ids, confirmed_dependency_ids=None, parent_toc_id=None):
+    def _adopt(
+        self, con, actor, project, requirement_ids, confirmed_dependency_ids=None, parent_toc_id=None, *,
+        version_overrides: dict[str, str] | None = None,
+    ):
         project_id = project['id']
         combined = list(dict.fromkeys([*(requirement_ids or []), *(confirmed_dependency_ids or [])]))
         if not combined:
@@ -374,13 +407,16 @@ class PrdProjectService:
 
         requirements = []
         for rid in combined:
-            if rid in existing:
+            if rid in existing and rid not in (version_overrides or {}):
                 skipped_duplicates.append(rid)
                 continue
             req = con.execute('SELECT * FROM prd_requirements WHERE id=?', (rid,)).fetchone()
-            if not req or not req['latest_version_id']:
+            if not req:
                 raise FactoryError('PRD_NOT_PUBLISHED', f'标准需求不可选配或尚未发布: {rid}')
-            ver = con.execute('SELECT * FROM prd_requirement_versions WHERE id=?', (req['latest_version_id'],)).fetchone()
+            ver = self._adoption_version(con, req, version_overrides)
+            if rid in existing:
+                skipped_duplicates.append(rid)
+                continue
             requirements.append((req, ver))
 
         ts = now()

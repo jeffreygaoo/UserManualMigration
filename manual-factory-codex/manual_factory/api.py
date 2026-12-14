@@ -77,7 +77,7 @@ def create_app(settings=None):
                 'GIT_AUTH_FAILED':401,'GIT_PUSH_TIMEOUT':504,
                 'LOGIN_RATE_LIMIT':429,'USER_EXISTS':409,'USER_PROTECTED':403,'LINK_STALE':409,'JOB_QUEUE_FULL':429,'STORAGE_QUOTA':507,'DISK_SPACE_LOW':507,
                 'PRD_VERSION_IMMUTABLE':409,'PRD_VERSION_CONFLICT':409,
-                'PRD_IMPORT_IDEMPOTENCY_CONFLICT':409,'PRD_IMPORT_CONFLICT':409,'PRD_IMPORT_TARGET_CHANGED':409,'PRD_IMPORT_VALIDATION_FAILED':422,'PRD_CANDIDATE_PUBLISHED':409,
+                'PRD_IMPORT_BATCH_BUSY':409,'PRD_IMPORT_IDEMPOTENCY_CONFLICT':409,'PRD_IMPORT_CONFLICT':409,'PRD_IMPORT_TARGET_CHANGED':409,'PRD_IMPORT_VALIDATION_FAILED':422,'PRD_CANDIDATE_PUBLISHED':409,
                 'PRD_PRODUCT_LINE_EXISTS':409,'PRD_PRODUCT_LINE_IN_USE':409,
                 'PRD_RULE_EXISTS':409,'PRD_RULE_BUILTIN':409,'PRD_RULE_IN_USE':409}.get(exc.code,400)
         if exc.code == 'PROJECT_ARCHIVED' and (
@@ -547,9 +547,13 @@ def create_app(settings=None):
 
     @router.post('/projects/container', status_code=201, operation_id='createProjectContainer')
     def create_container(body: s.ProjectContainerCreateRequest, actor: Actor) -> s.UnifiedProjectOverview:
-        if body.enable_prd:
+        values = body.model_dump(exclude={'prd'})
+        if body.prd is not None:
+            values.update(body.prd.model_dump(exclude_unset=True))
+            values['enable_prd'] = True
+        if values['enable_prd']:
             require_prd_enabled()
-        return service.create_container(actor, body.model_dump())
+        return service.create_container(actor, values)
 
     @router.get('/projects/{project_id}/overview', operation_id='getProjectOverview')
     def project_overview(project_id: ProjectId, actor: Actor) -> s.UnifiedProjectOverview:

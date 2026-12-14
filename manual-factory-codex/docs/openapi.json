@@ -28240,6 +28240,135 @@
             "description": "Insufficient Storage"
           }
         }
+      },
+      "delete": {
+        "summary": "Prd Import Delete",
+        "operationId": "prdDeleteImportBatch",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^pimp_[0-9a-f]{32}$",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBatchDeleteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Insufficient Storage"
+          },
+          "503": {
+            "description": "Compatibility read-only mode"
+          }
+        }
       }
     },
     "/api/v1/prd/imports/{batch_id}/retry": {
@@ -33421,6 +33550,20 @@
             "maxItems": 500,
             "title": "Requirement Ids"
           },
+          "version_overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Overrides"
+          },
           "confirmed_dependency_ids": {
             "items": {
               "type": "string"
@@ -33454,6 +33597,20 @@
             "type": "array",
             "maxItems": 500,
             "title": "Requirement Ids"
+          },
+          "version_overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Overrides"
           }
         },
         "additionalProperties": false,
@@ -34960,6 +35117,20 @@
             "type": "array",
             "maxItems": 500,
             "title": "Requirement Ids"
+          },
+          "version_overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Overrides"
           }
         },
         "additionalProperties": false,
@@ -35619,6 +35790,45 @@
           "doc_id"
         ],
         "title": "ImageReference"
+      },
+      "ImportBatchDeleteResponse": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "const": true,
+            "title": "Deleted"
+          },
+          "batch_id": {
+            "type": "string",
+            "title": "Batch Id"
+          },
+          "discarded_pending_count": {
+            "type": "integer",
+            "title": "Discarded Pending Count"
+          },
+          "preserved_published_count": {
+            "type": "integer",
+            "title": "Preserved Published Count"
+          },
+          "removed_files": {
+            "type": "integer",
+            "title": "Removed Files"
+          },
+          "cleanup_pending": {
+            "type": "boolean",
+            "title": "Cleanup Pending"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted",
+          "batch_id",
+          "discarded_pending_count",
+          "preserved_published_count",
+          "removed_files",
+          "cleanup_pending"
+        ],
+        "title": "ImportBatchDeleteResponse"
       },
       "ImportBatchDetail": {
         "properties": {
@@ -37372,6 +37582,34 @@
             "type": "array",
             "maxItems": 500,
             "title": "Requirement Ids"
+          },
+          "version_overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Overrides"
+          },
+          "initial_version_overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Version Overrides"
           }
         },
         "additionalProperties": false,
@@ -37746,6 +37984,20 @@
             "maxItems": 500,
             "title": "Requirement Ids"
           },
+          "version_overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Overrides"
+          },
           "name": {
             "type": "string",
             "maxLength": 200,
@@ -37784,6 +38036,16 @@
             "type": "boolean",
             "title": "Enable Prd",
             "default": false
+          },
+          "prd": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnablePrdWorkspaceRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,

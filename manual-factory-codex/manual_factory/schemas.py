@@ -416,6 +416,7 @@ ProjectName = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 class EnablePrdWorkspaceRequest(StrictModel):
     document_title: MetadataText = ''
     requirement_ids: list[str] = Field(default_factory=list, max_length=500)
+    version_overrides: dict[str, str] | None = None
 
 
 class ProjectContainerCreateRequest(EnablePrdWorkspaceRequest):
@@ -425,6 +426,7 @@ class ProjectContainerCreateRequest(EnablePrdWorkspaceRequest):
     enable_manual: bool = False
     baseline_id: str | None = None
     enable_prd: bool = False
+    prd: EnablePrdWorkspaceRequest | None = None
 
 
 class ProjectMetadataUpdateRequest(StrictModel):

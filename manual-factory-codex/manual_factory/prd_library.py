@@ -503,11 +503,24 @@ class PrdLibrary:
             WHERE {' AND '.join(clauses)}
             ORDER BY pl.position, r.module_name, r.submodule_name, r.req_code
         """
-        with self.db.read() as con:
+        with self.db.read(snapshot=True) as con:
             rows = con.execute(sql, params).fetchall()
+            versions_by_req = {}
+            for version in con.execute(
+                f"""SELECT pv.requirement_id, pv.id, pv.version_no, pv.published_at
+                    FROM prd_requirement_versions pv
+                    JOIN prd_requirements r ON r.id=pv.requirement_id
+                    JOIN prd_product_lines pl ON pl.id=r.product_line_id
+                    WHERE pv.status='published' AND {' AND '.join(clauses)}
+                    ORDER BY pv.version_no DESC""",
+                params,
+            ):
+                summary = dict(version)
+                versions_by_req.setdefault(summary.pop('requirement_id'), []).append(summary)
             out = []
             for row in rows:
                 d = dict(row)
+                d['published_versions'] = versions_by_req.get(d['id'], [])
                 d['pending_items'] = json.loads(d.pop('latest_pending_json') or '[]')
                 d['dependencies'] = json.loads(d.pop('dependencies_json') or '[]')
                 d['applicable_versions'] = json.loads(d.pop('applicable_versions_json') or '[]')
@@ -967,6 +980,58 @@ class PrdLibrary:
             )
             audit(con, actor.id, None, 'prd.import.retry', batch_id)
         return self.get_import_batch(actor, batch_id)
+
+    def delete_import_batch(self, actor, batch_id: str) -> dict[str, Any]:
+        self.require_maintainer(actor)
+        with self.db.transaction() as con:
+            batch = con.execute('SELECT state, storage_key FROM prd_import_batches WHERE id=?', (batch_id,)).fetchone()
+            if not batch:
+                raise FactoryError('NOT_FOUND', '导入批次不存在')
+            if batch['state'] in ('queued', 'running'):
+                raise FactoryError('PRD_IMPORT_BATCH_BUSY', '批次正在排队或解析中，暂不可删除')
+            counts = dict(con.execute(
+                'SELECT status, COUNT(*) FROM prd_import_candidates WHERE batch_id=? GROUP BY status',
+                (batch_id,),
+            ).fetchall())
+            keys = {batch['storage_key']}
+            for asset in con.execute(
+                "SELECT storage_key, thumb_key FROM prd_assets WHERE scope_kind='import' AND scope_id=?",
+                (batch_id,),
+            ):
+                keys.update(asset)
+            con.execute("DELETE FROM prd_assets WHERE scope_kind='import' AND scope_id=?", (batch_id,))
+            con.execute('DELETE FROM prd_import_batches WHERE id=?', (batch_id,))
+            audit(con, actor.id, None, 'prd.import.delete', batch_id)
+
+        removed_files = 0
+        cleanup_pending = False
+        storage = self.settings.storage.resolve()
+        # Keep writers out between the reference check and unlink.
+        with self.db.transaction() as con:
+            for key in sorted(filter(None, keys)):
+                if con.execute(
+                    'SELECT 1 FROM prd_assets WHERE storage_key=? OR thumb_key=? LIMIT 1', (key, key),
+                ).fetchone():
+                    continue
+                path = storage / key
+                try:
+                    if not path.resolve().is_relative_to(storage / 'prd'):
+                        cleanup_pending = True
+                        continue
+                    path.unlink()
+                    removed_files += 1
+                except FileNotFoundError:
+                    continue
+                except (OSError, RuntimeError):
+                    cleanup_pending = True
+        return {
+            'deleted': True,
+            'batch_id': batch_id,
+            'discarded_pending_count': counts.get('pending', 0),
+            'preserved_published_count': counts.get('published', 0),
+            'removed_files': removed_files,
+            'cleanup_pending': cleanup_pending,
+        }
 
     def download_import_original(self, actor, batch_id: str) -> tuple[bytes, str]:
         self.require_maintainer(actor)

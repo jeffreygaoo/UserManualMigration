@@ -391,6 +391,15 @@ class ImportCandidateDetail(PrdResponseModel):
     updated_at: str
 
 
+class ImportBatchDeleteResponse(BaseModel):
+    deleted: Literal[True]
+    batch_id: str
+    discarded_pending_count: int
+    preserved_published_count: int
+    removed_files: int
+    cleanup_pending: bool
+
+
 class ImportBatchDetail(PrdResponseModel):
     id: str
     product_line_id: str
@@ -469,6 +478,8 @@ class PrdProjectCreate(StrictModel):
     platform_name: str = Field(default='', max_length=200)
     document_title: str = Field(default='', max_length=200)
     requirement_ids: list[str] = Field(default_factory=list, max_length=500)
+    version_overrides: dict[str, str] | None = None
+    initial_version_overrides: dict[str, str] | None = None
 
 
 class WorkspaceSettingsUpdate(StrictModel):
@@ -478,10 +489,10 @@ class WorkspaceSettingsUpdate(StrictModel):
 
 class AdoptPreviewRequest(StrictModel):
     requirement_ids: list[str] = Field(default_factory=list, max_length=500)
+    version_overrides: dict[str, str] | None = None
 
 
-class AdoptCommitRequest(StrictModel):
-    requirement_ids: list[str] = Field(default_factory=list, max_length=500)
+class AdoptCommitRequest(AdoptPreviewRequest):
     confirmed_dependency_ids: list[str] = Field(default_factory=list, max_length=500)
     parent_toc_id: str | None = None
 
@@ -716,6 +727,13 @@ def mount(router: APIRouter, service, Actor) -> None:
     def prd_import_get(batch_id: BatchId, actor: Actor) -> dict[str, Any]:
         return lib.get_import_batch(actor, batch_id)
 
+    @router.delete(
+        '/prd/imports/{batch_id}', operation_id='prdDeleteImportBatch', response_model=ImportBatchDeleteResponse,
+        responses={503: {'description': 'Compatibility read-only mode'}},
+    )
+    def prd_import_delete(batch_id: BatchId, actor: Actor) -> dict[str, Any]:
+        return lib.delete_import_batch(actor, batch_id)
+
     @router.post('/prd/imports/{batch_id}/retry', status_code=202)
     def prd_import_retry(batch_id: BatchId, actor: Actor) -> dict[str, Any]:
         return lib.retry_import_batch(actor, batch_id)
@@ -781,7 +799,10 @@ def mount(router: APIRouter, service, Actor) -> None:
 
     @router.post('/prd/projects', status_code=201)
     def prd_projects_create(body: PrdProjectCreate, actor: Actor) -> dict[str, Any]:
-        return prj.create_prd_project(actor, **body.model_dump())
+        values = body.model_dump(exclude={'initial_version_overrides'})
+        if body.initial_version_overrides is not None:
+            values['version_overrides'] = body.initial_version_overrides
+        return prj.create_prd_project(actor, **values)
 
     @router.get('/prd/projects/{project_id}')
     def prd_project_workspace(project_id: ProjectId, actor: Actor) -> dict[str, Any]:
@@ -793,7 +814,7 @@ def mount(router: APIRouter, service, Actor) -> None:
 
     @router.post('/prd/projects/{project_id}/adopt/preview')
     def prd_project_adopt_preview(project_id: ProjectId, body: AdoptPreviewRequest, actor: Actor) -> dict[str, Any]:
-        return prj.preview_adopt(actor, project_id, body.requirement_ids)
+        return prj.preview_adopt(actor, project_id, body.requirement_ids, version_overrides=body.version_overrides)
 
     @router.post('/prd/projects/{project_id}/adopt/commit', status_code=201)
     def prd_project_adopt_commit(project_id: ProjectId, body: AdoptCommitRequest, actor: Actor) -> dict[str, Any]:
@@ -803,6 +824,7 @@ def mount(router: APIRouter, service, Actor) -> None:
             body.requirement_ids,
             confirmed_dependency_ids=body.confirmed_dependency_ids,
             parent_toc_id=body.parent_toc_id,
+            version_overrides=body.version_overrides,
         )
 
     @router.post('/prd/projects/{project_id}/items', status_code=201)

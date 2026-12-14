@@ -474,7 +474,9 @@ class Service:
         prd = PrdProjectService(self)
         prd._ensure_workspace(con, actor, project, values['document_title'])
         if values['requirement_ids']:
-            prd._adopt(con, actor, project, values['requirement_ids'])
+            prd._adopt(
+                con, actor, project, values['requirement_ids'], version_overrides=values.get('version_overrides'),
+            )
         audit(con, actor.id, project_id, 'project.workspace.prd.enable', project_id)
 
     def enable_prd_workspace(self, actor, project_id, values):
