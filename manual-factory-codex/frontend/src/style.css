@@ -156,3 +156,26 @@
 .delivery-issue-msg{font-size:12px;color:#394c44;line-height:1.6}
 .delivery-history-wrap{border-top:1px solid #e6ede8;padding-top:14px}
 @media(max-width:720px){.delivery-fields,.delivery-filters{grid-template-columns:1fr}}
+/* V1.2.5 FE-1: Collapsible global sidebar (60px icon rail) */
+.app-sidebar{transition:width .18s ease,padding .18s ease}
+.app-main{transition:margin-left .18s ease,width .18s ease}
+.sidebar-brand-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sidebar-brand-row .brand{min-width:0}
+.sidebar-toggle-btn{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:6px;color:#9bb6a7;flex-shrink:0}
+.sidebar-toggle-btn:hover{background:#2b5144;color:#f1f6eb}
+.nav-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app-shell.sidebar-collapsed .app-sidebar{width:60px;padding:20px 8px 0}
+.app-shell.sidebar-collapsed .app-main{margin-left:60px;width:calc(100% - 60px)}
+.app-shell.sidebar-collapsed .sidebar-brand-row{justify-content:center}
+.app-shell.sidebar-collapsed .sidebar-brand-row .brand{display:none}
+.app-shell.sidebar-collapsed .workspace-label,
+.app-shell.sidebar-collapsed .nav-caption,
+.app-shell.sidebar-collapsed .nav-label,
+.app-shell.sidebar-collapsed .sidebar-note,
+.app-shell.sidebar-collapsed .sidebar-user-meta{display:none}
+.app-shell.sidebar-collapsed .app-sidebar nav{margin-top:20px}
+.app-shell.sidebar-collapsed .app-sidebar nav button{justify-content:center;padding:11px 0;gap:0}
+.app-shell.sidebar-collapsed .nav-group+.nav-group{margin-top:10px;padding-top:10px}
+.app-shell.sidebar-collapsed .app-sidebar footer{flex-direction:column;justify-content:center;gap:10px;margin-top:auto;padding:14px 0}
+.app-shell.sidebar-collapsed .app-sidebar footer>button{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:6px;color:#9bb6a7}
+.app-shell.sidebar-collapsed .app-sidebar footer>button:hover{background:#2b5144;color:#f1f6eb}

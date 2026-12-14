@@ -71,6 +71,7 @@ const messages: Record<string, string> = {
     PRD_IMPORT_VALIDATION_FAILED: '所选候选存在关键正文缺失等阻断问题，请补齐后再确认导入。',
     PRD_IMPORT_CONFLICT: '所选候选存在未确认的重名冲突，请在抽屉中确认更新目标或修改标题后再导入。',
     PRD_IMPORT_TARGET_CHANGED: '更新目标标准需求已发生版本变更，请核对最新版本后重新确认导入。',
+    PRD_IMPORT_BATCH_BUSY: '批次正在排队或解析中，暂不可删除。',
     PRD_VERSION_CONFLICT: '编辑期间已有他人发布了新版本。你的当前输入已完整保留，请先查看最新已发布版本后再决定如何发布。',
     PRD_AI_SPLIT_STALE: '预览后候选正文块已发生变化，请重新生成拆分方案后再确认应用。',
     PRD_CODE_PREFIX_IMMUTABLE: '编号前缀创建后已锁定，不可修改。',

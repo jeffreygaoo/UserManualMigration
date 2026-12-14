@@ -915,11 +915,16 @@ describe('PRD V1.2.0 Frontend Enhancements (FE-1 ~ FE-5)', () => {
             await flush();
             await flush();
 
-            // Batch state localized & diagnostic Chinese title + raw code shown
+            // Batch state localized & diagnostic collapsed by default; expands to show Chinese title without raw English code (V1.2.5 #14)
             expect(container.textContent).toContain(BATCH_STATE_LABELS.partial);
             expect(container.textContent).toContain('规则：超算历史规则');
+            expect(container.textContent).toContain('1 条解析提示');
+            const diagToggle = container.querySelector('[data-testid="prd-diag-bar"] button') as HTMLButtonElement;
+            await act(async () => {
+                diagToggle.click();
+            });
             expect(container.textContent).toContain(DIAGNOSTIC_CODE_LABELS.MISSING_PRECONDITIONS);
-            expect(container.textContent).toContain('MISSING_PRECONDITIONS');
+            expect(container.textContent).not.toContain('MISSING_PRECONDITIONS');
 
             // Download links have prd-link-btn class (no underline)
             const templateLink = container.querySelector('a[href="/api/v1/prd/imports/template"]');

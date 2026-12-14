@@ -102,6 +102,7 @@ export default function ProjectHub({
     const [prdCatalogLoaded, setPrdCatalogLoaded] = useState(false);
     const [prdDocTitle, setPrdDocTitle] = useState('');
     const [prdPickedIds, setPrdPickedIds] = useState<string[]>([]);
+    const [prdVersionOverrides, setPrdVersionOverrides] = useState<Record<string, string>>({});
 
     // Metadata form state
     const [metaName, setMetaName] = useState('');
@@ -312,12 +313,14 @@ export default function ProjectHub({
         setError('');
         setNotice('');
         try {
+            const hasOverrides = Object.keys(prdVersionOverrides).length > 0;
             const updated = await api.send<UnifiedProjectOverview>(
                 `/projects/${projectId}/workspaces/prd`,
                 'POST',
                 {
                     document_title: prdDocTitle.trim(),
                     requirement_ids: prdPickedIds,
+                    ...(hasOverrides ? { version_overrides: prdVersionOverrides } : {}),
                 },
             );
             applyOverview(updated);
@@ -596,6 +599,8 @@ export default function ProjectHub({
                                             productLines={prdLines}
                                             selectedIds={prdPickedIds}
                                             onChange={setPrdPickedIds}
+                                            versionOverrides={prdVersionOverrides}
+                                            onVersionOverridesChange={setPrdVersionOverrides}
                                             disabled={busy}
                                             emptyText="当前标准需求库尚无已发布条目，可直接开启空白需求规格工作区。"
                                         />

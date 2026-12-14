@@ -120,14 +120,18 @@
 .prd-icon-btn { border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 4px; cursor: pointer; color: #475569; display: inline-flex; align-items: center; }
 .prd-icon-btn:hover { background: #f1f5f9; color: #0f172a; }
 .prd-toc-list { display: flex; flex-direction: column; gap: 3px; }
-.prd-toc-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prd-toc-actions { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
-.prd-toc-action-btn { border: 0; background: transparent; cursor: pointer; padding: 2px 4px; border-radius: 4px; color: #475569; display: inline-flex; align-items: center; gap: 2px; font-size: 11px; }
+.prd-toc-caret { width: 16px; height: 18px; flex-shrink: 0; border: 0; background: transparent; padding: 0; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: #64748b; border-radius: 4px; font-size: 11px; line-height: 1; }
+.prd-toc-caret:hover { background: #e2e8f0; color: #0f172a; }
+.prd-toc-caret-placeholder { width: 16px; height: 18px; flex-shrink: 0; display: inline-block; }
+.prd-toc-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prd-toc-actions { display: inline-flex; align-items: center; gap: 1px; flex-shrink: 0; opacity: 0.28; transition: opacity 0.14s ease; }
+.prd-toc-item:hover .prd-toc-actions,
+.prd-toc-item.active .prd-toc-actions,
+.prd-toc-item:focus-within .prd-toc-actions { opacity: 1; }
+.prd-toc-action-btn { border: 0; background: transparent; cursor: pointer; width: 22px; height: 22px; padding: 0; border-radius: 4px; color: #475569; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; }
 .prd-toc-action-btn:hover:not(:disabled) { background: #e2e8f0; color: #0f172a; }
 .prd-toc-action-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 .prd-toc-add-child { color: #0369a1; }
-.prd-toc-child-form { display: flex; gap: 4px; align-items: center; padding: 4px 6px 6px; }
-.prd-toc-child-form input { flex: 1; min-width: 0; font-size: 12px; padding: 4px 6px; }
 
 .prd-editor-canvas { min-width: 0; }
 .prd-doc-sheet { display: flex; flex-direction: column; gap: 12px; }
@@ -236,3 +240,34 @@
 .prd-drawer-blocked-alert { border: 1px solid #fca5a5; background: #fef2f2; color: #991b1b; border-radius: 8px; padding: 10px 12px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
 .prd-version-conflict-banner { border: 1px solid #f59e0b; background: #fffbeb; color: #92400e; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; }
 .prd-version-conflict-banner strong { color: #78350f; }
+
+/* V1.2.5 #14: Outline de-noising, collapsible diagnostics, search & two-way sync */
+.prd-diag-bar { margin-bottom: 10px; border: 1px solid #fde68a; background: #fffbeb; border-radius: 8px; overflow: hidden; }
+.prd-diag-toggle { width: 100%; display: flex; align-items: center; gap: 6px; padding: 7px 10px; font-size: 12px; font-weight: 500; color: #92400e; background: transparent; border: 0; cursor: pointer; text-align: left; }
+.prd-diag-toggle:hover { background: #fef3c7; }
+.prd-diag-toggle-hint { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: #b45309; }
+.prd-diag-list { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 6px; }
+.prd-diag-list .prd-diag-card { margin-top: 0; background: #fff; }
+.prd-outline-search { display: flex; align-items: center; gap: 6px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 4px 8px; background: #fff; margin-bottom: 8px; color: #64748b; }
+.prd-outline-search input { border: 0; outline: none; box-shadow: none; padding: 2px 0; font-size: 12px; background: transparent; width: 100%; }
+.prd-outline-item.extracted { cursor: pointer; }
+.prd-outline-item.extracted:hover { background: #f0f9ff; border-left-color: #7dd3fc; }
+.prd-outline-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.prd-outline-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #1e293b; }
+.prd-outline-level-1 .prd-outline-title { font-size: 13.5px; font-weight: 700; color: #0f172a; }
+.prd-outline-level-2 .prd-outline-title { font-size: 13px; font-weight: 600; color: #0f172a; }
+.prd-outline-level-3 .prd-outline-title { font-size: 12.5px; font-weight: 600; color: #1e293b; }
+.prd-outline-level-4 .prd-outline-title { font-size: 12px; font-weight: 500; color: #334155; }
+.prd-outline-level-5 .prd-outline-title,
+.prd-outline-level-6 .prd-outline-title { font-size: 11.5px; font-weight: 400; color: #475569; }
+.prd-outline-badges { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.prd-outline-extracted-tag { font-size: 10px; line-height: 1.4; padding: 1px 5px; border-radius: 999px; background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; font-weight: 500; }
+.prd-outline-expand-btn { font-size: 10px; color: #64748b; padding: 1px 5px; border-radius: 4px; border: 1px solid #e2e8f0; background: #fff; cursor: pointer; }
+.prd-outline-expand-btn:hover { background: #f1f5f9; color: #0f172a; }
+.prd-outline-preview { margin-top: 3px; font-size: 11.5px; color: #64748b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prd-outline-preview.expanded { white-space: pre-wrap; overflow: visible; text-overflow: initial; color: #334155; background: #f8fafc; border-radius: 6px; padding: 6px 8px; margin-top: 5px; line-height: 1.55; }
+
+/* V1.2.5 #16: Version override selector inside requirement tree */
+.prd-tree-version-wrap { display: inline-flex; align-items: center; gap: 5px; }
+.prd-tree-version-select { width: auto; min-width: 78px; padding: 2px 6px; font-size: 11.5px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; color: #1e293b; line-height: 1.4; }
+.prd-tree-nonlatest-badge { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: #fffbeb; color: #b45309; border: 1px solid #fcd34d; white-space: nowrap; }

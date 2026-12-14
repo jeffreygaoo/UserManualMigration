@@ -61,6 +61,12 @@ export type PrdCatalogNode = {
     position: number;
 };
 
+export type PrdPublishedVersionBrief = {
+    id: string;
+    version_no: number;
+    published_at?: string | null;
+};
+
 export type PrdRequirementSummary = {
     id: string;
     req_code: string;
@@ -73,6 +79,7 @@ export type PrdRequirementSummary = {
     implementation_status: ImplementationStatus;
     latest_version_id: string | null;
     latest_version_no: number;
+    published_versions?: PrdPublishedVersionBrief[];
     draft_count: number;
     pending_items: string[];
     dependencies: string[];
@@ -198,6 +205,15 @@ export type PrdImportBatch = {
     diagnostics?: PrdDiagnostic[];
     candidates?: PrdImportCandidate[];
     existing_requirements?: PrdExistingRequirementRef[];
+};
+
+export type PrdDeleteImportBatchResult = {
+    deleted: boolean;
+    batch_id: string;
+    discarded_pending_count: number;
+    preserved_published_count: number;
+    removed_files: number;
+    cleanup_pending: boolean;
 };
 
 export type PrdProjectItem = {

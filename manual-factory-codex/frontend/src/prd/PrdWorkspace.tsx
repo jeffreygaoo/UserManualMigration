@@ -22,7 +22,7 @@ import {
     X,
 } from 'lucide-react';
 import { Api, ApiError } from '../api';
-import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, useDialog } from '../ui';
+import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, Toast, useDialog } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdDeliveryPanel from './PrdDeliveryPanel';
 import PrdRequirementTreeSelect from './PrdRequirementTreeSelect';
@@ -112,6 +112,7 @@ export default function PrdWorkspace({
     const [stdLines, setStdLines] = useState<PrdProductLine[]>([]);
     const [stdReqs, setStdReqs] = useState<PrdRequirementSummary[]>([]);
     const [pickedReqIds, setPickedReqIds] = useState<string[]>([]);
+    const [pickedVersionOverrides, setPickedVersionOverrides] = useState<Record<string, string>>({});
     const [adoptPreview, setAdoptPreview] = useState<AdoptPreview | null>(null);
     const [confirmedDeps, setConfirmedDeps] = useState<string[]>([]);
 
@@ -120,10 +121,14 @@ export default function PrdWorkspace({
     const [customTitle, setCustomTitle] = useState('');
     const [customImpl, setCustomImpl] = useState<ImplementationStatus>('implemented');
 
-    // Add TOC section & child section (FE-3)
+    // Add TOC section & child node modal (V1.2.5 #11 & #12)
+    const [collapsedTocIds, setCollapsedTocIds] = useState<Set<string>>(() => new Set());
     const [newSecTitle, setNewSecTitle] = useState('');
-    const [childSecParentId, setChildSecParentId] = useState<string | null>(null);
+    const [childModalParent, setChildModalParent] = useState<PrdTocNode | null>(null);
+    const [childModalKind, setChildModalKind] = useState<'section' | 'requirement'>('section');
     const [childSecTitle, setChildSecTitle] = useState('');
+    const [childReqTitle, setChildReqTitle] = useState('');
+    const [childReqImpl, setChildReqImpl] = useState<ImplementationStatus>('implemented');
 
     const reload = async () => {
         try {
@@ -145,13 +150,13 @@ export default function PrdWorkspace({
     useEffect(() => {
         if (!focusMode) return;
         const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape' && !showAdopt && !showCustom && !showAiComplete && !showSourceDrawer) {
+            if (e.key === 'Escape' && !showAdopt && !showCustom && !childModalParent && !showAiComplete && !showSourceDrawer) {
                 setFocusMode(false);
             }
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [focusMode, showAdopt, showCustom, showAiComplete, showSourceDrawer]);
+    }, [focusMode, showAdopt, showCustom, childModalParent, showAiComplete, showSourceDrawer]);
 
     const activeToc: PrdTocNode | undefined = data?.toc.find((t) => t.id === activeTocId);
 
@@ -277,6 +282,32 @@ export default function PrdWorkspace({
         }
     }
 
+    function toggleTocCollapse(nodeId: string) {
+        setCollapsedTocIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(nodeId)) next.delete(nodeId);
+            else next.add(nodeId);
+            return next;
+        });
+    }
+
+    function expandTocNode(nodeId: string) {
+        setCollapsedTocIds((prev) => {
+            if (!prev.has(nodeId)) return prev;
+            const next = new Set(prev);
+            next.delete(nodeId);
+            return next;
+        });
+    }
+
+    function openAddChildModal(parent: PrdTocNode) {
+        setChildModalParent(parent);
+        setChildModalKind('section');
+        setChildSecTitle('');
+        setChildReqTitle('');
+        setChildReqImpl('implemented');
+    }
+
     async function addTocSection(parentId: string | null = null, titleOverride?: string) {
         const title = (titleOverride ?? newSecTitle).trim();
         if (!title) return;
@@ -286,15 +317,47 @@ export default function PrdWorkspace({
             const payload = parentId ? { parent_id: parentId, title } : { title };
             const res = await api.send<{ node: PrdTocNode }>(`/prd/projects/${projectId}/toc`, 'POST', payload);
             if (parentId) {
-                setChildSecParentId(null);
+                expandTocNode(parentId);
+                setChildModalParent(null);
                 setChildSecTitle('');
             } else {
                 setNewSecTitle('');
             }
+            setNotice(`已新增章节「${title}」。`);
             await reload();
             setActiveTocId(res.node.id);
         } catch (e) {
             setError((e as Error).message);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function submitAddChildModal(e: React.FormEvent) {
+        e.preventDefault();
+        if (!childModalParent) return;
+        if (childModalKind === 'section') {
+            await addTocSection(childModalParent.id, childSecTitle);
+            return;
+        }
+        const title = childReqTitle.trim();
+        if (!title) return;
+        setBusy(true);
+        setError('');
+        try {
+            const res = await api.send<{ toc_id: string }>(`/prd/projects/${projectId}/items`, 'POST', {
+                title,
+                implementation_status: childReqImpl,
+                parent_toc_id: childModalParent.id,
+            });
+            expandTocNode(childModalParent.id);
+            setChildModalParent(null);
+            setChildReqTitle('');
+            setNotice(`已在「${childModalParent.title}」下新增需求条目「${title}」。`);
+            await reload();
+            setActiveTocId(res.toc_id);
+        } catch (err) {
+            setError((err as Error).message);
         } finally {
             setBusy(false);
         }
@@ -352,6 +415,7 @@ export default function PrdWorkspace({
         setShowAdopt(true);
         setAdoptPreview(null);
         setPickedReqIds([]);
+        setPickedVersionOverrides({});
         setConfirmedDeps([]);
         try {
             const [pl, reqs] = await Promise.all([
@@ -369,7 +433,11 @@ export default function PrdWorkspace({
         if (!pickedReqIds.length) return;
         setBusy(true);
         try {
-            const pv = await api.send<AdoptPreview>(`/prd/projects/${projectId}/adopt/preview`, 'POST', { requirement_ids: pickedReqIds });
+            const hasOverrides = Object.keys(pickedVersionOverrides).length > 0;
+            const pv = await api.send<AdoptPreview>(`/prd/projects/${projectId}/adopt/preview`, 'POST', {
+                requirement_ids: pickedReqIds,
+                ...(hasOverrides ? { version_overrides: pickedVersionOverrides } : {}),
+            });
             setAdoptPreview(pv);
             setConfirmedDeps(pv.suggested_dependencies.map((d) => d.requirement_id));
         } catch (e) {
@@ -382,9 +450,11 @@ export default function PrdWorkspace({
     async function commitAdopt() {
         setBusy(true);
         try {
+            const hasOverrides = Object.keys(pickedVersionOverrides).length > 0;
             const res = await api.send<{ adopted: Array<{ toc_id: string }> }>(`/prd/projects/${projectId}/adopt/commit`, 'POST', {
                 requirement_ids: pickedReqIds,
                 confirmed_dependency_ids: confirmedDeps,
+                ...(hasOverrides ? { version_overrides: pickedVersionOverrides } : {}),
             });
             setShowAdopt(false);
             setNotice(`已选配纳入 ${res.adopted.length} 条标准需求。`);
@@ -434,7 +504,7 @@ export default function PrdWorkspace({
     if (loading) return <Busy />;
     if (!data) return <div className="page"><ErrorBox error={error} />{!embedded && <Button onClick={onBack}>返回项目列表</Button>}</div>;
 
-    // Build flattened TOC display with sibling order & indentation (FE-3)
+    // Build flattened TOC display with sibling order, indentation & node collapse (V1.2.5 #11)
     const tocByParent = new Map<string | null, PrdTocNode[]>();
     for (const node of data.toc) {
         const list = tocByParent.get(node.parent_id) || [];
@@ -444,12 +514,24 @@ export default function PrdWorkspace({
     for (const list of tocByParent.values()) {
         list.sort((a, b) => a.position - b.position);
     }
-    const flatToc: Array<{ node: PrdTocNode; depth: number; siblings: PrdTocNode[]; siblingIndex: number }> = [];
+    const flatToc: Array<{
+        node: PrdTocNode;
+        depth: number;
+        siblings: PrdTocNode[];
+        siblingIndex: number;
+        hasChildren: boolean;
+        isCollapsed: boolean;
+    }> = [];
     const walkToc = (pid: string | null, depth: number) => {
         const siblings = tocByParent.get(pid) || [];
         siblings.forEach((n, idx) => {
-            flatToc.push({ node: n, depth, siblings, siblingIndex: idx });
-            walkToc(n.id, depth + 1);
+            const children = tocByParent.get(n.id) || [];
+            const hasChildren = children.length > 0;
+            const isCollapsed = hasChildren && collapsedTocIds.has(n.id);
+            flatToc.push({ node: n, depth, siblings, siblingIndex: idx, hasChildren, isCollapsed });
+            if (!isCollapsed) {
+                walkToc(n.id, depth + 1);
+            }
         });
     };
     walkToc(null, 0);
@@ -501,7 +583,7 @@ export default function PrdWorkspace({
             )}
 
             <ErrorBox error={error} onClose={() => setError('')} />
-            {notice && <p role="status">{notice}</p>}
+            {notice && <Toast message={notice} tone="success" onClose={() => setNotice('')} />}
 
             {tab === 'delivery' && !focusMode ? (
                 <PrdDeliveryPanel
@@ -529,14 +611,32 @@ export default function PrdWorkspace({
                                 </button>
                             </div>
                             <div className="prd-toc-list">
-                                {flatToc.map(({ node, depth, siblings, siblingIndex }) => (
+                                {flatToc.map(({ node, depth, siblings, siblingIndex, hasChildren, isCollapsed }) => (
                                     <div key={node.id}>
                                         <div
                                             className={`prd-toc-item ${activeTocId === node.id ? 'active' : ''} ${!node.enabled ? 'disabled' : ''}`}
-                                            style={{ paddingLeft: 8 + depth * 14 }}
+                                            style={{ paddingLeft: 6 + depth * 14 }}
                                             onClick={() => setActiveTocId(node.id)}
                                             data-testid={`toc-node-${node.id}`}
                                         >
+                                            {hasChildren ? (
+                                                <button
+                                                    type="button"
+                                                    className="prd-toc-caret"
+                                                    aria-expanded={!isCollapsed}
+                                                    aria-label={isCollapsed ? `展开 ${node.title}` : `收起 ${node.title}`}
+                                                    title={isCollapsed ? '展开子节点' : '收起子节点'}
+                                                    data-testid={`toc-toggle-${node.id}`}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        toggleTocCollapse(node.id);
+                                                    }}
+                                                >
+                                                    {isCollapsed ? '▸' : '▾'}
+                                                </button>
+                                            ) : (
+                                                <span className="prd-toc-caret-placeholder" aria-hidden="true" />
+                                            )}
                                             {data.can_edit && (
                                                 <input
                                                     type="checkbox"
@@ -546,8 +646,8 @@ export default function PrdWorkspace({
                                                     onChange={() => void toggleTocEnabled(node)}
                                                 />
                                             )}
-                                            <span className="prd-toc-title">
-                                                {node.node_kind === 'requirement' ? '▪ ' : '▸ '}{node.title}
+                                            <span className="prd-toc-title" title={node.title}>
+                                                {node.node_kind === 'requirement' ? '▪ ' : ''}{node.title}
                                             </span>
                                             {data.can_edit && (
                                                 <span className="prd-toc-actions" onClick={(e) => e.stopPropagation()}>
@@ -575,15 +675,12 @@ export default function PrdWorkspace({
                                                         <button
                                                             type="button"
                                                             className="prd-toc-action-btn prd-toc-add-child"
-                                                            title="新增子章节"
+                                                            title="新增子节点（章节或需求）"
                                                             aria-label={`在 ${node.title} 下新增子章节`}
                                                             disabled={busy}
-                                                            onClick={() => {
-                                                                setChildSecParentId((cur) => (cur === node.id ? null : node.id));
-                                                                setChildSecTitle('');
-                                                            }}
+                                                            onClick={() => openAddChildModal(node)}
                                                         >
-                                                            <Plus size={12} />子章节
+                                                            <Plus size={12} />
                                                         </button>
                                                     )}
                                                     {!node.preset_key && (
@@ -600,40 +697,6 @@ export default function PrdWorkspace({
                                                 </span>
                                             )}
                                         </div>
-                                        {data.can_edit && childSecParentId === node.id && (
-                                            <div
-                                                className="prd-toc-child-form"
-                                                style={{ paddingLeft: 20 + depth * 14 }}
-                                                onClick={(e) => e.stopPropagation()}
-                                            >
-                                                <input
-                                                    autoFocus
-                                                    aria-label="子章节标题"
-                                                    placeholder="输入子章节标题…"
-                                                    value={childSecTitle}
-                                                    onChange={(e) => setChildSecTitle(e.target.value)}
-                                                    onKeyDown={(e) => {
-                                                        if (e.key === 'Enter') {
-                                                            e.preventDefault();
-                                                            void addTocSection(node.id, childSecTitle);
-                                                        } else if (e.key === 'Escape') {
-                                                            setChildSecParentId(null);
-                                                        }
-                                                    }}
-                                                />
-                                                <Button
-                                                    type="button"
-                                                    kind="primary"
-                                                    disabled={busy || !childSecTitle.trim()}
-                                                    onClick={() => void addTocSection(node.id, childSecTitle)}
-                                                >
-                                                    确定
-                                                </Button>
-                                                <Button type="button" onClick={() => setChildSecParentId(null)}>
-                                                    取消
-                                                </Button>
-                                            </div>
-                                        )}
                                     </div>
                                 ))}
                             </div>
@@ -963,6 +1026,11 @@ export default function PrdWorkspace({
                             setPickedReqIds(next);
                             setAdoptPreview(null);
                         }}
+                        versionOverrides={pickedVersionOverrides}
+                        onVersionOverridesChange={(next) => {
+                            setPickedVersionOverrides(next);
+                            setAdoptPreview(null);
+                        }}
                         disabled={busy}
                     />
                     <div className="prd-inline-actions" style={{ margin: '10px 0' }}>
@@ -995,6 +1063,89 @@ export default function PrdWorkspace({
                         <Button type="button" onClick={() => setShowAdopt(false)}>取消</Button>
                         <Button kind="primary" disabled={busy || !pickedReqIds.length} onClick={() => void commitAdopt()}>确认纳入项目</Button>
                     </div>
+                </Modal>
+            )}
+
+            {childModalParent && (
+                <Modal
+                    title={`在「${childModalParent.title}」下新增子节点`}
+                    closeDisabled={busy}
+                    onClose={() => !busy && setChildModalParent(null)}
+                >
+                    <div className="segmented" role="tablist" aria-label="子节点类型" style={{ marginBottom: 16 }}>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={childModalKind === 'section'}
+                            className={childModalKind === 'section' ? 'active' : ''}
+                            onClick={() => setChildModalKind('section')}
+                        >
+                            <FolderPlus size={14} />自由章节
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={childModalKind === 'requirement'}
+                            className={childModalKind === 'requirement' ? 'active' : ''}
+                            onClick={() => setChildModalKind('requirement')}
+                        >
+                            <FilePlus2 size={14} />需求条目
+                        </button>
+                    </div>
+                    <form onSubmit={(e) => void submitAddChildModal(e)}>
+                        {childModalKind === 'section' ? (
+                            <Field label="子章节标题">
+                                <input
+                                    autoFocus
+                                    required
+                                    aria-label="子章节标题"
+                                    placeholder="输入子章节标题…"
+                                    value={childSecTitle}
+                                    onChange={(e) => setChildSecTitle(e.target.value)}
+                                    disabled={busy}
+                                />
+                            </Field>
+                        ) : (
+                            <>
+                                <Field label="子功能名称">
+                                    <input
+                                        autoFocus
+                                        required
+                                        aria-label="子功能名称"
+                                        placeholder="如：客户专属审批单导出"
+                                        value={childReqTitle}
+                                        onChange={(e) => setChildReqTitle(e.target.value)}
+                                        disabled={busy}
+                                    />
+                                </Field>
+                                <Field label="实现状态">
+                                    <select
+                                        aria-label="实现状态"
+                                        value={childReqImpl}
+                                        onChange={(e) => setChildReqImpl(e.target.value as ImplementationStatus)}
+                                        disabled={busy}
+                                    >
+                                        <option value="implemented">已实现</option>
+                                        <option value="pending_confirmation">待确认</option>
+                                        <option value="not_developed">未开发</option>
+                                    </select>
+                                </Field>
+                            </>
+                        )}
+                        <div className="form-footer">
+                            <Button type="button" disabled={busy} onClick={() => setChildModalParent(null)}>取消</Button>
+                            <Button
+                                type="submit"
+                                kind="primary"
+                                disabled={
+                                    busy ||
+                                    (childModalKind === 'section' ? !childSecTitle.trim() : !childReqTitle.trim())
+                                }
+                            >
+                                确定
+                            </Button>
+                        </div>
+                    </form>
                 </Modal>
             )}
 

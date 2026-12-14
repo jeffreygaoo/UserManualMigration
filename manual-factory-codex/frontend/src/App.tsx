@@ -10,6 +10,8 @@ import {
     GitBranch,
     Layers,
     LogOut,
+    PanelLeftClose,
+    PanelLeftOpen,
     ShieldCheck,
     SlidersHorizontal,
     Sparkles,
@@ -36,6 +38,19 @@ import { Button, ErrorBox, Field, PasswordInput, useDialog } from './ui';
 
 type Page = AppPage;
 type NavPage = Exclude<Page, 'project-hub' | 'material-editor'>;
+const SIDEBAR_PREF_KEY = 'mf_sidebar_collapsed';
+
+function readSidebarPreference(): boolean | null {
+    try {
+        const raw = window.localStorage.getItem(SIDEBAR_PREF_KEY);
+        if (raw === '1' || raw === 'true') return true;
+        if (raw === '0' || raw === 'false') return false;
+        return null;
+    } catch {
+        return null;
+    }
+}
+
 const PAGE_LABELS: Record<Page, string> = {
     projects: '项目管理',
     'project-hub': '项目管理',
@@ -74,6 +89,7 @@ export default function App() {
     const [materialEnabled, setMaterialEnabled] = useState(false);
     const [prdEnabled, setPrdEnabled] = useState(true);
     const [importMethods, setImportMethods] = useState<string[]>([]);
+    const [sidebarPref, setSidebarPref] = useState<boolean | null>(() => readSidebarPreference());
     const currentHashRef = useRef<string>(formatHash(initialRoute));
     const pageRef = useRef<Page>(page);
     pageRef.current = page;
@@ -351,12 +367,39 @@ export default function App() {
             setError((e as Error).message);
         }
     }
+    const isWorkbenchPage =
+        page === 'material-editor' || (page === 'project-hub' && projectTab !== 'settings');
+    const sidebarCollapsed = sidebarPref !== null ? sidebarPref : isWorkbenchPage;
+    const toggleSidebar = () => {
+        const next = !sidebarCollapsed;
+        setSidebarPref(next);
+        try {
+            window.localStorage.setItem(SIDEBAR_PREF_KEY, next ? '1' : '0');
+        } catch {
+            // ignore storage errors
+        }
+    };
     return (
-        <div className="app-shell">
+        <div
+            className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+            data-sidebar-collapsed={sidebarCollapsed ? 'true' : 'false'}
+        >
             <aside className="app-sidebar">
-                <div className="brand brand-text-only">
-                    <span className="brand-wordmark">一册</span>
-                    <small className="brand-subtitle">手册编辑交付平台</small>
+                <div className="sidebar-brand-row">
+                    <div className="brand brand-text-only">
+                        <span className="brand-wordmark">一册</span>
+                        <small className="brand-subtitle">手册编辑交付平台</small>
+                    </div>
+                    <button
+                        type="button"
+                        className="sidebar-toggle-btn"
+                        aria-label={sidebarCollapsed ? '展开左侧菜单栏' : '收起左侧菜单栏'}
+                        title={sidebarCollapsed ? '展开左侧菜单栏' : '收起左侧菜单栏'}
+                        aria-expanded={!sidebarCollapsed}
+                        onClick={toggleSidebar}
+                    >
+                        {sidebarCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+                    </button>
                 </div>
                 <div className="workspace-label">
                     <span className="status-dot" />
@@ -367,39 +410,63 @@ export default function App() {
                         <span className="nav-caption">内容工作台</span>
                         <button
                             className={page === 'projects' || page === 'project-hub' ? 'selected' : ''}
+                            title="项目管理"
+                            aria-label="项目管理"
                             onClick={() => void navigate('projects')}
                         >
                             <FolderKanban size={19} />
-                            项目管理
+                            <span className="nav-label">项目管理</span>
                         </button>
                         {prdEnabled && (
-                            <button className={page === 'prd-library' ? 'selected' : ''} onClick={() => void navigate('prd-library')}>
+                            <button
+                                className={page === 'prd-library' ? 'selected' : ''}
+                                title="标准需求库"
+                                aria-label="标准需求库"
+                                onClick={() => void navigate('prd-library')}
+                            >
                                 <Layers size={19} />
-                                标准需求库
+                                <span className="nav-label">标准需求库</span>
                             </button>
                         )}
                         {materialEnabled && (
                             <button
                                 className={page === 'material-projects' || page === 'material-editor' ? 'selected' : ''}
+                                title="素材编写项目"
+                                aria-label="素材编写项目"
                                 onClick={() => void navigate('material-projects')}
                             >
                                 <FolderKanban size={19} />
-                                素材编写项目
+                                <span className="nav-label">素材编写项目</span>
                             </button>
                         )}
-                        <button className={page === 'sources' ? 'selected' : ''} onClick={() => void navigate('sources')}>
+                        <button
+                            className={page === 'sources' ? 'selected' : ''}
+                            title="标准手册源"
+                            aria-label="标准手册源"
+                            onClick={() => void navigate('sources')}
+                        >
                             <Layers size={19} />
-                            标准手册源
+                            <span className="nav-label">标准手册源</span>
                         </button>
                         {materialEnabled && (
-                            <button className={page === 'materials' ? 'selected' : ''} onClick={() => void navigate('materials')}>
+                            <button
+                                className={page === 'materials' ? 'selected' : ''}
+                                title="素材库"
+                                aria-label="素材库"
+                                onClick={() => void navigate('materials')}
+                            >
                                 <Layers size={19} />
-                                素材库
+                                <span className="nav-label">素材库</span>
                             </button>
                         )}
-                        <button className={page === 'word-templates' ? 'selected' : ''} onClick={() => void navigate('word-templates')}>
+                        <button
+                            className={page === 'word-templates' ? 'selected' : ''}
+                            title="Word 模板"
+                            aria-label="Word 模板"
+                            onClick={() => void navigate('word-templates')}
+                        >
                             <BookOpen size={19} />
-                            Word 模板
+                            <span className="nav-label">Word 模板</span>
                         </button>
                     </div>
                     <div className="nav-group" role="group" aria-label="系统与账户">
@@ -407,41 +474,65 @@ export default function App() {
                         {prdEnabled && actor.role === 'admin' && (
                             <button
                                 className={page === 'prd-dictionary' ? 'selected' : ''}
+                                title="字典管理"
+                                aria-label="字典管理"
                                 onClick={() => void navigate('prd-dictionary')}
                             >
                                 <SlidersHorizontal size={19} />
-                                字典管理
+                                <span className="nav-label">字典管理</span>
                             </button>
                         )}
                         {actor.role === 'admin' && (
-                            <button className={page === 'git-settings' ? 'selected' : ''} onClick={() => void navigate('git-settings')}>
+                            <button
+                                className={page === 'git-settings' ? 'selected' : ''}
+                                title="Git 服务配置"
+                                aria-label="Git 服务配置"
+                                onClick={() => void navigate('git-settings')}
+                            >
                                 <GitBranch size={19} />
-                                Git 服务配置
+                                <span className="nav-label">Git 服务配置</span>
                             </button>
                         )}
-                        <button className={page === 'ai-settings' ? 'selected' : ''} onClick={() => void navigate('ai-settings')}>
+                        <button
+                            className={page === 'ai-settings' ? 'selected' : ''}
+                            title="AI服务管理"
+                            aria-label="AI服务管理"
+                            onClick={() => void navigate('ai-settings')}
+                        >
                             <Sparkles size={19} />
-                            AI服务管理
+                            <span className="nav-label">AI服务管理</span>
                         </button>
                         {actor.role === 'admin' && (
                             <button
                                 className={page === 'users' ? 'selected' : ''}
+                                title="用户管理"
+                                aria-label="用户管理"
                                 onClick={() => {
                                     setMemberProject('');
                                     void navigate('users');
                                 }}
                             >
                                 <UsersIcon size={19} />
-                                用户管理
+                                <span className="nav-label">用户管理</span>
                             </button>
                         )}
-                        <button className={page === 'account' ? 'selected' : ''} onClick={() => void navigate('account')}>
+                        <button
+                            className={page === 'account' ? 'selected' : ''}
+                            title="账户设置"
+                            aria-label="账户设置"
+                            onClick={() => void navigate('account')}
+                        >
                             <UserCog size={19} />
-                            账户设置
+                            <span className="nav-label">账户设置</span>
                         </button>
-                        <button className={page === 'help' ? 'selected' : ''} onClick={() => void openHelp()}>
+                        <button
+                            className={page === 'help' ? 'selected' : ''}
+                            title="使用帮助"
+                            aria-label="使用帮助"
+                            onClick={() => void openHelp()}
+                        >
                             <CircleHelp size={19} />
-                            使用帮助
+                            <span className="nav-label">使用帮助</span>
                         </button>
                     </div>
                 </nav>
@@ -455,8 +546,10 @@ export default function App() {
                     <small>源码 ZIP + Word DOCX</small>
                 </div>
                 <footer>
-                    <span className="avatar">{(actor.username || actor.id).slice(0, 1).toUpperCase()}</span>
-                    <span>
+                    <span className="avatar" title={actor.username || actor.id}>
+                        {(actor.username || actor.id).slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="sidebar-user-meta">
                         <b>{actor.username || actor.id}</b>
                         <small>
                             {actor.protected
@@ -466,6 +559,7 @@ export default function App() {
                     </span>
                     <button
                         aria-label="退出工作空间"
+                        title="退出工作空间"
                         disabled={busy}
                         onClick={async () => {
                             if (

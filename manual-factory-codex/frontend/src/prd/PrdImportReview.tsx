@@ -4,6 +4,7 @@ import {
     BookOpen,
     CheckCircle2,
     CheckSquare,
+    ChevronDown,
     ChevronLeft,
     ChevronRight,
     Download,
@@ -14,17 +15,20 @@ import {
     RotateCcw,
     Save,
     Scissors,
+    Search,
     Sparkles,
+    Trash2,
     Upload,
     X,
 } from 'lucide-react';
 import { Api, ApiError } from '../api';
-import { Badge, Button, Busy, Empty, ErrorBox, Field, useDialog } from '../ui';
+import { Badge, Button, Busy, Empty, ErrorBox, Field, Toast, useDialog } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdAiSplitModal from './PrdAiSplitModal';
 import PrdRichEditor from './PrdRichEditor';
 import type {
     ImplementationStatus,
+    PrdDeleteImportBatchResult,
     PrdExpectedTargetEntry,
     PrdImportBatch,
     PrdImportCandidate,
@@ -138,11 +142,13 @@ export default function PrdImportReview({
     api,
     productLines,
     selectedLine,
+    canEdit = true,
     onPublished,
 }: {
     api: Api;
     productLines: PrdProductLine[];
     selectedLine: string;
+    canEdit?: boolean;
     onPublished?: () => void;
 }) {
     const dialog = useDialog();
@@ -165,6 +171,9 @@ export default function PrdImportReview({
     const [showAiSplit, setShowAiSplit] = useState(false);
     const [showAiComplete, setShowAiComplete] = useState(false);
     const [issueHighlights, setIssueHighlights] = useState<Record<string, string>>({});
+    const [diagExpanded, setDiagExpanded] = useState(false);
+    const [outlineQuery, setOutlineQuery] = useState('');
+    const [expandedOutlineIndexes, setExpandedOutlineIndexes] = useState<Set<number>>(() => new Set());
 
     const outlineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
     const candRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -198,13 +207,14 @@ export default function PrdImportReview({
 
     useEffect(() => { setSplitAfter(''); }, [activeCandId]);
 
-    const reloadBatches = async () => {
+    const reloadBatches = async (): Promise<PrdImportBatch[]> => {
         try {
             const list = await api.get<PrdImportBatch[]>('/prd/imports');
             setBatches(list);
-            if (!activeBatchId && list.length) setActiveBatchId(list[0].id);
+            return list;
         } catch (e) {
             setError((e as Error).message);
+            return [];
         } finally {
             setLoading(false);
         }
@@ -258,13 +268,46 @@ export default function PrdImportReview({
         if (selectedLine) setLineForUpload(selectedLine);
     }, [selectedLine]);
 
+    // #13: Filter batches by selected product line and auto-select newest batch (or empty)
+    const filteredBatches = useMemo(() => {
+        if (!lineForUpload) return batches;
+        return batches.filter((b) => b.product_line_id === lineForUpload);
+    }, [batches, lineForUpload]);
+
     useEffect(() => {
-        if (!activeBatchId) return;
+        if (loading) return;
+        if (!filteredBatches.length) {
+            if (activeBatchId) setActiveBatchId('');
+            setBatch(null);
+            setActiveCandId('');
+            setDrawerOpen(false);
+            setSelectedIds([]);
+            return;
+        }
+        if (!activeBatchId || !filteredBatches.some((b) => b.id === activeBatchId)) {
+            setActiveBatchId(filteredBatches[0].id);
+        }
+    }, [filteredBatches, activeBatchId, loading]);
+
+    useEffect(() => {
+        if (!activeBatchId) {
+            setBatch(null);
+            setActiveCandId('');
+            setDrawerOpen(false);
+            setSelectedIds([]);
+            setDiagExpanded(false);
+            setOutlineQuery('');
+            setExpandedOutlineIndexes(new Set());
+            return;
+        }
         initializedBatchIdRef.current = '';
         idempotencyKeyRef.current = null;
         setIssueHighlights({});
         setDrawerOpen(false);
         setSelectedIds([]);
+        setDiagExpanded(false);
+        setOutlineQuery('');
+        setExpandedOutlineIndexes(new Set());
         void reloadDetail(activeBatchId);
     }, [activeBatchId]);
 
@@ -672,6 +715,103 @@ export default function PrdImportReview({
         }
     }
 
+    async function deleteBatch() {
+        if (!batch || batch.state === 'queued' || batch.state === 'running') return;
+        const pendingCount = allCandidates.filter((c) => c.status === 'pending').length;
+        const publishedCount = allCandidates.filter((c) => c.status === 'published').length;
+        const confirmMessage =
+            pendingCount > 0
+                ? `确认删除导入批次「${batch.filename}」？\n\n将丢弃 ${pendingCount} 条未入库候选需求；已发布到标准需求库的 ${publishedCount} 条需求及版本不受影响。`
+                : `确认删除导入批次「${batch.filename}」？\n\n已发布到标准需求库的 ${publishedCount} 条需求及版本不受影响，该批次原件与临时解析记录将被清理。`;
+        if (
+            !(await dialog.confirm({
+                title: '删除导入批次',
+                message: confirmMessage,
+                confirmText: '确认删除',
+                tone: 'danger',
+            }))
+        ) {
+            return;
+        }
+        const targetId = batch.id;
+        const targetName = batch.filename;
+        setBusy(true);
+        setError('');
+        try {
+            const res = await api.send<PrdDeleteImportBatchResult>(`/prd/imports/${targetId}`, 'DELETE', {});
+            setDrawerOpen(false);
+            setSelectedIds([]);
+            setActiveCandId('');
+            setBatch(null);
+            const updatedList = await reloadBatches();
+            const remainingForLine = lineForUpload
+                ? updatedList.filter((b) => b.product_line_id === lineForUpload && b.id !== targetId)
+                : updatedList.filter((b) => b.id !== targetId);
+            setActiveBatchId(remainingForLine[0]?.id || '');
+            const preserved = res?.preserved_published_count ?? publishedCount;
+            setNotice(
+                res?.cleanup_pending
+                    ? `已删除批次「${targetName}」（保留 ${preserved} 条已入库需求，部分临时文件将在后台继续清理）。`
+                    : `已删除批次「${targetName}」（保留 ${preserved} 条已入库需求）。`,
+            );
+        } catch (e) {
+            setError((e as Error).message);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    const outlineIndexToCandidate = useMemo(() => {
+        const map = new Map<number, PrdImportCandidate>();
+        const outline = batch?.outline;
+        if (!outline?.length) return map;
+        for (const cand of allCandidates) {
+            const idx = findMatchingOutlineIndex(outline, cand);
+            if (idx !== null && !map.has(idx)) {
+                map.set(idx, cand);
+            }
+        }
+        return map;
+    }, [batch?.outline, allCandidates]);
+
+    const filteredOutline = useMemo(() => {
+        const items = batch?.outline || [];
+        const q = outlineQuery.trim().toLowerCase();
+        if (!q) return items;
+        return items.filter((o) => {
+            const haystack = `${o.title} ${o.raw_title} ${o.path} ${o.preview || ''}`.toLowerCase();
+            return haystack.includes(q);
+        });
+    }, [batch?.outline, outlineQuery]);
+
+    function toggleOutlineExpand(index: number) {
+        setExpandedOutlineIndexes((prev) => {
+            const next = new Set(prev);
+            if (next.has(index)) next.delete(index);
+            else next.add(index);
+            return next;
+        });
+    }
+
+    async function handleSelectOutline(o: PrdOutlineItem) {
+        const linkedCand = outlineIndexToCandidate.get(o.index);
+        if (!linkedCand) return;
+        if (linkedCand.id !== activeCandId) {
+            if (drawerOpen && !(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？'))) {
+                return;
+            }
+            loadCandidateDraft(linkedCand);
+            setActiveCandId(linkedCand.id);
+        }
+        if (!filteredCandidates.some((c) => c.id === linkedCand.id)) {
+            setCandFilter('all');
+        }
+        const rowEl = candRowRefs.current.get(linkedCand.id);
+        if (rowEl && typeof rowEl.scrollIntoView === 'function') {
+            rowEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+    }
+
     const pendingVisibleIds = filteredCandidates
         .filter((c) => c.status === 'pending' && resolveCandidateReadiness(c).readinessState !== 'blocked')
         .map((c) => c.id);
@@ -738,6 +878,9 @@ export default function PrdImportReview({
         duplicate: allCandidates.filter((c) => c.status !== 'published' && Boolean(c.matched_requirement || c.target_req_id)).length,
     };
 
+    const currentLineName =
+        productLines.find((l) => l.id === lineForUpload)?.name || lineForUpload || '当前产品线';
+
     return (
         <div>
             <div className="prd-card prd-import-toolbar-card" style={{ marginBottom: 16 }}>
@@ -745,7 +888,23 @@ export default function PrdImportReview({
                     <div className="prd-import-toolbar-row" data-testid="prd-import-toolbar-upload">
                         <label className="prd-toolbar-field">
                             <span>产品线</span>
-                            <select aria-label="目标产品线" value={lineForUpload} onChange={(e) => setLineForUpload(e.target.value)}>
+                            <select
+                                aria-label="目标产品线"
+                                value={lineForUpload}
+                                onChange={(e) => {
+                                    const nextLine = e.target.value;
+                                    if (nextLine === lineForUpload) return;
+                                    void (async () => {
+                                        if (
+                                            drawerOpen &&
+                                            !(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换产品线吗？'))
+                                        ) {
+                                            return;
+                                        }
+                                        setLineForUpload(nextLine);
+                                    })();
+                                }}
+                            >
                                 {productLines.map((l) => (
                                     <option key={l.id} value={l.id}>{l.name}</option>
                                 ))}
@@ -793,15 +952,22 @@ export default function PrdImportReview({
                                 onChange={(e) => {
                                     const nextId = e.target.value;
                                     if (nextId === activeBatchId) return;
-                                    if (drawerOpen && !confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换导入批次吗？')) {
-                                        return;
-                                    }
-                                    setActiveBatchId(nextId);
+                                    void (async () => {
+                                        if (
+                                            drawerOpen &&
+                                            !(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换导入批次吗？'))
+                                        ) {
+                                            return;
+                                        }
+                                        setActiveBatchId(nextId);
+                                    })();
                                 }}
                                 aria-label="选择导入批次"
                             >
-                                <option value="">选择历史导入批次</option>
-                                {batches.map((b) => (
+                                <option value="">
+                                    {filteredBatches.length ? '选择历史导入批次' : `「${currentLineName}」暂无导入批次`}
+                                </option>
+                                {filteredBatches.map((b) => (
                                     <option key={b.id} value={b.id}>
                                         {b.filename}（{BATCH_STATE_LABELS[b.state] || b.state} · {b.published_count ?? 0}/{b.candidate_count ?? 0}{b.rule_template_name ? ` · ${b.rule_template_name}` : ''}）
                                     </option>
@@ -816,6 +982,19 @@ export default function PrdImportReview({
                                 {(batch.state === 'failed' || batch.state === 'partial') && (
                                     <Button disabled={busy} onClick={() => void retryBatch()}><RefreshCw size={14} />重试解析</Button>
                                 )}
+                                {canEdit && (
+                                    <Button
+                                        type="button"
+                                        kind="danger-quiet"
+                                        disabled={busy || isBatchParsing}
+                                        title={isBatchParsing ? '批次正在排队或解析中，暂不可删除' : '删除当前导入批次'}
+                                        aria-label="删除批次"
+                                        data-testid="prd-import-delete-batch-btn"
+                                        onClick={() => void deleteBatch()}
+                                    >
+                                        <Trash2 size={14} />删除批次
+                                    </Button>
+                                )}
                             </div>
                         )}
                     </div>
@@ -823,52 +1002,119 @@ export default function PrdImportReview({
             </div>
 
             {!drawerOpen && <ErrorBox error={error} onClose={() => setError('')} />}
-            {notice && <p role="status">{notice}</p>}
+            {notice && <Toast message={notice} tone="success" onClose={() => setNotice('')} />}
 
             {!batch ? (
-                <Empty title="尚未选择 DOCX 导入批次">上传本地需求规格说明书（.docx）后，可在此对比原文章节与候选需求并发布入库。</Empty>
+                <Empty title={`「${currentLineName}」暂无 DOCX 导入批次`}>
+                    点击上方「上传本地 DOCX」为「{currentLineName}」上传需求规格说明书（.docx），即可对比原文章节与候选需求并发布入库。
+                </Empty>
             ) : (
                 <div className="prd-import-grid" data-testid="prd-import-grid">
                     <div className="prd-card prd-import-pane">
                         <h3>Word 原文章节预览 ({batch.outline?.length || 0})</h3>
-                        <p className="muted" style={{ fontSize: 12 }}>
-                            状态：{BATCH_STATE_LABELS[batch.state] || batch.state} · 规则：{batch.rule_template_name || '默认规则'} · 解析器：{batch.parser_version || '等待解析'}
+                        <p className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+                            状态：{BATCH_STATE_LABELS[batch.state] || batch.state} · 规则：{batch.rule_template_name || '默认规则'}
                         </p>
                         {batch.error_message && <p className="warning-text">{batch.error_message}</p>}
                         {!!batch.diagnostics?.length && (
-                            <div style={{ marginBottom: 10 }}>
-                                <h4>转换诊断 ({batch.diagnostics.length})</h4>
-                                {batch.diagnostics.map((d, i) => (
-                                    <div key={i} className="prd-diag-card">
-                                        <div className="prd-diag-head">
-                                            <b>{DIAGNOSTIC_CODE_LABELS[d.code] || '解析诊断提示'}</b>
-                                            <span className="prd-diag-code">{d.code}</span>
-                                        </div>
-                                        <div className="prd-diag-msg">{d.message}</div>
+                            <div className="prd-diag-bar" data-testid="prd-diag-bar">
+                                <button
+                                    type="button"
+                                    className="prd-diag-toggle"
+                                    aria-expanded={diagExpanded}
+                                    onClick={() => setDiagExpanded((v) => !v)}
+                                >
+                                    <AlertTriangle size={13} />
+                                    <span>{batch.diagnostics.length} 条解析提示</span>
+                                    <span className="prd-diag-toggle-hint">
+                                        {diagExpanded ? '收起' : '展开'}
+                                        {diagExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                                    </span>
+                                </button>
+                                {diagExpanded && (
+                                    <div className="prd-diag-list">
+                                        {batch.diagnostics.map((d, i) => (
+                                            <div key={i} className="prd-diag-card">
+                                                <div className="prd-diag-head">
+                                                    <b>{DIAGNOSTIC_CODE_LABELS[d.code] || '解析诊断提示'}</b>
+                                                </div>
+                                                <div className="prd-diag-msg">{d.message}</div>
+                                            </div>
+                                        ))}
                                     </div>
-                                ))}
+                                )}
                             </div>
                         )}
+                        <label className="prd-outline-search">
+                            <Search size={13} />
+                            <input
+                                type="search"
+                                aria-label="搜索原文章节"
+                                placeholder="搜索原文章节标题或正文…"
+                                value={outlineQuery}
+                                onChange={(e) => setOutlineQuery(e.target.value)}
+                            />
+                        </label>
                         <div className="prd-import-outline-list">
-                            {(batch.outline || []).map((o) => {
-                                const isActiveOutline = matchedOutlineIndex === o.index;
-                                return (
-                                    <div
-                                        key={o.index}
-                                        ref={(el) => {
-                                            if (el) outlineRefs.current.set(o.index, el);
-                                            else outlineRefs.current.delete(o.index);
-                                        }}
-                                        className={`prd-outline-item ${isActiveOutline ? 'active' : ''}`}
-                                        data-active={isActiveOutline ? 'true' : 'false'}
-                                        data-testid={`outline-item-${o.index}`}
-                                        style={{ paddingLeft: 8 + Math.min(4, Math.max(0, o.level - 1)) * 10 }}
-                                    >
-                                        <b>H{o.level} {o.title}</b>
-                                        {o.preview && <div className="muted">{o.preview.slice(0, 90)}</div>}
-                                    </div>
-                                );
-                            })}
+                            {!filteredOutline.length ? (
+                                <p className="muted" style={{ fontSize: 12, margin: '8px 0' }}>
+                                    {outlineQuery.trim() ? '没有匹配搜索条件的原文章节。' : '暂无原文章节大纲。'}
+                                </p>
+                            ) : (
+                                filteredOutline.map((o) => {
+                                    const isActiveOutline = matchedOutlineIndex === o.index;
+                                    const linkedCand = outlineIndexToCandidate.get(o.index);
+                                    const isExtracted = Boolean(linkedCand);
+                                    const isExpanded = expandedOutlineIndexes.has(o.index);
+                                    const clampedLevel = Math.min(6, Math.max(1, o.level || 1));
+                                    return (
+                                        <div
+                                            key={o.index}
+                                            ref={(el) => {
+                                                if (el) outlineRefs.current.set(o.index, el);
+                                                else outlineRefs.current.delete(o.index);
+                                            }}
+                                            className={`prd-outline-item prd-outline-level-${clampedLevel} ${isActiveOutline ? 'active' : ''} ${isExtracted ? 'extracted' : ''}`}
+                                            data-active={isActiveOutline ? 'true' : 'false'}
+                                            data-extracted={isExtracted ? 'true' : 'false'}
+                                            data-testid={`outline-item-${o.index}`}
+                                            style={{ paddingLeft: 8 + (clampedLevel - 1) * 12 }}
+                                            onClick={() => {
+                                                if (isExtracted) void handleSelectOutline(o);
+                                            }}
+                                            title={isExtracted ? `点击定位候选：${linkedCand!.title}` : o.title}
+                                        >
+                                            <div className="prd-outline-head">
+                                                <span className="prd-outline-title">{o.title}</span>
+                                                <span className="prd-outline-badges">
+                                                    {isExtracted && (
+                                                        <span className="prd-outline-extracted-tag">已提取</span>
+                                                    )}
+                                                    {o.preview && (
+                                                        <button
+                                                            type="button"
+                                                            className="prd-outline-expand-btn"
+                                                            aria-expanded={isExpanded}
+                                                            aria-label={isExpanded ? `收起 ${o.title} 原文` : `展开 ${o.title} 原文`}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                toggleOutlineExpand(o.index);
+                                                            }}
+                                                        >
+                                                            {isExpanded ? '收起' : '展开'}
+                                                        </button>
+                                                    )}
+                                                </span>
+                                            </div>
+                                            {o.preview && (
+                                                <div className={`prd-outline-preview ${isExpanded ? 'expanded' : ''}`}>
+                                                    {o.preview}
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })
+                            )}
                         </div>
                     </div>
 

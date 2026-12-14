@@ -100,6 +100,7 @@ export default function Projects({
     const [prdLoaded, setPrdLoaded] = useState(false);
     const [prdLoading, setPrdLoading] = useState(false);
     const [pickedReqIds, setPickedReqIds] = useState<string[]>([]);
+    const [pickedVersionOverrides, setPickedVersionOverrides] = useState<Record<string, string>>({});
     const [modalError, setModalError] = useState('');
     const [busy, setBusy] = useState(false);
 
@@ -184,6 +185,7 @@ export default function Projects({
         setEnablePrd(false);
         setDocTitle('');
         setPickedReqIds([]);
+        setPickedVersionOverrides({});
     }
 
     function openCreateWizard() {
@@ -210,6 +212,7 @@ export default function Projects({
         setBusy(true);
         setModalError('');
         try {
+            const hasOverrides = prdEnabled && enablePrd && Object.keys(pickedVersionOverrides).length > 0;
             const created = await api.send<UnifiedProjectOverview>('/projects/container', 'POST', {
                 name: name.trim(),
                 customer: customer.trim(),
@@ -219,6 +222,7 @@ export default function Projects({
                 enable_prd: prdEnabled && enablePrd,
                 document_title: prdEnabled && enablePrd ? docTitle.trim() : '',
                 requirement_ids: prdEnabled && enablePrd ? pickedReqIds : [],
+                ...(hasOverrides ? { version_overrides: pickedVersionOverrides } : {}),
             });
             const initialTab: ProjectHubTab | undefined =
                 prdEnabled && enablePrd && !enableManual
@@ -802,6 +806,8 @@ export default function Projects({
                                                     productLines={prdLines}
                                                     selectedIds={pickedReqIds}
                                                     onChange={setPickedReqIds}
+                                                    versionOverrides={pickedVersionOverrides}
+                                                    onVersionOverridesChange={setPickedVersionOverrides}
                                                     disabled={busy}
                                                     emptyText="当前标准需求库尚无已发布条目，可先直接开启空白需求规格工作区。"
                                                 />

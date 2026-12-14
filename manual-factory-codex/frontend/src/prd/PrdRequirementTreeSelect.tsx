@@ -133,6 +133,8 @@ export default function PrdRequirementTreeSelect({
     productLines,
     selectedIds,
     onChange,
+    versionOverrides,
+    onVersionOverridesChange,
     disabled = false,
     emptyText = '当前没有可选的标准需求。',
     maxHeight = 280,
@@ -141,6 +143,8 @@ export default function PrdRequirementTreeSelect({
     productLines?: PrdProductLine[];
     selectedIds: string[];
     onChange: (nextIds: string[]) => void;
+    versionOverrides?: Record<string, string>;
+    onVersionOverridesChange?: (next: Record<string, string>) => void;
     disabled?: boolean;
     emptyText?: string;
     maxHeight?: number;
@@ -195,6 +199,17 @@ export default function PrdRequirementTreeSelect({
             else next.delete(id);
         }
         onChange(Array.from(next));
+        if (!checked && versionOverrides && onVersionOverridesChange) {
+            let changed = false;
+            const nextOverrides = { ...versionOverrides };
+            for (const id of ids) {
+                if (id in nextOverrides) {
+                    delete nextOverrides[id];
+                    changed = true;
+                }
+            }
+            if (changed) onVersionOverridesChange(nextOverrides);
+        }
     }
 
     function toggleExpand(key: string) {
@@ -212,6 +227,9 @@ export default function PrdRequirementTreeSelect({
 
     function clearSelection() {
         onChange([]);
+        if (versionOverrides && onVersionOverridesChange && Object.keys(versionOverrides).length > 0) {
+            onVersionOverridesChange({});
+        }
     }
 
     function expandAll() {
@@ -222,31 +240,79 @@ export default function PrdRequirementTreeSelect({
         setExpandedKeys(new Set());
     }
 
+    function handleVersionChange(req: PrdRequirementSummary, nextVersionId: string, latestVersionId: string) {
+        if (!onVersionOverridesChange) return;
+        const next = { ...(versionOverrides || {}) };
+        if (!nextVersionId || nextVersionId === latestVersionId) {
+            delete next[req.id];
+        } else {
+            next[req.id] = nextVersionId;
+        }
+        onVersionOverridesChange(next);
+    }
+
     function renderLeaf(r: PrdRequirementSummary, depth: number) {
         const checked = selectedSet.has(r.id);
+        const publishedVersions = (r.published_versions || [])
+            .slice()
+            .sort((a, b) => b.version_no - a.version_no);
+        const latestVersionId = r.latest_version_id || publishedVersions[0]?.id || '';
+        const canPickVersion = checked && Boolean(onVersionOverridesChange) && publishedVersions.length > 1;
+        const selectedVersionId = versionOverrides?.[r.id] || latestVersionId;
+        const isNonLatest = Boolean(
+            canPickVersion && selectedVersionId && latestVersionId && selectedVersionId !== latestVersionId,
+        );
+
         return (
-            <label
+            <div
                 key={r.id}
                 className={`prd-tree-leaf ${checked ? 'selected' : ''}`}
                 style={{ paddingLeft: 10 + depth * 18 }}
             >
-                <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={disabled}
-                    aria-label={`选择 ${r.req_code} ${r.title}`}
-                    onChange={(e) => toggleIds([r.id], e.target.checked)}
-                />
-                <span className="prd-tree-leaf-main">
-                    <b>{r.req_code} · {r.title}</b>
-                    <span className="prd-tree-leaf-meta">
-                        <span>v{r.latest_version_no}</span>
-                        <Badge tone={r.implementation_status === 'implemented' ? 'green' : r.implementation_status === 'pending_confirmation' ? 'amber' : 'neutral'}>
-                            {IMPL_LABELS[r.implementation_status]}
-                        </Badge>
+                <label className="prd-tree-leaf-check" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, cursor: 'pointer' }}>
+                    <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={disabled}
+                        aria-label={`选择 ${r.req_code} ${r.title}`}
+                        onChange={(e) => toggleIds([r.id], e.target.checked)}
+                    />
+                    <span className="prd-tree-leaf-main">
+                        <b>{r.req_code} · {r.title}</b>
                     </span>
+                </label>
+                <span className="prd-tree-leaf-meta">
+                    {canPickVersion ? (
+                        <span className="prd-tree-version-wrap">
+                            <select
+                                className="prd-tree-version-select"
+                                aria-label={`选择 ${r.req_code} 版本`}
+                                data-testid={`version-select-${r.id}`}
+                                value={selectedVersionId}
+                                disabled={disabled}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => handleVersionChange(r, e.target.value, latestVersionId)}
+                            >
+                                {publishedVersions.map((v) => (
+                                    <option key={v.id} value={v.id}>
+                                        v{v.version_no}{v.id === latestVersionId ? ' (最新)' : ''}
+                                    </option>
+                                ))}
+                            </select>
+                            {isNonLatest && (
+                                <span className="prd-tree-nonlatest-badge" data-testid={`non-latest-${r.id}`}>
+                                    非最新
+                                </span>
+                            )}
+                        </span>
+                    ) : (
+                        <span>v{r.latest_version_no}</span>
+                    )}
+                    <Badge tone={r.implementation_status === 'implemented' ? 'green' : r.implementation_status === 'pending_confirmation' ? 'amber' : 'neutral'}>
+                        {IMPL_LABELS[r.implementation_status]}
+                    </Badge>
                 </span>
-            </label>
+            </div>
         );
     }
 
