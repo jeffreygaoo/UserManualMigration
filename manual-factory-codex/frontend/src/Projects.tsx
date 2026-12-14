@@ -3,7 +3,7 @@ import AdminOverview from './AdminOverview';
 import { Archive, ArrowRight, BookOpen, FileText, FolderKanban, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { Api } from './api';
 import type { Actor, Baseline, ProjectHubTab, UnifiedProjectOverview, UnifiedProjectSummary } from './types';
-import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal } from './ui';
+import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, useDialog } from './ui';
 import HelpButton from './help/HelpButton';
 import PrdRequirementTreeSelect from './prd/PrdRequirementTreeSelect';
 import type { PrdProductLine, PrdRequirementSummary } from './prd/types';
@@ -19,6 +19,8 @@ type DeletePlan = {
 };
 
 type WorkspaceFilter = 'all' | 'manual' | 'prd';
+type StatusFilter = 'all' | 'active' | 'archived';
+type ProjectSort = 'updated_desc' | 'updated_asc' | 'name_asc';
 
 export function normalizeUnifiedProject(
     raw: Partial<UnifiedProjectSummary> & { id: string; name: string },
@@ -71,11 +73,15 @@ export default function Projects({
     onOpen: (id: string, initialTab?: ProjectHubTab) => void;
     onHelp?: () => void;
 }) {
+    const dialog = useDialog();
     const [items, setItems] = useState<UnifiedProjectSummary[]>([]);
     const [baselines, setBaselines] = useState<Baseline[]>([]);
+    const [baselinesLoading, setBaselinesLoading] = useState(true);
     const [loading, setLoading] = useState(true);
     const [query, setQuery] = useState('');
     const [workspaceFilter, setWorkspaceFilter] = useState<WorkspaceFilter>('all');
+    const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+    const [sortBy, setSortBy] = useState<ProjectSort>('updated_desc');
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
 
@@ -93,7 +99,7 @@ export default function Projects({
     const [prdLoaded, setPrdLoaded] = useState(false);
     const [prdLoading, setPrdLoading] = useState(false);
     const [pickedReqIds, setPickedReqIds] = useState<string[]>([]);
-    const [createError, setCreateError] = useState('');
+    const [modalError, setModalError] = useState('');
     const [busy, setBusy] = useState(false);
 
     // Rename & Delete dialogs
@@ -104,21 +110,36 @@ export default function Projects({
     const [newName, setNewName] = useState('');
     const [renameError, setRenameError] = useState('');
 
-    const reload = () =>
-        Promise.all([
-            api.get<Array<Partial<UnifiedProjectSummary> & { id: string; name: string }>>('/projects?view=unified'),
-            api.get<Baseline[]>('/baselines'),
-        ])
-            .then(([p, b]) => {
+    const reload = () => {
+        setBaselinesLoading(true);
+        const projectsReq = api
+            .get<Array<Partial<UnifiedProjectSummary> & { id: string; name: string }>>('/projects?view=unified')
+            .then((p) => {
                 setItems(p.map(normalizeUnifiedProject));
-                setBaselines(b);
             })
             .catch((e) => setError((e as Error).message))
             .finally(() => setLoading(false));
 
+        const baselinesReq = api
+            .get<Baseline[]>('/baselines')
+            .then((b) => {
+                setBaselines(b);
+            })
+            .catch((e) => setError((e as Error).message))
+            .finally(() => setBaselinesLoading(false));
+
+        return Promise.all([projectsReq, baselinesReq]);
+    };
+
     useEffect(() => {
         void reload();
     }, [api]);
+
+    useEffect(() => {
+        if (showCreate && enableManual && !baseline && baselines.length === 1) {
+            setBaseline(baselines[0].id);
+        }
+    }, [showCreate, enableManual, baseline, baselines]);
 
     useEffect(() => {
         if (!prdEnabled && workspaceFilter === 'prd') {
@@ -143,7 +164,7 @@ export default function Projects({
             })
             .catch((e) => {
                 if (!valid) return;
-                setCreateError((e as Error).message);
+                setModalError((e as Error).message);
                 setPrdLoading(false);
             });
         return () => {
@@ -151,28 +172,41 @@ export default function Projects({
         };
     }, [api, showCreate, enablePrd, prdEnabled, prdLoaded]);
 
-    function openCreateWizard() {
-        setCreateError('');
+    function resetCreateForm() {
+        setModalError('');
         setName('');
         setCustomer('');
         setPlatform('');
-        setEnableManual(baselines.length > 0);
-        setBaseline(baselines[0]?.id || '');
+        setEnableManual(false);
+        setBaseline('');
         setEnablePrd(false);
         setDocTitle('');
         setPickedReqIds([]);
+    }
+
+    function openCreateWizard() {
+        resetCreateForm();
+        const shouldEnableManual = baselinesLoading || baselines.length > 0;
+        setEnableManual(shouldEnableManual);
+        setBaseline(baselines.length === 1 ? baselines[0].id : '');
         setShowCreate(true);
+    }
+
+    function closeCreateWizard() {
+        if (busy) return;
+        setShowCreate(false);
+        resetCreateForm();
     }
 
     async function create(e: React.FormEvent) {
         e.preventDefault();
         if (!name.trim()) return;
         if (enableManual && !baseline) {
-            setCreateError('开启用户手册工作区时必须选择标准手册基线。');
+            setModalError('开启用户手册工作区时必须选择标准手册基线。');
             return;
         }
         setBusy(true);
-        setCreateError('');
+        setModalError('');
         try {
             const created = await api.send<UnifiedProjectOverview>('/projects/container', 'POST', {
                 name: name.trim(),
@@ -184,16 +218,17 @@ export default function Projects({
                 document_title: prdEnabled && enablePrd ? docTitle.trim() : '',
                 requirement_ids: prdEnabled && enablePrd ? pickedReqIds : [],
             });
-            setShowCreate(false);
             const initialTab: ProjectHubTab | undefined =
                 prdEnabled && enablePrd && !enableManual
                     ? 'prd'
                     : enableManual
                       ? 'manual'
                       : 'settings';
+            setShowCreate(false);
+            resetCreateForm();
             onOpen(created.id, initialTab);
         } catch (err) {
-            setCreateError((err as Error).message);
+            setModalError((err as Error).message);
         } finally {
             setBusy(false);
         }
@@ -201,11 +236,13 @@ export default function Projects({
 
     async function archive(p: UnifiedProjectSummary) {
         if (
-            !confirm(
-                p.status === 'archived'
-                    ? '恢复这个项目？'
-                    : '归档后将停止内容编辑，历史交付文件仍可下载。确认归档？',
-            )
+            !(await dialog.confirm({
+                title: p.status === 'archived' ? '恢复项目' : '归档项目',
+                message:
+                    p.status === 'archived'
+                        ? '恢复这个项目？'
+                        : '归档后将停止内容编辑，历史交付文件仍可下载。确认归档？',
+            }))
         ) {
             return;
         }
@@ -278,23 +315,34 @@ export default function Projects({
         }
     }
 
-    const filtered = items.filter((p) => {
-        if (workspaceFilter === 'manual' && !p.workspaces.manual.enabled) return false;
-        if (workspaceFilter === 'prd' && !p.workspaces.prd.enabled) return false;
-        const haystack = [
-            p.name,
-            p.customer,
-            p.platform_name,
-            p.creator_name,
-            p.workspaces.prd.document_title,
-        ]
-            .join(' ')
-            .toLowerCase();
-        return haystack.includes(query.trim().toLowerCase());
-    });
+    const filtered = items
+        .filter((p) => {
+            if (workspaceFilter === 'manual' && !p.workspaces.manual.enabled) return false;
+            if (workspaceFilter === 'prd' && !p.workspaces.prd.enabled) return false;
+            if (statusFilter === 'active' && p.status === 'archived') return false;
+            if (statusFilter === 'archived' && p.status !== 'archived') return false;
+            const haystack = [
+                p.name,
+                p.customer,
+                p.platform_name,
+                p.creator_name,
+                p.workspaces.prd.document_title,
+            ]
+                .join(' ')
+                .toLowerCase();
+            return haystack.includes(query.trim().toLowerCase());
+        })
+        .sort((a, b) => {
+            if (sortBy === 'name_asc') return a.name.localeCompare(b.name, 'zh-CN');
+            const ta = Date.parse(a.updated_at) || 0;
+            const tb = Date.parse(b.updated_at) || 0;
+            return sortBy === 'updated_asc' ? ta - tb : tb - ta;
+        });
 
     const manualCount = items.filter((p) => p.workspaces.manual.enabled).length;
     const prdCount = items.filter((p) => p.workspaces.prd.enabled).length;
+    const activeCount = items.filter((p) => p.status !== 'archived').length;
+    const archivedCount = items.filter((p) => p.status === 'archived').length;
 
     return (
         <div className="page">
@@ -376,16 +424,56 @@ export default function Projects({
                             </button>
                         )}
                     </div>
+                    <div className="workspace-filters status-filters" role="group" aria-label="按状态筛选">
+                        <button
+                            type="button"
+                            className={`workspace-filter-btn ${statusFilter === 'all' ? 'active' : ''}`}
+                            aria-pressed={statusFilter === 'all'}
+                            onClick={() => setStatusFilter('all')}
+                        >
+                            全部 ({items.length})
+                        </button>
+                        <button
+                            type="button"
+                            className={`workspace-filter-btn ${statusFilter === 'active' ? 'active' : ''}`}
+                            aria-pressed={statusFilter === 'active'}
+                            onClick={() => setStatusFilter('active')}
+                        >
+                            进行中 ({activeCount})
+                        </button>
+                        <button
+                            type="button"
+                            className={`workspace-filter-btn ${statusFilter === 'archived' ? 'active' : ''}`}
+                            aria-pressed={statusFilter === 'archived'}
+                            onClick={() => setStatusFilter('archived')}
+                        >
+                            已归档 ({archivedCount})
+                        </button>
+                    </div>
                 </div>
-                <label className="search">
-                    <Search size={16} />
-                    <input
-                        aria-label="搜索项目"
-                        placeholder="搜索项目、客户、平台或创建人"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                    />
-                </label>
+                <div className="project-toolbar-controls">
+                    <label className="project-sort">
+                        <span>排序</span>
+                        <select
+                            aria-label="排序方式"
+                            value={sortBy}
+                            onChange={(e) => setSortBy(e.target.value as ProjectSort)}
+                        >
+                            <option value="updated_desc">最近更新（新→旧）</option>
+                            <option value="updated_asc">最近更新（旧→新）</option>
+                            <option value="name_asc">项目名称</option>
+                        </select>
+                    </label>
+                    <label className="search">
+                        <Search size={16} />
+                        <input
+                            aria-label="搜索项目"
+                            placeholder="搜索项目、客户、平台或创建人"
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                        />
+                    </label>
+                </div>
             </div>
 
             {loading ? (
@@ -515,6 +603,7 @@ export default function Projects({
             {renaming && (
                 <Modal
                     title="修改项目名称"
+                    closeDisabled={busy}
                     onClose={() => {
                         if (!busy) setRenaming(null);
                     }}
@@ -547,6 +636,7 @@ export default function Projects({
             {deletion && (
                 <Modal
                     title="删除项目"
+                    closeDisabled={busy}
                     onClose={() => {
                         if (!busy) setDeletion(null);
                     }}
@@ -590,9 +680,8 @@ export default function Projects({
             {showCreate && (
                 <Modal
                     title="新建项目"
-                    onClose={() => {
-                        if (!busy) setShowCreate(false);
-                    }}
+                    closeDisabled={busy}
+                    onClose={closeCreateWizard}
                 >
                     <form onSubmit={create}>
                         <Field label="项目名称">
@@ -638,7 +727,7 @@ export default function Projects({
                                     onChange={(e) => {
                                         const checked = e.target.checked;
                                         setEnableManual(checked);
-                                        if (checked && !baseline && baselines.length) {
+                                        if (checked && !baseline && baselines.length === 1) {
                                             setBaseline(baselines[0].id);
                                         }
                                     }}
@@ -648,25 +737,31 @@ export default function Projects({
                             </label>
                             {enableManual && (
                                 <div style={{ marginTop: 12 }}>
-                                    <Field label="标准手册基线">
-                                        <select
-                                            required
-                                            value={baseline}
-                                            disabled={busy}
-                                            onChange={(e) => setBaseline(e.target.value)}
-                                        >
-                                            <option value="">请选择标准手册基线</option>
-                                            {baselines.map((b) => (
-                                                <option key={b.id} value={b.id}>
-                                                    {b.display_name || b.id}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </Field>
-                                    {!baselines.length && (
-                                        <p className="warning-text">
-                                            尚无标准手册基线，请先导入标准手册，或取消勾选以先创建项目容器。
-                                        </p>
+                                    {baselinesLoading ? (
+                                        <Busy text="正在加载标准基线…" />
+                                    ) : (
+                                        <>
+                                            <Field label="标准手册基线">
+                                                <select
+                                                    required
+                                                    value={baseline}
+                                                    disabled={busy}
+                                                    onChange={(e) => setBaseline(e.target.value)}
+                                                >
+                                                    <option value="">请选择标准手册基线</option>
+                                                    {baselines.map((b) => (
+                                                        <option key={b.id} value={b.id}>
+                                                            {b.display_name || b.id}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </Field>
+                                            {!baselines.length && (
+                                                <p className="warning-text">
+                                                    尚无标准手册基线，请先导入标准手册，或取消勾选以先创建项目容器。
+                                                </p>
+                                            )}
+                                        </>
                                     )}
                                 </div>
                             )}
@@ -721,15 +816,15 @@ export default function Projects({
                             </p>
                         )}
 
-                        <ErrorBox error={createError} />
+                        <ErrorBox error={modalError} onClose={() => setModalError('')} />
                         <div className="form-footer">
-                            <Button type="button" onClick={() => setShowCreate(false)} disabled={busy}>
+                            <Button type="button" onClick={closeCreateWizard} disabled={busy}>
                                 取消
                             </Button>
                             <Button
                                 type="submit"
                                 kind="primary"
-                                disabled={busy || !name.trim() || (enableManual && !baseline)}
+                                disabled={busy || !name.trim() || (enableManual && (baselinesLoading || !baseline))}
                             >
                                 {busy ? '创建中…' : '创建并进入项目'}
                                 <ArrowRight size={16} />

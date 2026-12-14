@@ -19,7 +19,7 @@ import {
     X,
 } from 'lucide-react';
 import { Api, ApiError } from '../api';
-import { Badge, Button, Busy, Empty, ErrorBox, Field } from '../ui';
+import { Badge, Button, Busy, Empty, ErrorBox, Field, useDialog } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdAiSplitModal from './PrdAiSplitModal';
 import PrdRichEditor from './PrdRichEditor';
@@ -145,6 +145,7 @@ export default function PrdImportReview({
     selectedLine: string;
     onPublished?: () => void;
 }) {
+    const dialog = useDialog();
     const [batches, setBatches] = useState<PrdImportBatch[]>([]);
     const [ruleTemplates, setRuleTemplates] = useState<PrdImportRuleTemplate[]>([]);
     const [ruleTemplateId, setRuleTemplateId] = useState('');
@@ -329,22 +330,22 @@ export default function PrdImportReview({
                 JSON.stringify(editCons) !== JSON.stringify(activeCand.constraints)),
     );
 
-    function confirmDiscardIfDirty(message: string): boolean {
+    async function confirmDiscardIfDirty(message: string): Promise<boolean> {
         if (!hasUnsavedChanges) return true;
-        return window.confirm(message);
+        return dialog.confirm({ title: '放弃未保存修改', message, tone: 'danger' });
     }
 
-    function requestCloseDrawer() {
-        if (!confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并关闭编辑抽屉吗？')) {
+    async function requestCloseDrawer() {
+        if (!(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并关闭编辑抽屉吗？'))) {
             return;
         }
         if (activeCand) loadCandidateDraft(activeCand);
         setDrawerOpen(false);
     }
 
-    function requestSwitchCandidate(targetCand: PrdImportCandidate) {
+    async function requestSwitchCandidate(targetCand: PrdImportCandidate) {
         if (targetCand.id === activeCandId) return;
-        if (!confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？')) {
+        if (!(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？'))) {
             return;
         }
         setError('');
@@ -352,18 +353,18 @@ export default function PrdImportReview({
         setActiveCandId(targetCand.id);
     }
 
-    function handleSelectRow(cand: PrdImportCandidate) {
+    async function handleSelectRow(cand: PrdImportCandidate) {
         if (cand.id === activeCandId) return;
-        if (drawerOpen && !confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？')) {
+        if (drawerOpen && !(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？'))) {
             return;
         }
         loadCandidateDraft(cand);
         setActiveCandId(cand.id);
     }
 
-    function handleOpenEditDrawer(cand: PrdImportCandidate) {
+    async function handleOpenEditDrawer(cand: PrdImportCandidate) {
         if (cand.id !== activeCandId) {
-            if (drawerOpen && !confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？')) {
+            if (drawerOpen && !(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？'))) {
                 return;
             }
             loadCandidateDraft(cand);
@@ -373,7 +374,7 @@ export default function PrdImportReview({
         setDrawerOpen(true);
     }
 
-    function handleOpenAiSplit(targetCand?: PrdImportCandidate) {
+    async function handleOpenAiSplit(targetCand?: PrdImportCandidate) {
         const cand = targetCand || activeCand;
         if (!cand || cand.status !== 'pending') return;
         if (cand.id === activeCandId && hasUnsavedChanges) {
@@ -382,7 +383,7 @@ export default function PrdImportReview({
             return;
         }
         if (cand.id !== activeCandId) {
-            if (drawerOpen && !confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？')) {
+            if (drawerOpen && !(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？'))) {
                 return;
             }
             loadCandidateDraft(cand);

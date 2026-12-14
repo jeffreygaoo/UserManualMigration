@@ -10,6 +10,7 @@ import type { UploadedImage } from './types';
 import { resourceFor } from './content';
 import { EditorListBehavior, indentAvailability, outdentAvailability, continuePreviousListAvailability, indentSelection, outdentSelection, continuePreviousList } from './editorListBehavior';
 import TableToolbar from './TableToolbar';
+import { useDialog } from './ui';
 export default function RichEditor({ value, onChange, identity, editable, file, images, baseUrl, onUploadImage, onPickImage, onOpenImage }: {
     value: string;
     onChange: (text: string) => void;
@@ -22,6 +23,7 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
     onPickImage: () => Promise<UploadedImage | null>;
     onOpenImage: (resource:string,replace?: (url:string)=>void) => void;
 }) {
+    const dialog = useDialog();
     const [uploading,setUploading] = useState(false), [imageError,setImageError] = useState('');
     const uploadLock=useRef(false);
     const pasteImagesRef=useRef<(files:File[])=>void>(()=>{});
@@ -130,8 +132,26 @@ export default function RichEditor({ value, onChange, identity, editable, file, 
         ...(continueState.can ? [{ name: '接续前一列表', icon: ListRestart, active: false, title: '将本列表接续前一个紧邻的同类型列表，编号顺延（可撤销）', action: () => continuePreviousList(editor) }] : []),
         { name: '代码块', icon: Code, active: editor.isActive('codeBlock'), action: () => editor.chain().focus().toggleCodeBlock().run() },
         { name: '插入表格', icon: Table2, active: false, action: () => editor.chain().focus().insertTable({ rows: 3, cols: 2, withHeaderRow: true }).run() },
-        { name: '设置链接', icon: Link2, active: editor.isActive('link'), action: () => { const href = prompt('链接地址（站内路径 /...、#锚点或 https://...）'); if (href && /^(?:https?:\/\/|\/(?!\/)|#)/i.test(href) && !href.includes('\\'))
-                editor.chain().focus().setLink({ href }).run(); } },
+        { name: '设置链接', icon: Link2, active: editor.isActive('link'), action: () => {
+            void dialog.prompt({
+                title: '设置链接',
+                label: '链接地址',
+                message: '站内路径 /...、#锚点或 https://...',
+                placeholder: 'https://example.com 或 /guide/start',
+                validate: (val) => {
+                    const trimmed = val.trim();
+                    if (!trimmed) return '请输入链接地址';
+                    if (!/^(?:https?:\/\/|\/(?!\/)|#)/i.test(trimmed) || trimmed.includes('\\')) {
+                        return '请输入有效的站内路径（/...）、#锚点或 http(s):// 链接';
+                    }
+                    return '';
+                },
+            }).then((href) => {
+                if (href && /^(?:https?:\/\/|\/(?!\/)|#)/i.test(href.trim()) && !href.includes('\\')) {
+                    editor.chain().focus().setLink({ href: href.trim() }).run();
+                }
+            });
+        } },
         { name: '撤销', icon: Undo2, active: false, action: () => editor.chain().focus().undo().run() },
         { name: '重做', icon: Redo2, active: false, action: () => editor.chain().focus().redo().run() },
         { name: '从资源库插入图片', icon: ImagePlus, active: false, action: () => void pickImage() },

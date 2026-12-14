@@ -345,7 +345,6 @@ describe('V1.2.2 PrdImportReview UX Upgrade (Backlog #8 & #9)', () => {
 
     it('supports slide-over drawer prev/next, save-and-next continuous review, and unsaved draft guard (Backlog #9)', async () => {
         let currentBatch = makeBatch();
-        const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
         const { api, sendSpy } = makeMockApi({
             get: (path) => {
                 if (path === '/prd/imports') return [currentBatch];
@@ -395,7 +394,7 @@ describe('V1.2.2 PrdImportReview UX Upgrade (Backlog #8 & #9)', () => {
         expect(findDrawerBtn('上一条').disabled).toBe(true);
         expect(findDrawerBtn('下一条', true).disabled).toBe(false);
 
-        // Edit title without saving -> unsaved guard blocks 下一条 & Escape when confirm returns false
+        // Edit title without saving -> unsaved guard blocks 下一条 & Escape when confirm dialog is cancelled
         const titleInput = drawer().querySelector('input[aria-label="子功能名称"]') as HTMLInputElement;
         await act(async () => {
             setNativeValue(titleInput, '创建开发环境（已修改）');
@@ -405,14 +404,30 @@ describe('V1.2.2 PrdImportReview UX Upgrade (Backlog #8 & #9)', () => {
         await act(async () => {
             findDrawerBtn('下一条', true).click();
         });
-        expect(confirmSpy).toHaveBeenCalledTimes(1);
+        await flush();
+        let confirmDialog = document.querySelector('[role="dialog"][aria-label="放弃未保存修改"]') as HTMLElement | null;
+        expect(confirmDialog).not.toBeNull();
+        expect(confirmDialog!.textContent).toContain('未保存修改');
+        const cancelSwitchBtn = Array.from(confirmDialog!.querySelectorAll('button')).find((b) => b.textContent?.trim() === '取消') as HTMLButtonElement;
+        await act(async () => {
+            cancelSwitchBtn.click();
+        });
+        await flush();
         expect(heading()).toContain('第 1 / 3 条 · 创建开发环境');
         expect(titleInput.value).toBe('创建开发环境（已修改）');
 
         await act(async () => {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
         });
-        expect(confirmSpy).toHaveBeenCalledTimes(2);
+        await flush();
+        confirmDialog = document.querySelector('[role="dialog"][aria-label="放弃未保存修改"]') as HTMLElement | null;
+        expect(confirmDialog).not.toBeNull();
+        expect(confirmDialog!.textContent).toContain('关闭编辑抽屉');
+        const cancelCloseBtn = Array.from(confirmDialog!.querySelectorAll('button')).find((b) => b.textContent?.trim() === '取消') as HTMLButtonElement;
+        await act(async () => {
+            cancelCloseBtn.click();
+        });
+        await flush();
         expect(drawer()).not.toBeNull();
 
         // Click 保存并下一条 -> saves c1 via PUT and advances to c2 (and syncs outline)
@@ -446,12 +461,12 @@ describe('V1.2.2 PrdImportReview UX Upgrade (Backlog #8 & #9)', () => {
         await flush();
         expect(heading()).toContain('第 2 / 3 条 · 镜像拉取管理');
 
-        // Close drawer via Escape when clean (no confirm prompt)
-        const prevConfirmCount = confirmSpy.mock.calls.length;
+        // Close drawer via Escape when clean (no confirm dialog)
         await act(async () => {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
         });
-        expect(confirmSpy.mock.calls.length).toBe(prevConfirmCount);
+        await flush();
+        expect(document.querySelector('[role="dialog"][aria-label="放弃未保存修改"]')).toBeNull();
         expect(container.querySelector('[data-testid="prd-import-edit-drawer"]')).toBeNull();
     });
 });

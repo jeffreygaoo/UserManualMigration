@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Api } from './api';
-import { Button, ErrorBox, Field } from './ui';
+import { Button, ErrorBox, Field, useDialog } from './ui';
 import type { Chapter } from './types';
 type Preview = { ignore_case:boolean; edit_version: number; chapter_count: number; matches: { id: string; doc_id: string; title: string; file: string; line: number; kind?: string; matched_text?:string; prefix: string; suffix: string; before: string; after: string }[]; skipped: { doc_id: string; title: string; file: string; line: number; context: string; reason: string }[] };
 export default function BatchReplace({ api, projectId, version, chapters, currentId, apply, disabled, canUndo, undo }: {
@@ -8,6 +8,7 @@ export default function BatchReplace({ api, projectId, version, chapters, curren
     canUndo: boolean; undo: () => Promise<boolean>;
     apply: (payload: object) => Promise<boolean>; disabled: boolean;
 }) {
+    const dialog = useDialog();
     const [ignoreCase,setIgnoreCase]=useState(true);
     const [includeAttributes,setIncludeAttributes]=useState(false);
     const [find, setFind] = useState(''), [replacement, setReplacement] = useState(''), [scope, setScope] = useState('all');
@@ -21,14 +22,14 @@ export default function BatchReplace({ api, projectId, version, chapters, curren
         finally { setBusy(false); }
     }
     async function commit() {
-        if (!preview || !confirm(`将替换选中的 ${selected.length} 处文字，保存为项目修改。确认继续？`)) return;
+        if (!preview || !(await dialog.confirm({ title: '确认批量替换', message: `将替换选中的 ${selected.length} 处文字，保存为项目修改。确认继续？` }))) return;
         setBusy(true);
         try { if (await apply({ ...payload(), expected_revision: preview.edit_version, ignore_case:preview.ignore_case, match_ids: selected })) { setPreview(null); setSelected([]); setDone(true); } }
         finally { setBusy(false); }
     }
     return <div className="batch-replace"><p className="muted">按原文文字查找，默认忽略大小写；可取消勾选以区分大小写。支持普通正文及组件、HTML 标签之间的文字；默认保护标签属性、表达式、代码、图片、链接地址和变量占位符；可勾选开放静态文案属性。章节元数据保持原样。</p>
         <label className="check-line"><input type="checkbox" checked={ignoreCase} disabled={busy||disabled} onChange={e=>{setIgnoreCase(e.target.checked);reset();}}/>忽略大小写</label>
-        <label className="check-line"><input type="checkbox" checked={includeAttributes} disabled={busy||disabled} onChange={e=>{setIncludeAttributes(e.target.checked);reset();}}/>包含组件文案属性（title、label、description、placeholder、alt；不含动态表达式；替换值不含引号和 &）</label>{canUndo&&<Button disabled={busy||disabled} onClick={async()=>{if(confirm('撤销最近一次批量替换？')&&await undo())reset();}}>撤销最近一次批量替换</Button>}<Field label="查找文字"><input disabled={busy || disabled} value={find} maxLength={200} onChange={e => { setFind(e.target.value); reset(); }} /></Field>
+        <label className="check-line"><input type="checkbox" checked={includeAttributes} disabled={busy||disabled} onChange={e=>{setIncludeAttributes(e.target.checked);reset();}}/>包含组件文案属性（title、label、description、placeholder、alt；不含动态表达式；替换值不含引号和 &）</label>{canUndo&&<Button disabled={busy||disabled} onClick={async()=>{if((await dialog.confirm({title:'撤销批量替换',message:'撤销最近一次批量替换？'}))&&await undo())reset();}}>撤销最近一次批量替换</Button>}<Field label="查找文字"><input disabled={busy || disabled} value={find} maxLength={200} onChange={e => { setFind(e.target.value); reset(); }} /></Field>
         <Field label="替换为" hint="可留空以删除文字；请输入普通单行文字。"><input disabled={busy || disabled} value={replacement} maxLength={2000} onChange={e => { setReplacement(e.target.value); reset(); }} /></Field>
         <Field label="查找范围"><select disabled={busy || disabled} value={scope} onChange={e => { setScope(e.target.value); reset(); }}><option value="all">全部交付章节（{chapters.length} 篇）</option><option value="current" disabled={!currentId}>当前章节</option></select></Field>
         <Button disabled={disabled || busy || !find || find === replacement} onClick={() => void search()}>{busy ? '处理中…' : '预览命中'}</Button><ErrorBox error={error} />

@@ -22,7 +22,7 @@ import {
     X,
 } from 'lucide-react';
 import { Api, ApiError } from '../api';
-import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal } from '../ui';
+import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, useDialog } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdDeliveryPanel from './PrdDeliveryPanel';
 import PrdRequirementTreeSelect from './PrdRequirementTreeSelect';
@@ -71,6 +71,7 @@ export default function PrdWorkspace({
     onBack: () => void;
     embedded?: boolean;
 }) {
+    const dialog = useDialog();
     const [tab, setTab] = useState<'author' | 'delivery'>('author');
     const [data, setData] = useState<PrdWorkspaceData | null>(null);
     const [loading, setLoading] = useState(true);
@@ -334,7 +335,7 @@ export default function PrdWorkspace({
     }
 
     async function removeTocNode(node: PrdTocNode) {
-        if (!confirm(`确认从项目目录中移除「${node.title}」？`)) return;
+        if (!(await dialog.confirm({ title: '移除目录项', message: `确认从项目目录中移除「${node.title}」？`, tone: 'danger' }))) return;
         setBusy(true);
         try {
             await api.send(`/prd/projects/${projectId}/toc/${node.id}`, 'DELETE', {});

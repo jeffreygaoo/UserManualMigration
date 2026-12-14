@@ -19,7 +19,7 @@ import { ArrowLeft, ArrowDown, ArrowUp, Check, ChevronRight, Code, Copy, Eye, Fi
 import { Api, ApiError } from './api';
 import { isComplex, labelModule, resourceFor, safeHtml, splitContent, stateNames } from './content';
 import type { Chapter, DocumentData, ImageAsset, Manifest, NavigationNode, Operation, Project, Tree, UploadedImage } from './types';
-import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal } from './ui';
+import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, useDialog } from './ui';
 import RichEditor from './RichEditor';
 import StandardPreview from './StandardPreview';
 import Images from './Images';
@@ -39,6 +39,7 @@ export default function Editor({ api, projectId, onBack, onManageTemplates, onMa
     onHelp?: (articleId?: string) => void;
     embedded?: boolean;
 }) {
+    const dialogs = useDialog();
     const [project, setProject] = useState<Project | null>(null), [tree, setTree] = useState<Tree | null>(null), [manifest, setManifest] = useState<Pick<Manifest,'id'|'base_url'|'package'> | null>(null), [catalog, setCatalog] = useState<ImageAsset[]>([]);
     const [selected, setSelected] = useState<Chapter | null>(null), [data, setData] = useState<DocumentData | null>(null), [raw, setRaw] = useState(''), [loading, setLoading] = useState(true), [docLoading, setDocLoading] = useState(false), [error, setError] = useState('');
     const [status, setStatus] = useState('已保存'), [pending, setPending] = useState(false), [mode, setMode] = useState('edit'), [sourceEnabled, setSourceEnabled] = useState(false), [editFormat,setEditFormat] = useState<'visual'|'source'>('visual'), [query, setQuery] = useState(''), [filter, setFilter] = useState('all');
@@ -156,7 +157,11 @@ export default function Editor({ api, projectId, onBack, onManageTemplates, onMa
     async function guardedFlush(): Promise<boolean> {
         if (await flush())
             return true;
-        return confirm('保存失败或存在冲突，修改仍保留在本页。选择“确定”将放弃这些修改并继续，选择“取消”留在当前页面。');
+        return dialogs.confirm({
+            title: '放弃未保存修改',
+            message: '保存失败或存在冲突，修改仍保留在本页。选择“确定”将放弃这些修改并继续，选择“取消”留在当前页面。',
+            tone: 'danger',
+        });
     }
     async function choose(c: Chapter) { if (mutation.current || c.id === selectedRef.current?.id)
         return; if (!await guardedFlush())
@@ -217,13 +222,13 @@ export default function Editor({ api, projectId, onBack, onManageTemplates, onMa
     async function restore() {
         if(!selected)return;
         if(selected.state!=='removed'){
-            if(!data?.baseline_content||!confirm('恢复标准内容将替换当前文章的项目改写，目录位置保留。确认继续？'))return;
+            if(!data?.baseline_content||!(await dialogs.confirm({title:'恢复标准内容',message:'恢复标准内容将替换当前文章的项目改写，目录位置保留。确认继续？',tone:'danger'})))return;
             await ops([{op:'RESTORE',doc_id:selected.id}],true);return;
         }
-        if(!confirm('重新纳入此章节及该次一同移出的下级章节？此前单独排除的文章仍保持排除。'))return;
+        if(!(await dialogs.confirm({title:'重新纳入交付范围',message:'重新纳入此章节及该次一同移出的下级章节？此前单独排除的文章仍保持排除。'})))return;
         await ops([{op:'RESTORE',doc_id:selected.id}],true);
     }
-    async function remove() {if(!selected)return;const count=subtreeCount();if(!confirm(`将此章节${count>1?'及其 '+(count-1)+' 个下级节点':''}移出交付范围？正文和图片保留。`))return;await ops([{op:'REMOVE',doc_id:selected.id}],true);}
+    async function remove() {if(!selected)return;const count=subtreeCount();if(!(await dialogs.confirm({title:'移出交付范围',message:`将此章节${count>1?'及其 '+(count-1)+' 个下级节点':''}移出交付范围？正文和图片保留。`,tone:'danger'})))return;await ops([{op:'REMOVE',doc_id:selected.id}],true);}
     async function refreshStructure(result?:NavigationResult){
         const [p,t]=await Promise.all([api.get<Project>(`/projects/${projectId}`),result&&tree?Promise.resolve(treeFromMove(tree,result)):api.get<Tree>(`/projects/${projectId}/tree`)]);
         // A concurrent writer may have advanced the project beyond the move reply.
@@ -310,10 +315,28 @@ export default function Editor({ api, projectId, onBack, onManageTemplates, onMa
     }
     async function editRoute() {
         if (!selected || !await flush()) return;
-        const slug=prompt('文章地址（以 / 开头，例如 /guide/start）',selected.slug);
-        if (slug===null || slug===selected.slug) return;
-        if (!confirm('修改地址会同步本项目中可识别的静态内链；外部站点已发布的旧链接不会自动重定向。继续？')) return;
-        await mutate(version=>api.send(`/projects/${projectId}/docs/${selected.id}/route`,'PUT',{expected_revision:version,slug}),true);
+        const slug = await dialogs.prompt({
+            title: '修改文章地址',
+            label: '文章地址',
+            message: '文章地址（以 / 开头，例如 /guide/start）',
+            defaultValue: selected.slug,
+            placeholder: '/guide/start',
+            validate: (val) => {
+                const trimmed = val.trim();
+                if (!trimmed) return '文章地址不能为空';
+                if (!trimmed.startsWith('/')) return '文章地址必须以 / 开头（例如 /guide/start）';
+                if (/\s/.test(trimmed)) return '文章地址不能包含空格';
+                return '';
+            },
+        });
+        if (slug === null) return;
+        const normalizedSlug = slug.trim();
+        if (normalizedSlug === selected.slug) return;
+        if (!(await dialogs.confirm({
+            title: '确认修改地址',
+            message: '修改地址会同步本项目中可识别的静态内链；外部站点已发布的旧链接不会自动重定向。继续？',
+        }))) return;
+        await mutate(version=>api.send(`/projects/${projectId}/docs/${selected.id}/route`,'PUT',{expected_revision:version,slug:normalizedSlug}),true);
     }
     async function navigateLink(href:string) {
         if (!selected || !href || /^(?:[a-z][a-z0-9+.-]*:|\/\/|\\)/i.test(href)) return;
@@ -368,7 +391,7 @@ export default function Editor({ api, projectId, onBack, onManageTemplates, onMa
             ta.scrollTop = Math.max(0, linesBefore * 19 - ta.clientHeight / 3);
         });
     }
-    async function reloadServer() { if (!confirm('重新载入会丢弃当前尚未保存的修改。可先复制修改内容。确认继续？'))
+    async function reloadServer() { if (!(await dialogs.confirm({title:'重新载入服务器内容',message:'重新载入会丢弃当前尚未保存的修改。可先复制修改内容。确认继续？',tone:'danger'})))
         return; await refresh(); if (selectedRef.current)
         await loadChapter(selectedRef.current); }
     async function openCompare() {

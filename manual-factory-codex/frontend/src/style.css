@@ -96,3 +96,25 @@
 .editor-embedded{padding-top:16px}
 .prd-embedded{padding-top:16px}
 @media(max-width:720px){.hub-header{padding:14px 16px 0}.hub-feedback{padding:0 16px}.hub-member-add{grid-template-columns:1fr}}
+/* V1.2.4 UX Wave 1: Required mark, PasswordInput, Dialogs, Toast, Sidebar groups, Project filters */
+.required-mark{color:#c0392b;margin-left:3px;font-weight:600}
+.password-input-wrap{position:relative;display:flex;align-items:center}
+.password-input-wrap input{padding-right:38px}
+.password-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:28px;height:28px;display:grid;place-items:center;border-radius:5px;color:#6c7e73}
+.password-toggle:hover:not(:disabled){background:#eef3ee;color:#275b4b}
+.dialog-message{font-size:13px;line-height:1.75;color:#2b3e36;margin:4px 0 12px;white-space:pre-line}
+.field-error{color:#b43c2e;font-size:12px;margin:-10px 0 14px;line-height:1.5}
+.toast-stack{position:fixed;right:24px;bottom:24px;z-index:2000;display:flex;flex-direction:column;gap:8px;max-width:min(420px,calc(100vw - 32px))}
+.toast{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:8px;font-size:12px;line-height:1.5;box-shadow:0 10px 28px rgba(16,43,36,.16);border:1px solid #d7e4db;background:#fff;color:#243b32}
+.toast>span{flex:1}
+.toast-success{background:#edf7f0;border-color:#c4e1cd;color:#1f573d}
+.toast-warning{background:#fff8eb;border-color:#ecd7ad;color:#8a5a18}
+.toast-error{background:#fff1ed;border-color:#f0cec5;color:#9d4030}
+.toast-close{display:grid;place-items:center;padding:3px;border-radius:4px;color:inherit;opacity:.75}
+.toast-close:hover{opacity:1;background:rgba(0,0,0,.06)}
+.nav-group+.nav-group{margin-top:16px;padding-top:14px;border-top:1px solid rgba(150,177,162,.2)}
+.nav-group .nav-caption{margin:0 12px 8px}
+.project-toolbar-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.project-sort{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#54655c}
+.project-sort select{width:auto;padding:6px 10px;font-size:12px;min-height:32px}
+@media(max-width:900px){.nav-group+.nav-group{margin-top:8px;padding-top:8px}}

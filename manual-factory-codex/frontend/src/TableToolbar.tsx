@@ -1,5 +1,6 @@
 import {useEditorState} from '@tiptap/react';
 import type {Editor} from '@tiptap/core';
+import {useDialog} from './ui';
 
 type TableInfo={rows:number;columns:number;rowIndex:number;columnIndex:number;header:boolean};
 
@@ -49,19 +50,21 @@ export function changeTableRows(editor:Editor,action:'addRowBefore'|'addRowAfter
 }
 
 export default function TableToolbar({editor,disabled,onChange}:{editor:Editor;disabled:boolean;onChange:(markdown:string)=>void}){
+    const dialog=useDialog();
     const state=useEditorState({editor,selector:({editor})=>{
         const info=currentTableInfo(editor);
         return {info,canAddRow:editor.can().addRowAfter(),canDeleteRow:editor.can().deleteRow(),canAddColumn:editor.can().addColumnAfter(),canDeleteColumn:editor.can().deleteColumn()};
     }});
     if(!state.info)return null;
-    const run=(command:()=>boolean,confirmation?:string)=>{
-        if(disabled||(confirmation&&!confirm(confirmation)))return;
+    const run=async(command:()=>boolean,confirmation?:string)=>{
+        if(disabled)return;
+        if(confirmation&&!(await dialog.confirm({title:'确认表格操作',message:confirmation,tone:'danger'})))return;
         const before=editor.getMarkdown(),changed=command(),after=editor.getMarkdown();
         if(changed&&after!==before)onChange(after);
     };
     const deletionWarning=state.info.rows===1?'删除最后一行将移除整个表格，是否继续？':undefined;
     const columnWarning=state.info.columns===1?'删除最后一列将移除整个表格，是否继续？':undefined;
-    const button=(label:string,command:()=>boolean,enabled=true,confirmation?:string,danger=false)=><button type="button" aria-label={label} title={label} className={danger?'danger':''} disabled={disabled||!enabled} onMouseDown={event=>event.preventDefault()} onClick={()=>run(command,confirmation)}>{label}</button>;
+    const button=(label:string,command:()=>boolean,enabled=true,confirmation?:string,danger=false)=><button type="button" aria-label={label} title={label} className={danger?'danger':''} disabled={disabled||!enabled} onMouseDown={event=>event.preventDefault()} onClick={()=>void run(command,confirmation)}>{label}</button>;
     return <div className="table-toolbar" role="toolbar" aria-label="表格操作">
         <span className="table-toolbar-label">表格</span>
         <span className="table-toolbar-group" title="首行始终为表头；在表头上方插行时，新行成为表头，原表头转为正文。"><b>行</b>{button('上方插入行',()=>changeTableRows(editor,'addRowBefore'),state.canAddRow)}{button('下方插入行',()=>changeTableRows(editor,'addRowAfter'),state.canAddRow)}{button('删除当前行',()=>changeTableRows(editor,'deleteRow'),state.canDeleteRow,deletionWarning,true)}</span>

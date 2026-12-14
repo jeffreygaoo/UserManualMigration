@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, Archive, CheckCircle2, Eye, FilePlus2, Layers, Pencil, Save, Search, Sparkles, Upload, X } from 'lucide-react';
 import { Api, ApiError } from '../api';
 import type { Actor } from '../types';
-import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal } from '../ui';
+import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, useDialog } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdImportReview from './PrdImportReview';
 import PrdRichEditor from './PrdRichEditor';
@@ -36,6 +36,7 @@ function pickDefaultViewVersion(d: PrdRequirementDetail): PrdRequirementVersion 
 }
 
 export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
+    const dialog = useDialog();
     const canMaintain = actor.role === 'admin' || actor.role === 'editor';
     const [tab, setTab] = useState<'library' | 'import'>('library');
     const [lines, setLines] = useState<PrdProductLine[]>([]);
@@ -333,7 +334,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
     }
 
     async function archiveReq() {
-        if (!detail || !confirm(`确认归档标准需求「${detail.title}」？`)) return;
+        if (!detail || !(await dialog.confirm({ title: '归档标准需求', message: `确认归档标准需求「${detail.title}」？` }))) return;
         setBusy(true);
         try {
             await api.send(`/prd/requirements/${detail.id}/archive`, 'POST', {});

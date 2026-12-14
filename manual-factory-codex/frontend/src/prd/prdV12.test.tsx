@@ -103,7 +103,6 @@ describe('PRD V1.2.0 Frontend Enhancements (FE-1 ~ FE-5)', () => {
         container = document.createElement('div');
         document.body.appendChild(container);
         root = createRoot(container);
-        vi.spyOn(window, 'confirm').mockReturnValue(true);
     });
 
     afterEach(() => {
@@ -279,9 +278,17 @@ describe('PRD V1.2.0 Frontend Enhancements (FE-1 ~ FE-5)', () => {
                 expect.objectContaining({ name: '数据治理', code_prefix: 'DATA', enabled: true }),
             );
 
-            // Delete empty line
+            // Delete empty line via custom ConfirmDialog
             await act(async () => {
                 deleteButtons[1].click();
+            });
+            await flush();
+            const confirmDialog = document.querySelector('[role="dialog"][aria-label="删除产品线"]') as HTMLElement | null;
+            expect(confirmDialog).not.toBeNull();
+            expect(confirmDialog!.textContent).toContain('临时产品线');
+            const confirmDeleteBtn = Array.from(confirmDialog!.querySelectorAll('button')).find((b) => b.textContent?.trim() === '确定') as HTMLButtonElement;
+            await act(async () => {
+                confirmDeleteBtn.click();
             });
             await flush();
             expect(sendSpy).toHaveBeenCalledWith('/prd/product-lines/pl_empty', 'DELETE', {});

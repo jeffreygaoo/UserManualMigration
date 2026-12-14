@@ -1,9 +1,24 @@
 import Users from './Users';
 import Account from './Account';
 import { useMemo, useState, useEffect, lazy, Suspense } from 'react';
-import { ArrowRight, BookOpen, Check, CircleHelp, FolderKanban, Layers, LogOut, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import {
+    ArrowRight,
+    BookOpen,
+    Check,
+    CircleHelp,
+    FolderKanban,
+    GitBranch,
+    Layers,
+    LogOut,
+    ShieldCheck,
+    SlidersHorizontal,
+    Sparkles,
+    UserCog,
+    Users as UsersIcon,
+} from 'lucide-react';
 import { Api, ApiError } from './api';
 import type { Actor, ProjectHubTab } from './types';
+import { ROLE_LABELS } from './roles';
 import Projects from './Projects';
 import Sources from './Sources';
 import GitServers from './GitServers';
@@ -16,7 +31,7 @@ const WritingProjects = lazy(() => import('./MaterialProjects'));
 const WritingEditor = lazy(() => import('./MaterialWorkspace'));
 const PrdLibrary = lazy(() => import('./prd/PrdLibrary'));
 const PrdDictionary = lazy(() => import('./prd/PrdDictionary'));
-import { Button, ErrorBox, Field } from './ui';
+import { Button, ErrorBox, Field, PasswordInput, useDialog } from './ui';
 
 type Page =
     | 'projects'
@@ -52,6 +67,7 @@ const PAGE_LABELS: Record<Page, string> = {
 };
 
 export default function App() {
+    const dialog = useDialog();
     const [username, setUsername] = useState(''),
         [password, setPassword] = useState(''),
         [memberProject, setMemberProject] = useState('');
@@ -203,8 +219,7 @@ export default function App() {
                             />
                         </Field>
                         <Field label="登录密码">
-                            <input
-                                type="password"
+                            <PasswordInput
                                 autoComplete="current-password"
                                 required
                                 maxLength={256}
@@ -225,13 +240,20 @@ export default function App() {
                 </main>
             </div>
         );
-    const navigate = (target: NavPage) => {
-        if ((page === 'project-hub' || page === 'material-editor') && window.onbeforeunload && !confirm('当前有未保存修改，确认离开编辑器？'))
+    const navigate = async (target: NavPage) => {
+        if (
+            (page === 'project-hub' || page === 'material-editor') &&
+            window.onbeforeunload &&
+            !(await dialog.confirm({
+                title: '离开编辑器',
+                message: '当前有未保存修改，确认离开编辑器？',
+            }))
+        )
             return false;
         setPage(target);
         return true;
     };
-    const openHelp = (articleId?: string) => {
+    const openHelp = async (articleId?: string) => {
         if (page !== 'help') setHelpContext({ articleId, sourcePage: page, sourceLabel: PAGE_LABELS[page] });
         if (page === 'help' && !articleId) {
             setPage('help');
@@ -273,82 +295,87 @@ export default function App() {
                     本地工作空间
                 </div>
                 <nav>
-                    <span className="nav-caption">工作台</span>
-                    <button
-                        className={page === 'projects' || page === 'project-hub' ? 'selected' : ''}
-                        onClick={() => navigate('projects')}
-                    >
-                        <FolderKanban size={19} />
-                        项目管理
-                    </button>
-                    {prdEnabled && (
-                        <button className={page === 'prd-library' ? 'selected' : ''} onClick={() => navigate('prd-library')}>
-                            <Layers size={19} />
-                            标准需求库
-                        </button>
-                    )}
-                    {prdEnabled && actor.role === 'admin' && (
+                    <div className="nav-group" role="group" aria-label="内容工作台">
+                        <span className="nav-caption">内容工作台</span>
                         <button
-                            className={page === 'prd-dictionary' ? 'selected' : ''}
-                            onClick={() => navigate('prd-dictionary')}
-                        >
-                            <SlidersHorizontal size={19} />
-                            字典管理
-                        </button>
-                    )}
-                    {materialEnabled && (
-                        <button
-                            className={page === 'material-projects' || page === 'material-editor' ? 'selected' : ''}
-                            onClick={() => navigate('material-projects')}
+                            className={page === 'projects' || page === 'project-hub' ? 'selected' : ''}
+                            onClick={() => void navigate('projects')}
                         >
                             <FolderKanban size={19} />
-                            素材编写项目
+                            项目管理
                         </button>
-                    )}
-                    <button className={page === 'sources' ? 'selected' : ''} onClick={() => navigate('sources')}>
-                        <Layers size={19} />
-                        标准手册源
-                    </button>
-                    {materialEnabled && (
-                        <button className={page === 'materials' ? 'selected' : ''} onClick={() => navigate('materials')}>
+                        {prdEnabled && (
+                            <button className={page === 'prd-library' ? 'selected' : ''} onClick={() => void navigate('prd-library')}>
+                                <Layers size={19} />
+                                标准需求库
+                            </button>
+                        )}
+                        {materialEnabled && (
+                            <button
+                                className={page === 'material-projects' || page === 'material-editor' ? 'selected' : ''}
+                                onClick={() => void navigate('material-projects')}
+                            >
+                                <FolderKanban size={19} />
+                                素材编写项目
+                            </button>
+                        )}
+                        <button className={page === 'sources' ? 'selected' : ''} onClick={() => void navigate('sources')}>
                             <Layers size={19} />
-                            素材库
+                            标准手册源
                         </button>
-                    )}
-                    <button className={page === 'word-templates' ? 'selected' : ''} onClick={() => navigate('word-templates')}>
-                        <BookOpen size={19} />
-                        Word 模板
-                    </button>
-                    {actor.role === 'admin' && (
-                        <button className={page === 'git-settings' ? 'selected' : ''} onClick={() => navigate('git-settings')}>
-                            <ShieldCheck size={19} />
-                            Git 服务配置
+                        {materialEnabled && (
+                            <button className={page === 'materials' ? 'selected' : ''} onClick={() => void navigate('materials')}>
+                                <Layers size={19} />
+                                素材库
+                            </button>
+                        )}
+                        <button className={page === 'word-templates' ? 'selected' : ''} onClick={() => void navigate('word-templates')}>
+                            <BookOpen size={19} />
+                            Word 模板
                         </button>
-                    )}
-                    <button className={page === 'ai-settings' ? 'selected' : ''} onClick={() => navigate('ai-settings')}>
-                        <ShieldCheck size={19} />
-                        AI服务管理
-                    </button>
-                    {actor.role === 'admin' && (
-                        <button
-                            className={page === 'users' ? 'selected' : ''}
-                            onClick={() => {
-                                setMemberProject('');
-                                navigate('users');
-                            }}
-                        >
-                            <ShieldCheck size={19} />
-                            用户管理
+                    </div>
+                    <div className="nav-group" role="group" aria-label="系统与账户">
+                        <span className="nav-caption">系统与账户</span>
+                        {prdEnabled && actor.role === 'admin' && (
+                            <button
+                                className={page === 'prd-dictionary' ? 'selected' : ''}
+                                onClick={() => void navigate('prd-dictionary')}
+                            >
+                                <SlidersHorizontal size={19} />
+                                字典管理
+                            </button>
+                        )}
+                        {actor.role === 'admin' && (
+                            <button className={page === 'git-settings' ? 'selected' : ''} onClick={() => void navigate('git-settings')}>
+                                <GitBranch size={19} />
+                                Git 服务配置
+                            </button>
+                        )}
+                        <button className={page === 'ai-settings' ? 'selected' : ''} onClick={() => void navigate('ai-settings')}>
+                            <Sparkles size={19} />
+                            AI服务管理
                         </button>
-                    )}
-                    <button className={page === 'account' ? 'selected' : ''} onClick={() => navigate('account')}>
-                        <ShieldCheck size={19} />
-                        账户设置
-                    </button>
-                    <button className={page === 'help' ? 'selected' : ''} onClick={() => openHelp()}>
-                        <CircleHelp size={19} />
-                        使用帮助
-                    </button>
+                        {actor.role === 'admin' && (
+                            <button
+                                className={page === 'users' ? 'selected' : ''}
+                                onClick={() => {
+                                    setMemberProject('');
+                                    void navigate('users');
+                                }}
+                            >
+                                <UsersIcon size={19} />
+                                用户管理
+                            </button>
+                        )}
+                        <button className={page === 'account' ? 'selected' : ''} onClick={() => void navigate('account')}>
+                            <UserCog size={19} />
+                            账户设置
+                        </button>
+                        <button className={page === 'help' ? 'selected' : ''} onClick={() => void openHelp()}>
+                            <CircleHelp size={19} />
+                            使用帮助
+                        </button>
+                    </div>
                 </nav>
                 <div className="sidebar-note">
                     <BookOpen size={25} />
@@ -366,14 +393,21 @@ export default function App() {
                         <small>
                             {actor.protected
                                 ? '超级管理员'
-                                : { admin: '管理员', editor: '内容编辑', viewer: '只读账户' }[actor.role]}
+                                : (ROLE_LABELS[actor.role] || actor.role)}
                         </small>
                     </span>
                     <button
                         aria-label="退出工作空间"
                         disabled={busy}
-                        onClick={() => {
-                            if (window.onbeforeunload && !confirm('有未保存内容，确认退出？')) return;
+                        onClick={async () => {
+                            if (
+                                window.onbeforeunload &&
+                                !(await dialog.confirm({
+                                    title: '退出工作空间',
+                                    message: '有未保存内容，确认退出？',
+                                }))
+                            )
+                                return;
                             setBusy(true);
                             void api
                                 .send('/auth/logout', 'POST', {})
@@ -443,11 +477,13 @@ export default function App() {
                             key={project}
                             api={api}
                             projectId={project}
-                            onBack={() => navigate('material-projects')}
+                            onBack={() => void navigate('material-projects')}
                             onMembers={
                                 actor.role === 'admin'
                                     ? () => {
-                                          if (navigate('users')) setMemberProject(project);
+                                          void navigate('users').then((ok) => {
+                                              if (ok) setMemberProject(project);
+                                          });
                                       }
                                     : undefined
                             }
@@ -514,10 +550,10 @@ export default function App() {
                             projectId={project}
                             prdEnabled={prdEnabled}
                             initialTab={projectTab}
-                            onBack={() => navigate('projects')}
-                            onManageTemplates={() => navigate('word-templates')}
-                            onManageAI={() => navigate('ai-settings')}
-                            onHelp={(articleId) => openHelp(articleId)}
+                            onBack={() => void navigate('projects')}
+                            onManageTemplates={() => void navigate('word-templates')}
+                            onManageAI={() => void navigate('ai-settings')}
+                            onHelp={(articleId) => void openHelp(articleId)}
                             onDeleted={() => {
                                 setProject('');
                                 setPage('projects');

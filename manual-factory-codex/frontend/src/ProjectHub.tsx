@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Archive, ArrowLeft, BookOpen, FileText, Settings, Trash2, UserPlus, Users as UsersIcon } from 'lucide-react';
 import { Api } from './api';
 import type { Actor, Baseline, ProjectHubTab, UnifiedProjectOverview } from './types';
-import { Badge, Button, Busy, ErrorBox, Field, Modal } from './ui';
+import { Badge, Button, Busy, ErrorBox, Field, Modal, useDialog } from './ui';
+import { ROLE_LABELS } from './roles';
 import Editor from './Editor';
 import PrdWorkspace from './prd/PrdWorkspace';
 import PrdRequirementTreeSelect from './prd/PrdRequirementTreeSelect';
@@ -30,12 +31,6 @@ type DeletePlan = {
     bytes: number;
     confirmation: string;
     plan_token: string;
-};
-
-const ROLE_LABELS: Record<string, string> = {
-    admin: '管理员',
-    editor: '编辑者',
-    viewer: '只读用户',
 };
 
 function pickInitialTab(
@@ -81,6 +76,7 @@ export default function ProjectHub({
     onHelp?: (articleId?: string) => void;
     onDeleted?: () => void;
 }) {
+    const dialog = useDialog();
     const [overview, setOverview] = useState<UnifiedProjectOverview | null>(null);
     const [tab, setTab] = useState<ProjectHubTab>(initialTab && (initialTab !== 'prd' || prdEnabled) ? initialTab : 'manual');
     const tabInitialized = useRef(false);
@@ -239,9 +235,16 @@ export default function ProjectHub({
         void loadMembersAndDirectory();
     }, [api, projectId, tab, overview?.can_manage_members]);
 
-    function switchTab(next: ProjectHubTab) {
+    async function switchTab(next: ProjectHubTab) {
         if (next === tab) return;
-        if (tab === 'manual' && window.onbeforeunload && !confirm('当前有未保存修改，确认切换页签？')) {
+        if (
+            tab === 'manual' &&
+            window.onbeforeunload &&
+            !(await dialog.confirm({
+                title: '切换页签',
+                message: '当前有未保存修改，确认切换页签？',
+            }))
+        ) {
             return;
         }
         setError('');
@@ -249,8 +252,15 @@ export default function ProjectHub({
         setTab(next);
     }
 
-    function handleBack() {
-        if (tab === 'manual' && window.onbeforeunload && !confirm('当前有未保存修改，确认返回项目列表？')) {
+    async function handleBack() {
+        if (
+            tab === 'manual' &&
+            window.onbeforeunload &&
+            !(await dialog.confirm({
+                title: '返回项目列表',
+                message: '当前有未保存修改，确认返回项目列表？',
+            }))
+        ) {
             return;
         }
         onBack();
@@ -382,11 +392,12 @@ export default function ProjectHub({
         if (!overview) return;
         const nextArchived = overview.status !== 'archived';
         if (
-            !confirm(
-                nextArchived
+            !(await dialog.confirm({
+                title: nextArchived ? '归档项目' : '恢复项目',
+                message: nextArchived
                     ? '归档后将停止本项目所有工作区的内容编辑，历史交付文件仍可下载。确认归档？'
                     : '恢复这个项目？',
-            )
+            }))
         ) {
             return;
         }

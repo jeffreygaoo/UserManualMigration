@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Copy, Edit3, Eye, Lock, Plus, Power, SlidersHorizontal, Trash2, Layers } from 'lucide-react';
 import { Api } from '../api';
-import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal } from '../ui';
+import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, useDialog } from '../ui';
 import './prd.css';
 import type { PrdImportRuleConfig, PrdImportRuleTemplate, PrdProductLine } from './types';
 import { DEFAULT_IMPORT_RULE_CONFIG } from './types';
@@ -95,6 +95,7 @@ function textToConfig(text: RuleFormText): PrdImportRuleConfig {
 }
 
 export default function PrdDictionary({ api }: { api: Api }) {
+    const dialog = useDialog();
     const [tab, setTab] = useState<'lines' | 'rules'>('lines');
     const [lines, setLines] = useState<PrdProductLine[]>([]);
     const [rules, setRules] = useState<PrdImportRuleTemplate[]>([]);
@@ -225,7 +226,7 @@ export default function PrdDictionary({ api }: { api: Api }) {
     async function deleteLine(line: PrdProductLine) {
         const canDel = line.can_delete ?? (line.requirement_count === 0 && (line.batch_count ?? 0) === 0);
         if (!canDel) return;
-        if (!confirm(`确认删除产品线「${line.name}」（前缀 ${line.code_prefix}）？删除后不可恢复。`)) return;
+        if (!(await dialog.confirm({ title: '删除产品线', message: `确认删除产品线「${line.name}」（前缀 ${line.code_prefix}）？删除后不可恢复。`, tone: 'danger' }))) return;
         setBusy(true);
         setError('');
         setNotice('');
@@ -335,7 +336,7 @@ export default function PrdDictionary({ api }: { api: Api }) {
 
     async function deleteRule(tpl: PrdImportRuleTemplate) {
         if (tpl.is_builtin || !tpl.can_delete) return;
-        if (!confirm(`确认删除导入规则模板「${tpl.name}」？`)) return;
+        if (!(await dialog.confirm({ title: '删除导入规则模板', message: `确认删除导入规则模板「${tpl.name}」？`, tone: 'danger' }))) return;
         setBusy(true);
         setError('');
         setNotice('');
