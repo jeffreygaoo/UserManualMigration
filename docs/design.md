@@ -1,106 +1,68 @@
-# V1.2.5 PRD 体验与能力增强设计方案（Backlog #10 ～ #16）
+# V1.2.6 综合体验与能力升级设计方案（Backlog #17 ～ #28）
 
-> **目标**：一次性交付 [BACKLOG.md](../manual-factory-codex/docs/BACKLOG.md) 中全部 7 项未处理待办（#10 ～ #16），涵盖全局侧栏折叠、客户 Word 目录树交互增强、Word 导入审核联动/大纲化/批次安全删除，以及标准需求多版本按需选配。
-> **兼容性与数据库**：**无需数据库 Schema 升级**（保持 Schema 7，零迁移风险，对现有运行版本 100% 向后兼容）。
+> **目标**：一次性交付 [BACKLOG.md](../manual-factory-codex/docs/BACKLOG.md) 中新增的全部 12 项待办（#17 ～ #28），全面升级「PRD 编写工作台」「标准需求库」与「Word 导入与审核」的布局、检索、数据治理与批量编辑体验。
+> **兼容性与数据库**：**保持 Schema 7 零迁移**，无表结构变更，对存量项目与历史数据 100% 向后兼容。
 
 ---
 
-## 一、后端与 API 契约设计（仅涉及 #15、#16）
+## 一、后端与 API 契约设计（#17、#20、#24、#26、#28）
 
-> 注：经源码核查，**#12** 所需后端能力 `POST /prd/projects/{project_id}/items` 已支持 `parent_toc_id` 参数；**#10 / #11 / #13 / #14** 均为纯前端优化。
+### 1.1 目录复选框父子级联联动（#17）
+- **接口**：`PUT /api/v1/prd/projects/{project_id}/toc/{node_id}`
+- **请求扩展**：`TocNodeUpdate` 新增可选字段 `cascade: bool = False`（默认 `False` 兼容旧调用）。
+- **行为**：
+  - 当 `cascade=True` 且包含 `enabled` 字段时：
+    - `enabled=False`：递归将当前节点及所有后代节点置 `enabled=0`；
+    - `enabled=True`：递归将当前节点及所有后代节点置 `enabled=1`，并将当前节点的全部祖先节点同步置 `enabled=1`（确保祖先链可导出）；
+  - 返回结果除原有字段外附带更新后的完整 `toc` 列表与最新 `draft_revision`。
 
-### 1.1 导入批次安全删除与磁盘清理（#15）
+### 1.2 标准需求库安全删除未引用需求 · 保守版（#20）
+- **接口**：`DELETE /api/v1/prd/requirements/{req_id}`（`operationId: prdDeleteRequirement`）
+- **权限与开关**：仅管理员 `admin` 可调用（`editor`/`viewer` 返回 `403 FORBIDDEN`）；受 `MF_ENABLE_PRD=1`（403）与 `MF_COMPAT_READONLY=0`（503）保护；不存在返回 `404 NOT_FOUND`。
+- **引用保护**：查询 `prd_project_items WHERE source_requirement_id=?` 的不重复项目数；若 `> 0`，返回 `409 PRD_REQUIREMENT_IN_USE`（`该标准需求已被 N 个项目引用，暂不支持物理删除，请改用归档`）。
+- **安全清理**：未引用时，收集所有版本正文中引用的 `scope_kind='standard'` 图片资产 ID，事务内删除 `prd_requirements`（级联删 `prd_requirement_versions`），对不再被任何其它需求版本或候选引用的 `standard` 资产删除记录并在事务后清理磁盘文件（遇占用置 `cleanup_pending: True`），写入审计 `prd.requirement.delete`。
+- **响应**：`{ deleted: True, id: req_id, removed_versions: int, removed_assets: int, cleanup_pending: bool }`。
 
-- **接口**：`DELETE /api/v1/prd/imports/{batch_id}`（`operationId: prdDeleteImportBatch`）
-- **权限**：仅维护者（`admin` / `editor`）可调用，`viewer` 返回 `403 FORBIDDEN`；受 `MF_ENABLE_PRD=1` 与 `MF_COMPAT_READONLY=0` 保护。
-- **运行中保护**：当 `batch.state in ('queued', 'running')` 时拒绝删除，返回 `409 PRD_IMPORT_BATCH_BUSY`（`批次正在排队或解析中，暂不可删除`）。
-- **事务内清理（已入库数据 100% 隔离）**：
-  1. 统计并记录 `discarded_pending_count`（`status='pending'` 候选数）与 `published_count`（`status='published'` 候选数）。
-  2. 查询 `prd_assets WHERE scope_kind='import' AND scope_id=batch_id`，收集待删磁盘路径（`storage_key`、`thumb_key`）及批次原件 `batch.storage_key`。
-  3. 事务内删除：
-     - `DELETE FROM prd_assets WHERE scope_kind='import' AND scope_id=?`
-     - `DELETE FROM prd_import_batches WHERE id=?`（依托现有外键：`prd_requirement_versions.source_batch_id` 自动 `ON DELETE SET NULL` 完整保留已入库需求与版本；`prd_import_candidates` / `prd_ai_generations` / `prd_import_publish_receipts` 自动 `ON DELETE CASCADE`）。
-  4. 写入审计日志 `prd.import.delete`。
-- **事务后磁盘清理**：
-  - 删除前再次确认无残留 `prd_assets` 记录引用对应 `storage_key` / `thumb_key`（由于入库时 `copy_assets_to_scope` 已深拷贝至 `scope_kind='standard'`，理论上 100% 独占，此校验作为二次防线）。
-  - 逐个安全删除文件；若 Windows 下遇到文件占用 `OSError`，不回滚数据库，返回 `cleanup_pending: true`。
+### 1.3 导入候选合并优化：前提/约束去重 + 物理移除碎片（#24）
+- **接口**：沿用 `POST /api/v1/prd/imports/{batch_id}/candidates/merge`（支持可选 `merged_title`）。
+- **去重规则**：
+  - `preconditions`、`constraints`：按顶层块精确去重（比较规范化文本/JSON，忽略首尾空白重复块保留首条；若合并后同时包含实质内容块与孤立纯文本「无」块，自动剔除孤立「无」块）；
+  - `description`：保持原顺序完整拼接，不做自动去重。
+- **物理移除**：事务内直接 `DELETE FROM prd_import_candidates WHERE id=?` 删除被合入的次级候选条目，保留 `prd.import.candidate.merge` 审计日志。
+
+### 1.4 选配入目录移除冗余「需求说明」空层级（#26）
+- 修改 `prd_project.py` `_adopt`：默认自动创建目录链由 `(line['name'], ver['module_name'], ver['submodule_name'], '需求说明')` 精简为 `(line['name'], ver['module_name'], ver['submodule_name'])`（自动跳过空层级）。存量项目已生成的目录保持不变。
+
+### 1.5 PRD 工作台跨需求「批量替换」（#28）
+- **接口**：
+  - `POST /api/v1/prd/projects/{project_id}/replacements/preview`（`operationId: prdProjectReplacementsPreview`）
+  - `POST /api/v1/prd/projects/{project_id}/replacements/apply`（`operationId: prdProjectReplacementsApply`）
+- **权限**：需项目编辑权限（`require_project_edit`）；受 `MF_ENABLE_PRD=1` 与 `MF_COMPAT_READONLY=0` 保护。
+- **请求**：`{ find: str (1..200), replace: str (0..500), case_sensitive: bool = False, item_ids?: list[str], expected_revision?: int }`。
+- **安全替换规则**：仅递归遍历三节富文本 JSON 中 `type == 'text'` 的文本节点，严禁修改图片 `prd-asset://`、表格结构或节点属性；替换前校验 `expected_revision`（不匹配返回 `409 REVISION_CONFLICT`），事务内更新命中条目的正文、`revision`、`customized_fields_json`、项目 `draft_revision` 并记审计 `prd.project.replacements.apply`。
 - **响应**：
-  ```json
-  {
-    "deleted": true,
-    "batch_id": "pib_xxx",
-    "discarded_pending_count": 3,
-    "preserved_published_count": 12,
-    "removed_files": 5,
-    "cleanup_pending": false
-  }
-  ```
-
-### 1.2 选配标准需求按需指定已发布版本（#16）
-
-- **列表查询扩展**：`GET /api/v1/prd/requirements`
-  - 每条需求摘要新增 `published_versions: Array<{ id: string; version_no: number; published_at: string | null }>`（按 `version_no DESC` 排序，一次批量 SQL 聚合，零 N+1）。
-  - 向后兼容：`latest_version_id`、`latest_version_no` 等原有字段完全不变。
-- **选配与创建接口扩展**（全部向后兼容，新增可选 `version_overrides?: Record<string, string>`，键为 `requirement_id`，值为目标 `version_id`）：
-  - `POST /api/v1/prd/projects/{project_id}/adopt/preview`
-  - `POST /api/v1/prd/projects/{project_id}/adopt/commit`
-  - `POST /api/v1/prd/projects`（`initial_version_overrides` / `version_overrides`）
-  - `POST /api/v1/projects/container`（`prd.version_overrides`）
-  - `POST /api/v1/projects/{project_id}/workspaces/prd`（`version_overrides`）
-- **服务端校验规则**：
-  - 未传 `version_overrides` 或某条需求未在映射中时，沿用 `req.latest_version_id`（默认最新已发布版本）。
-  - 若指定了 `version_id`，校验该版本存在、归属该 `requirement_id` 且 `status == 'published'`；否则返回 `400 INPUT_INVALID`（`指定的标准需求版本不存在或尚未发布`）。
-  - 选配落地时，使用该指定版本的标题、三节正文、图片资产（深拷贝至项目作用域）、待确认项与 `source_version_id` / `source_version_no`。若选配了非最新版，项目工作台既有的「有新版可升级」徽标与一键升级链路自动生效。
+  - `preview`：`{ total_matches, matched_items: [{ item_id, title, match_count, samples: [{ section, before, after }] }], draft_revision }`
+  - `apply`：`{ replaced_items, total_replacements, draft_revision }`
 
 ---
 
-## 二、前端交互与组件设计（#10 ～ #16）
+## 二、前端交互与布局设计（#17 ～ #28）
 
-### 2.1 全局左侧菜单栏收起/展开（#10）
-- **改造文件**：`frontend/src/App.tsx`、`frontend/src/style.css`
-- **交互**：
-  - 侧边栏底部/头部新增收起/展开图标按钮（`PanelLeftClose` / `PanelLeftOpen`），支持收起为 **60px 图标窄栏**（隐藏文字与分组标题，所有导航按钮带 `title` / `aria-label` Tooltip，保留图标与高亮态）。
-  - 偏好持久化至 `localStorage`（key: `mf_sidebar_collapsed`）。
-  - 进入文档编写工作台（`project-hub` 的 `manual` / `prd` 页签或 `material-editor`）时，若用户未手动锁定展开态，可自动收起以释放横向空间，返回列表页自动恢复；用户手动点击切换后优先尊重用户显式偏好。
+### 2.1 PRD 编写工作台全面升级（#17、#18、#21、#25、#27、#28）
+- **全宽流体 + 视口锁定双栏独立滚动（#21、#25）**：取消工作台外层 `max-width` 居中窄容器限制（`width: 100%; max-width: none;`），工作台按剩余视口高度锁定，左栏目录与右栏编辑区各自独立滚动并配 `6px` 淡灰细滚动条，编辑区头部操作栏与共享格式工具栏固定吸顶。
+- **目录栏深层显示优化（#18）**：
+  - 操作按钮改为**悬停绝对定位浮层**（带左侧渐变遮罩），仅显示 `+` 与 `···` 更多菜单（菜单内含「上移 / 下移 / 新增子节点 / 删除」），非悬停时不占布局宽度；
+  - 左右栏之间新增可拖拽调宽分割线（`240px ~ 520px`，`localStorage` 键 `mf_prd_toc_width` 记忆）；
+  - 压缩每层缩进至 `12px`（设深层缩进上限）并配淡灰竖向引导线。
+- **目录复选框父子级联与三态（#17）**：目录复选框支持全选/半选/未选三态并带 `title="是否纳入 Word 导出"` Tooltip；切换时调用 `PUT /toc/{node_id}`（传 `cascade: true`）。
+- **目录快速检索与状态筛选（#27）**：对标用户手册，目录顶部新增按标题模糊搜索框（命中自动展开祖先路径，清空恢复原折叠态）+ 轻量状态筛选（全部 / 含待确认 / 有新版可升级）。
+- **跨需求「批量替换」弹窗（#28）**：工作台顶部新增「批量替换」按钮，弹窗支持输入查找/替换词、区分大小写、先预览命中条目与上下文对比、勾选全部或部分条目执行替换，完成后 `<Toast>` 提示并刷新当前条目。
 
-### 2.2 客户 Word 目录节点级折叠 & 就地新增需求条目（#11、#12）
-- **改造文件**：`frontend/src/prd/PrdWorkspace.tsx`、`frontend/src/prd/prd.css`
-- **节点折叠（#11）**：
-  - 维护 `collapsedTocIds: Set<string>`，预先计算每个节点是否有子节点（`hasChildren`）。
-  - 仅 `hasChildren === true` 的章节渲染 `<button aria-expanded={!collapsed}>`（展开 `▾`，收起 `▸`），点击时 `e.stopPropagation()` 仅切换折叠态，不触发右侧切换编辑节点；无子节点节点渲染等宽占位符保持缩进对齐。
-- **就地新增需求条目 & 行操作精简（#12）**：
-  - 点击章节行 `+` 打开「新增子节点」弹窗，顶部提供 **「自由章节 / 需求条目」** 分段切换：
-    - 选「自由章节」：沿用 `POST /prd/projects/{id}/toc`（传 `parent_id`）。
-    - 选「需求条目」：填写子功能名称、实现状态，调用 `POST /prd/projects/{id}/items`（传入 `parent_toc_id: currentSectionId`），创建成功后自动展开父章节并选中该新需求进入编辑。
-  - 目录行操作区将常驻文字按钮收敛为紧凑图标按钮（上移、下移、新增子节点、删除），默认低对比度/悬停或当前选中行清晰显露，释放横向宽度给章节标题（配 `title` 悬浮完整标题）。
+### 2.2 标准需求库交互与安全删除升级（#19、#20）
+- **全高紧凑列表 + 统一右侧宽抽屉（#19）**：移除页面底部堆叠详情表单与居中窄弹窗；点击任意列表条目或「新增标准子功能」均滑出右侧宽抽屉（默认 60%～65% 屏宽，支持 `Esc`/遮罩关闭与未保存草稿拦截）；抽屉吸顶头部提供 **「全屏 / 退出全屏」** 切换、「上一条 / 下一条」连续切换及版本/编辑/发布操作；抽屉正文区复用吸顶共享工具栏与一体化三节文档流。
+- **管理员安全删除按钮（#20）**：仅管理员可见，点击弹出 `useDialog().confirm(...)` 二次确认，调用 `DELETE /prd/requirements/{req_id}`；若返回 `409 PRD_REQUIREMENT_IN_USE` 展示明确引导归档提示，成功则 `<Toast>` 提示并关闭抽屉刷新列表。
 
-### 2.3 Word 导入与审核：产品线联动、原文章节大纲化与批次删除（#13、#14、#15）
-- **改造文件**：`frontend/src/prd/PrdImportReview.tsx`、`frontend/src/prd/types.ts`、`frontend/src/prd/prd.css`、`frontend/src/api.ts`
-- **产品线与批次联动（#13）**：
-  - 顶部「产品线」切换时，下方「当前批次」下拉列表按 `b.product_line_id === selectedLineId` 过滤，自动选中该产品线最新批次（若无批次则清空 `activeBatchId` 与详情，展示引导上传空态卡片）。
-  - 上传新 DOCX 后自动保留当前产品线并选中刚创建的批次。
-- **Word 原文章节预览大纲化与双向联动（#14）**：
-  - 顶部移除技术字段（`parser_version`、英文诊断码）；诊断列表收敛为默认折叠的提醒条（如 `1 条解析提示 · 展开`）。
-  - 左侧新增轻量关键字搜索框（过滤匹配标题/正文）。
-  - 按 `level`（1~6）渲染缩进与字号层级（去除显眼 `H5/H6` 前缀），默认仅展示标题 + 单行摘要，支持按节点展开/收起完整正文块。
-  - 比对 `candidates` 的 `source_locator` / `source_path`，已识别为候选需求的原文节点展示轻量「已提取」标记；点击该原文节点时反向高亮并滚动右侧候选列表到对应条目（与既有的右→左高亮形成双向联动）。
-- **批次安全删除（#15）**：
-  - 当前批次工具栏右侧新增「删除批次」按钮（`queued`/`running` 时禁用并提示原因）。
-  - 点击后通过 `useDialog().confirm(...)` 二次确认（若当前批次存在 `pending` 候选，明确提示「将丢弃 N 条未入库候选，已发布到标准需求库的 M 条不受影响」）。
-  - 确认后调用 `DELETE /prd/imports/{batch_id}`，弹出 `<Toast>` 成功提示并自动切换至该产品线下一条最新批次或空态。
-
-### 2.4 选配标准需求按需指定已发布版本（#16）
-- **改造文件**：`frontend/src/prd/PrdRequirementTreeSelect.tsx`、`frontend/src/prd/PrdWorkspace.tsx`、`frontend/src/Projects.tsx`、`frontend/src/prd/types.ts`、`frontend/src/prd/prd.css`
-- **组件扩展**：
-  - `PrdRequirementTreeSelect` 新增可选受控属性 `versionOverrides?: Record<string, string>` 与 `onVersionOverridesChange?: (next: Record<string, string>) => void`。
-  - 未勾选或仅有 1 个已发布版本时：右侧维持只读静态徽标（如 `v1`）。
-  - 已勾选且 `published_versions.length > 1` 时：右侧展示紧凑版本下拉框（`v3 (最新)` / `v2` / `v1`），选中非最新版时在旁展示柔和琥珀色「非最新」标记；取消勾选时自动清理对应 override。
-  - 在 `Projects.tsx`（新建项目容器）与 `PrdWorkspace.tsx`（跨产品线选配弹窗）透传 `versionOverrides` 至对应 API。
-
----
-
-## 三、并行执行与独立验收策略
-
-1. **后端开发（Codex，独立 Worktree）**：实现 #15（`DELETE /prd/imports/{batch_id}` + 安全磁盘清理）与 #16（`published_versions` + `version_overrides` 全链路）+ OpenAPI 更新 + 后端单测。
-2. **前端开发（Antigravity，独立 Worktree）**：按契约并行实现 #10 ～ #16 全部 UI 与交互 + Vitest 单元测试 + 生产构建。
-3. **集成与独立 QA 验收（Codex QA，独立 Worktree）**：合并前后端提交至 `codex/prd-ai-split-complete`，由 Codex QA 执行前后端全量回归、静态检查与端到端联调验收。
+### 2.3 Word 导入与审核体验收尾（#22、#23、#24、#25）
+- **全宽布局与消除底部留白（#22、#25）**：导入审核页取消 `max-width` 限制，左右双栏卡片采用纵向 Flex 容器，内部滚动列表（`.prd-outline-list`、`.prd-cand-list`）以 `flex: 1; min-height: 0` 撑满剩余高度。
+- **「可直接导入 / 需处理」筛选与「全选可导入」（#23）**：筛选栏新增「可直接导入 (N)」与「需处理 (M)」胶囊；「全选待发布」收紧为「全选可导入」（仅勾 `ready` + `ready_with_pending`）。
+- **合并确认与自动定位（#24）**：点击「合并所选」弹出轻量确认弹窗（展示合并目标标题、可微调标题、提示其余 N-1 条碎片将被移除），合并成功后 `<Toast>` 提示并自动高亮滚动到合并后的主候选。
