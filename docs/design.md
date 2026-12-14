@@ -1,66 +1,106 @@
-# V1.2.4 全站 UI / UX 交互优化方案（UX-01 ~ UX-10）
+# V1.2.5 PRD 体验与能力增强设计方案（Backlog #10 ～ #16）
 
-> 需求来源：[UX_OPTIMIZATION_TODO.md](file:///D:/Codex/UserManual/docs/UX_OPTIMIZATION_TODO.md)  
-> 影响范围：纯前端 UI/UX 改造（`manual-factory-codex/frontend/src/`），**不涉及后端 API 或数据库 Schema 变更**  
-> 基线分支：`codex/prd-ai-split-complete`（`4ae612e`）  
-> 状态：待确认（阶段一方案设计）
+> **目标**：一次性交付 [BACKLOG.md](../manual-factory-codex/docs/BACKLOG.md) 中全部 7 项未处理待办（#10 ～ #16），涵盖全局侧栏折叠、客户 Word 目录树交互增强、Word 导入审核联动/大纲化/批次安全删除，以及标准需求多版本按需选配。
+> **兼容性与数据库**：**无需数据库 Schema 升级**（保持 Schema 7，零迁移风险，对现有运行版本 100% 向后兼容）。
 
 ---
 
-## 一、总体架构与分波次实施策略
+## 一、后端与 API 契约设计（仅涉及 #15、#16）
 
-为避免多文件并发冲突并保证现有 183 条前端单测平滑演进，按依赖关系分为**两个前端开发波次**（均在独立 Worktree 开发并由独立 Codex QA Agent 验收）：
+> 注：经源码核查，**#12** 所需后端能力 `POST /prd/projects/{project_id}/items` 已支持 `parent_toc_id` 参数；**#10 / #11 / #13 / #14** 均为纯前端优化。
 
-### 第一波：全局基础组件、导航与项目列表（UX-04, UX-05, UX-07, UX-08, UX-09, UX-10, UX-06 基础层）
-1. **UX-04 `Modal` 键盘与焦点管理（`ui.tsx`）**
-   - 监听 `keydown` `Escape` 关闭弹窗（仅当 `!closeDisabled` 时生效，支持嵌套弹窗仅关闭最顶层）。
-   - 打开时保存触发元素并自动将焦点移入弹窗容器/首个可聚焦控件，关闭时恢复焦点至原触发元素。
-2. **UX-06 统一 `ConfirmDialog`、`PromptDialog` 与 `Toast` 通知体系（`ui.tsx`, `style.css`）**
-   - 封装命令式/声明式统一对话框上下文 `DialogProvider`（提供 `confirm(options) => Promise<boolean>`、`prompt(options) => Promise<string | null>`，支持自定义校验函数如 `validate`）与 `ToastProvider`（提供 `toast(message, tone?)`，支持自动消失、手动关闭及 `role="status"` 无障碍兼容）。
-   - 同时保留导出 `ConfirmDialog` / `PromptDialog` / `Toast` 组件供独立单元测试使用。
-   - **全站替换所有 `window.confirm` 与 `window.prompt`**（覆盖 `App.tsx`、`Editor.tsx`、`Projects.tsx`、`ProjectHub.tsx`、`BatchReplace.tsx`、`RichEditor.tsx`、`TableToolbar.tsx`、`MaterialProjects.tsx`、`MaterialProjectSources.tsx`、`MaterialWorkspace.tsx`、`PrdDictionary.tsx`、`PrdImportReview.tsx`、`PrdLibrary.tsx`、`PrdWorkspace.tsx`），实现全站零 `window.confirm` / `window.prompt` 调用；特别是「修改文章地址」改用带 `/` 开头实时校验的 `PromptDialog`。
-3. **UX-07 侧边栏分组与图标语义化（`App.tsx`, `style.css`）**
-   - 侧边栏分为 **「内容工作台」**（项目管理、标准需求库、标准手册源、Word 模板、素材相关）与 **「系统与账户」**（字典管理、Git 服务配置、AI 服务管理、用户管理、账户设置、使用帮助）两组。
-   - 图标独立语义化：Git 服务配置 → `GitBranch`、AI 服务管理 → `Sparkles`、用户管理 → `Users`、账户设置 → `UserCog`（不再共用 `ShieldCheck`）。
-4. **UX-09 全站角色术语统一（新增 `roles.ts`，更新 `App.tsx`, `Users.tsx`）**
-   - 抽离共享常量 `ROLE_LABELS = { admin: '管理员', editor: '内容编辑', viewer: '只读用户' }`，侧边栏左下角与用户管理页完全一致。
-5. **UX-10 表单必填标识与密码显隐切换（`ui.tsx`, `Account.tsx`, `App.tsx`）**
-   - `Field` 自动检测子控件 `required` 属性并渲染红色 `*` 必填标识（`aria-hidden="true"`）；
-   - `Account.tsx` 新密码框补充 `hint="10～256 个字符"`；
-   - 新增可复用 `PasswordInput`（带 `Eye` / `EyeOff` 显隐切换按钮），应用于登录页与账户改密页。
-6. **UX-05 & UX-08 项目列表与新建弹窗体验升级（`Projects.tsx`）**
-   - 仅有 1 个可用标准基线时自动预选；基线清单加载中展示 `<Busy />`；关闭弹窗彻底重置表单与排除项；弹窗内错误状态（`modalError`）与列表页错误状态彻底隔离；
-   - 列表工具栏新增状态筛选分段器（`全部 / 进行中 / 已归档`）及排序切换（按最近更新时间降序 / 升序 / 项目名称）。
+### 1.1 导入批次安全删除与磁盘清理（#15）
 
-### 第二波：轻量 URL 路由、编辑器顶部收口与「检查与导出」闭环（UX-01, UX-02, UX-03）
-1. **UX-01 轻量 Hash URL 路由同步（新增 `router.ts`，更新 `App.tsx`, `ProjectHub.tsx`, `Editor.tsx`）**
-   - 设计简洁无第三方依赖的 Hash 路由协议：
-     - `#/projects`（项目管理）
-     - `#/projects/:projectId/prd`（项目需求规格）
-     - `#/projects/:projectId/manual`（项目用户手册）
-     - `#/projects/:projectId/manual/docs/:docId`（项目用户手册指定章节）
-     - `#/projects/:projectId/settings`（项目成员与设置）
-     - `#/prd-library`、`#/prd-dictionary`、`#/sources`、`#/word-templates`、`#/git-settings`、`#/ai-settings`、`#/users`、`#/account`、`#/help`
-   - 刷新任意页面自动恢复原页面、项目、工作区页签与选中章节；监听 `hashchange` 支持浏览器前进/后退；若当前编辑器存在未保存内容，通过统一 `ConfirmDialog` 拦截确认，取消时回退 Hash 保持原页面不丢失。
-2. **UX-02 编辑器顶部 13 个平铺按钮收口为 4 组结构化入口（`Editor.tsx`, `style.css`）**
-   - 新增轻量化 `DropdownMenu`（点击展开、点击外部或 `Esc` 收起、键盘可达）将 `.heading-actions` 收口为：
-     1. `AI 写作 ▾`（AI 新增文章、AI 批量改写、AI 草稿、AI 设置）
-     2. `内容工具 ▾`（批量替换、外部链接、图片资源、正文高清图片开关）
-     3. `项目设置 ▾`（平台配置、Word 模板、保存为标准手册源）
-     4. `检查与导出`（唯一主按钮）+ `帮助` 图标按钮
-   - 1280px 及以上屏幕顶部单行无换行，视觉焦点清晰。
-3. **UX-03 整合交付版本与质量报告进「检查与导出」并移除原始 JSON（`DeliveryPanel.tsx`, `Exports.tsx`, `Editor.tsx`）**
-   - 移除编辑器正文上方的内联 `DeliveryPanel` 条；
-   - 在「检查与导出」弹窗（`Exports.tsx`）顶部增加 Tab 切换：**「交付配置与质量报告」** | **「生成与下载交付」**（合并原 7 步为 4 步同弹窗闭环）；
-   - `DeliveryPanel.tsx` 全面改用标准 `Button` / `Field` / `Badge` 替换原生无样式 HTML 控件；将 `JSON.stringify(report.summary)` 替换为直观的统计徽章（`阻断 N`、`警告 N`、`提示 N`）；保存交付信息后展示明确成功提示（`Toast` / 状态通知）。
+- **接口**：`DELETE /api/v1/prd/imports/{batch_id}`（`operationId: prdDeleteImportBatch`）
+- **权限**：仅维护者（`admin` / `editor`）可调用，`viewer` 返回 `403 FORBIDDEN`；受 `MF_ENABLE_PRD=1` 与 `MF_COMPAT_READONLY=0` 保护。
+- **运行中保护**：当 `batch.state in ('queued', 'running')` 时拒绝删除，返回 `409 PRD_IMPORT_BATCH_BUSY`（`批次正在排队或解析中，暂不可删除`）。
+- **事务内清理（已入库数据 100% 隔离）**：
+  1. 统计并记录 `discarded_pending_count`（`status='pending'` 候选数）与 `published_count`（`status='published'` 候选数）。
+  2. 查询 `prd_assets WHERE scope_kind='import' AND scope_id=batch_id`，收集待删磁盘路径（`storage_key`、`thumb_key`）及批次原件 `batch.storage_key`。
+  3. 事务内删除：
+     - `DELETE FROM prd_assets WHERE scope_kind='import' AND scope_id=?`
+     - `DELETE FROM prd_import_batches WHERE id=?`（依托现有外键：`prd_requirement_versions.source_batch_id` 自动 `ON DELETE SET NULL` 完整保留已入库需求与版本；`prd_import_candidates` / `prd_ai_generations` / `prd_import_publish_receipts` 自动 `ON DELETE CASCADE`）。
+  4. 写入审计日志 `prd.import.delete`。
+- **事务后磁盘清理**：
+  - 删除前再次确认无残留 `prd_assets` 记录引用对应 `storage_key` / `thumb_key`（由于入库时 `copy_assets_to_scope` 已深拷贝至 `scope_kind='standard'`，理论上 100% 独占，此校验作为二次防线）。
+  - 逐个安全删除文件；若 Windows 下遇到文件占用 `OSError`，不回滚数据库，返回 `cleanup_pending: true`。
+- **响应**：
+  ```json
+  {
+    "deleted": true,
+    "batch_id": "pib_xxx",
+    "discarded_pending_count": 3,
+    "preserved_published_count": 12,
+    "removed_files": 5,
+    "cleanup_pending": false
+  }
+  ```
+
+### 1.2 选配标准需求按需指定已发布版本（#16）
+
+- **列表查询扩展**：`GET /api/v1/prd/requirements`
+  - 每条需求摘要新增 `published_versions: Array<{ id: string; version_no: number; published_at: string | null }>`（按 `version_no DESC` 排序，一次批量 SQL 聚合，零 N+1）。
+  - 向后兼容：`latest_version_id`、`latest_version_no` 等原有字段完全不变。
+- **选配与创建接口扩展**（全部向后兼容，新增可选 `version_overrides?: Record<string, string>`，键为 `requirement_id`，值为目标 `version_id`）：
+  - `POST /api/v1/prd/projects/{project_id}/adopt/preview`
+  - `POST /api/v1/prd/projects/{project_id}/adopt/commit`
+  - `POST /api/v1/prd/projects`（`initial_version_overrides` / `version_overrides`）
+  - `POST /api/v1/projects/container`（`prd.version_overrides`）
+  - `POST /api/v1/projects/{project_id}/workspaces/prd`（`version_overrides`）
+- **服务端校验规则**：
+  - 未传 `version_overrides` 或某条需求未在映射中时，沿用 `req.latest_version_id`（默认最新已发布版本）。
+  - 若指定了 `version_id`，校验该版本存在、归属该 `requirement_id` 且 `status == 'published'`；否则返回 `400 INPUT_INVALID`（`指定的标准需求版本不存在或尚未发布`）。
+  - 选配落地时，使用该指定版本的标题、三节正文、图片资产（深拷贝至项目作用域）、待确认项与 `source_version_id` / `source_version_no`。若选配了非最新版，项目工作台既有的「有新版可升级」徽标与一键升级链路自动生效。
 
 ---
 
-## 二、测试与验收计划
+## 二、前端交互与组件设计（#10 ～ #16）
 
-1. **全量前端单测与新增专项单测**（`uxOptimization.test.tsx`）：
-   - 覆盖 `Modal` `Esc` 与 `closeDisabled`、`Field` 自动 `*` 与 `PasswordInput` 显隐、`ConfirmDialog` / `PromptDialog`（含 `/` 地址校验）与 `Toast`、侧边栏分组/图标/角色术语、`Projects` 单基线预选/错误隔离/状态筛选排序、Hash 路由刷新恢复与前进后退、编辑器 4 组下拉菜单、检查与导出双 Tab 无原始 JSON。
-   - 代码静态扫描确认 `manual-factory-codex/frontend/src/`（不含测试文件）**零 `window.confirm` / `window.prompt` 调用**。
-2. **独立 Codex QA 验收与全页面响应式/键盘走查**：
-   - 执行 `npm.cmd test` 与 `npm.cmd run build` 零错误通过；
-   - 核查 1280px / 1440px / 窄屏下布局无遮挡溢出及核心流程纯键盘可达性。
+### 2.1 全局左侧菜单栏收起/展开（#10）
+- **改造文件**：`frontend/src/App.tsx`、`frontend/src/style.css`
+- **交互**：
+  - 侧边栏底部/头部新增收起/展开图标按钮（`PanelLeftClose` / `PanelLeftOpen`），支持收起为 **60px 图标窄栏**（隐藏文字与分组标题，所有导航按钮带 `title` / `aria-label` Tooltip，保留图标与高亮态）。
+  - 偏好持久化至 `localStorage`（key: `mf_sidebar_collapsed`）。
+  - 进入文档编写工作台（`project-hub` 的 `manual` / `prd` 页签或 `material-editor`）时，若用户未手动锁定展开态，可自动收起以释放横向空间，返回列表页自动恢复；用户手动点击切换后优先尊重用户显式偏好。
+
+### 2.2 客户 Word 目录节点级折叠 & 就地新增需求条目（#11、#12）
+- **改造文件**：`frontend/src/prd/PrdWorkspace.tsx`、`frontend/src/prd/prd.css`
+- **节点折叠（#11）**：
+  - 维护 `collapsedTocIds: Set<string>`，预先计算每个节点是否有子节点（`hasChildren`）。
+  - 仅 `hasChildren === true` 的章节渲染 `<button aria-expanded={!collapsed}>`（展开 `▾`，收起 `▸`），点击时 `e.stopPropagation()` 仅切换折叠态，不触发右侧切换编辑节点；无子节点节点渲染等宽占位符保持缩进对齐。
+- **就地新增需求条目 & 行操作精简（#12）**：
+  - 点击章节行 `+` 打开「新增子节点」弹窗，顶部提供 **「自由章节 / 需求条目」** 分段切换：
+    - 选「自由章节」：沿用 `POST /prd/projects/{id}/toc`（传 `parent_id`）。
+    - 选「需求条目」：填写子功能名称、实现状态，调用 `POST /prd/projects/{id}/items`（传入 `parent_toc_id: currentSectionId`），创建成功后自动展开父章节并选中该新需求进入编辑。
+  - 目录行操作区将常驻文字按钮收敛为紧凑图标按钮（上移、下移、新增子节点、删除），默认低对比度/悬停或当前选中行清晰显露，释放横向宽度给章节标题（配 `title` 悬浮完整标题）。
+
+### 2.3 Word 导入与审核：产品线联动、原文章节大纲化与批次删除（#13、#14、#15）
+- **改造文件**：`frontend/src/prd/PrdImportReview.tsx`、`frontend/src/prd/types.ts`、`frontend/src/prd/prd.css`、`frontend/src/api.ts`
+- **产品线与批次联动（#13）**：
+  - 顶部「产品线」切换时，下方「当前批次」下拉列表按 `b.product_line_id === selectedLineId` 过滤，自动选中该产品线最新批次（若无批次则清空 `activeBatchId` 与详情，展示引导上传空态卡片）。
+  - 上传新 DOCX 后自动保留当前产品线并选中刚创建的批次。
+- **Word 原文章节预览大纲化与双向联动（#14）**：
+  - 顶部移除技术字段（`parser_version`、英文诊断码）；诊断列表收敛为默认折叠的提醒条（如 `1 条解析提示 · 展开`）。
+  - 左侧新增轻量关键字搜索框（过滤匹配标题/正文）。
+  - 按 `level`（1~6）渲染缩进与字号层级（去除显眼 `H5/H6` 前缀），默认仅展示标题 + 单行摘要，支持按节点展开/收起完整正文块。
+  - 比对 `candidates` 的 `source_locator` / `source_path`，已识别为候选需求的原文节点展示轻量「已提取」标记；点击该原文节点时反向高亮并滚动右侧候选列表到对应条目（与既有的右→左高亮形成双向联动）。
+- **批次安全删除（#15）**：
+  - 当前批次工具栏右侧新增「删除批次」按钮（`queued`/`running` 时禁用并提示原因）。
+  - 点击后通过 `useDialog().confirm(...)` 二次确认（若当前批次存在 `pending` 候选，明确提示「将丢弃 N 条未入库候选，已发布到标准需求库的 M 条不受影响」）。
+  - 确认后调用 `DELETE /prd/imports/{batch_id}`，弹出 `<Toast>` 成功提示并自动切换至该产品线下一条最新批次或空态。
+
+### 2.4 选配标准需求按需指定已发布版本（#16）
+- **改造文件**：`frontend/src/prd/PrdRequirementTreeSelect.tsx`、`frontend/src/prd/PrdWorkspace.tsx`、`frontend/src/Projects.tsx`、`frontend/src/prd/types.ts`、`frontend/src/prd/prd.css`
+- **组件扩展**：
+  - `PrdRequirementTreeSelect` 新增可选受控属性 `versionOverrides?: Record<string, string>` 与 `onVersionOverridesChange?: (next: Record<string, string>) => void`。
+  - 未勾选或仅有 1 个已发布版本时：右侧维持只读静态徽标（如 `v1`）。
+  - 已勾选且 `published_versions.length > 1` 时：右侧展示紧凑版本下拉框（`v3 (最新)` / `v2` / `v1`），选中非最新版时在旁展示柔和琥珀色「非最新」标记；取消勾选时自动清理对应 override。
+  - 在 `Projects.tsx`（新建项目容器）与 `PrdWorkspace.tsx`（跨产品线选配弹窗）透传 `versionOverrides` 至对应 API。
+
+---
+
+## 三、并行执行与独立验收策略
+
+1. **后端开发（Codex，独立 Worktree）**：实现 #15（`DELETE /prd/imports/{batch_id}` + 安全磁盘清理）与 #16（`published_versions` + `version_overrides` 全链路）+ OpenAPI 更新 + 后端单测。
+2. **前端开发（Antigravity，独立 Worktree）**：按契约并行实现 #10 ～ #16 全部 UI 与交互 + Vitest 单元测试 + 生产构建。
+3. **集成与独立 QA 验收（Codex QA，独立 Worktree）**：合并前后端提交至 `codex/prd-ai-split-complete`，由 Codex QA 执行前后端全量回归、静态检查与端到端联调验收。
