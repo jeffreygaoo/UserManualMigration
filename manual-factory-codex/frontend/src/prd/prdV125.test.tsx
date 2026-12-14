@@ -688,6 +688,49 @@ describe('V1.2.5 Frontend Enhancements (Backlog #10 ~ #16)', () => {
             expect(deleteBtnRunning.disabled).toBe(true);
             expect(deleteBtnRunning.title).toContain('暂不可删除');
         });
+
+        it('ignores stale batch detail response when switching to an empty product line (#13 race guard)', async () => {
+            let resolveDelayedDetail!: (b: PrdImportBatch) => void;
+            const delayedDetail = new Promise<PrdImportBatch>((resolve) => {
+                resolveDelayedDetail = resolve;
+            });
+
+            const { api } = makeMockApi({
+                get: (path) => {
+                    if (path === '/prd/imports') return [BATCH_AI_1];
+                    if (path === '/prd/import-rules') return [];
+                    if (path === '/prd/imports/b_ai_1') return delayedDetail;
+                    throw new Error(`Unexpected GET ${path}`);
+                },
+            });
+
+            await act(async () => {
+                root.render(
+                    <DialogProvider>
+                        <PrdImportReview api={api} productLines={LINES} selectedLine="ai" />
+                    </DialogProvider>,
+                );
+            });
+            await flush();
+
+            // Switch to empty product line 'empty_line' BEFORE b_ai_1 detail resolves
+            const lineSelect = container.querySelector('select[aria-label="目标产品线"]') as HTMLSelectElement;
+            await act(async () => {
+                setNativeValue(lineSelect, 'empty_line');
+            });
+            await flush();
+            expect(container.textContent).toContain('「智能体平台」暂无 DOCX 导入批次');
+
+            // Release delayed response for old 'ai' batch -> must NOT overwrite 'empty_line' empty state
+            await act(async () => {
+                resolveDelayedDetail(BATCH_AI_1);
+            });
+            await flush();
+            await flush();
+
+            expect(container.textContent).toContain('「智能体平台」暂无 DOCX 导入批次');
+            expect(container.querySelector('[data-testid="candidate-row-c1"]')).toBeNull();
+        });
     });
 
     describe('FE-4 (Backlog #16): Requirement published version override selection & API pass-through', () => {

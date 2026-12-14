@@ -26518,8 +26518,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object",
-                    "additionalProperties": true
+                    "$ref": "#/components/schemas/RequirementSummaryItem"
                   },
                   "title": "Response Prd Requirements Api V1 Prd Requirements Get"
                 }
@@ -38420,6 +38419,36 @@
         ],
         "title": "PublishProjectSource"
       },
+      "PublishedVersionSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "version_no": {
+            "type": "integer",
+            "title": "Version No"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "version_no"
+        ],
+        "title": "PublishedVersionSummary"
+      },
       "Remove": {
         "properties": {
           "op": {
@@ -38988,6 +39017,83 @@
           "module_name"
         ],
         "title": "RequirementSavePublish"
+      },
+      "RequirementSummaryItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "req_code": {
+            "type": "string",
+            "title": "Req Code"
+          },
+          "product_line_id": {
+            "type": "string",
+            "title": "Product Line Id"
+          },
+          "product_line_name": {
+            "type": "string",
+            "title": "Product Line Name"
+          },
+          "module_name": {
+            "type": "string",
+            "title": "Module Name"
+          },
+          "submodule_name": {
+            "type": "string",
+            "title": "Submodule Name"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "edit_status": {
+            "type": "string",
+            "title": "Edit Status"
+          },
+          "implementation_status": {
+            "type": "string",
+            "title": "Implementation Status"
+          },
+          "latest_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version Id"
+          },
+          "latest_version_no": {
+            "type": "integer",
+            "title": "Latest Version No"
+          },
+          "published_versions": {
+            "items": {
+              "$ref": "#/components/schemas/PublishedVersionSummary"
+            },
+            "type": "array",
+            "title": "Published Versions"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "req_code",
+          "product_line_id",
+          "product_line_name",
+          "module_name",
+          "submodule_name",
+          "title",
+          "edit_status",
+          "implementation_status",
+          "latest_version_no"
+        ],
+        "title": "RequirementSummaryItem"
       },
       "RequirementVersionDetail": {
         "properties": {

@@ -107,6 +107,28 @@ class ImportRuleTemplateItem(StrictModel):
     updated_at: str
 
 
+class PublishedVersionSummary(StrictModel):
+    id: str
+    version_no: int
+    published_at: str | None = None
+
+
+class RequirementSummaryItem(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    id: str
+    req_code: str
+    product_line_id: str
+    product_line_name: str
+    module_name: str
+    submodule_name: str
+    title: str
+    edit_status: str
+    implementation_status: str
+    latest_version_id: str | None = None
+    latest_version_no: int
+    published_versions: list[PublishedVersionSummary] = Field(default_factory=list)
+
+
 class DictionaryDeleteResponse(StrictModel):
     deleted: bool
     id: str
@@ -633,7 +655,7 @@ def mount(router: APIRouter, service, Actor) -> None:
     def prd_catalog_delete(node_id: CatId, actor: Actor) -> dict[str, Any]:
         return lib.delete_catalog_node(actor, node_id)
 
-    @router.get('/prd/requirements')
+    @router.get('/prd/requirements', response_model=list[RequirementSummaryItem])
     def prd_requirements(
         actor: Actor,
         product_line_id: str | None = None,

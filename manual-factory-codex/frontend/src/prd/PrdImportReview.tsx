@@ -178,6 +178,7 @@ export default function PrdImportReview({
     const outlineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
     const candRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
     const initializedBatchIdRef = useRef<string>('');
+    const detailReqSeqRef = useRef(0);
     const idempotencyKeyRef = useRef<{ sig: string; key: string } | null>(null);
 
     // Editable state for active candidate
@@ -221,12 +222,14 @@ export default function PrdImportReview({
     };
 
     const reloadDetail = async (bid: string): Promise<PrdImportBatch | null> => {
+        const reqSeq = ++detailReqSeqRef.current;
         if (!bid) {
             setBatch(null);
             return null;
         }
         try {
             const detail = await api.get<PrdImportBatch>(`/prd/imports/${bid}`);
+            if (reqSeq !== detailReqSeqRef.current) return null;
             setBatch(detail);
             const cands = detail.candidates || [];
             if (initializedBatchIdRef.current !== detail.id && !['queued', 'running'].includes(detail.state)) {
@@ -247,6 +250,7 @@ export default function PrdImportReview({
             }
             return detail;
         } catch (e) {
+            if (reqSeq !== detailReqSeqRef.current) return null;
             setError((e as Error).message);
             return null;
         }
@@ -277,6 +281,7 @@ export default function PrdImportReview({
     useEffect(() => {
         if (loading) return;
         if (!filteredBatches.length) {
+            detailReqSeqRef.current += 1;
             if (activeBatchId) setActiveBatchId('');
             setBatch(null);
             setActiveCandId('');
@@ -291,6 +296,7 @@ export default function PrdImportReview({
 
     useEffect(() => {
         if (!activeBatchId) {
+            detailReqSeqRef.current += 1;
             setBatch(null);
             setActiveCandId('');
             setDrawerOpen(false);
