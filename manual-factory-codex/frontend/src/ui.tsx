@@ -18,7 +18,20 @@ import { AlertCircle, Check, ChevronDown, Eye, EyeOff, FolderOpen, LoaderCircle,
 const FOCUSABLE_SELECTOR =
     'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-const modalStack: symbol[] = [];
+type ModalStackEntry = {
+    id: symbol;
+    getEl: () => HTMLElement | null;
+};
+
+const modalStack: ModalStackEntry[] = [];
+
+function getTopVisibleModalId(): symbol | null {
+    for (let i = modalStack.length - 1; i >= 0; i--) {
+        const el = modalStack[i].getEl();
+        if (el && !el.closest('[hidden]')) return modalStack[i].id;
+    }
+    return null;
+}
 
 export function Button({
     children,
@@ -111,7 +124,7 @@ export function Modal({
     useEffect(() => {
         if (!active) return;
         const id = Symbol('modal');
-        modalStack.push(id);
+        modalStack.push({ id, getEl: () => dialogRef.current });
 
         const previousFocus =
             document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -126,7 +139,7 @@ export function Modal({
         }
 
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (modalStack[modalStack.length - 1] !== id) return;
+            if (getTopVisibleModalId() !== id) return;
             const container = dialogRef.current;
             if (!container || container.closest('[hidden]')) return;
             if (e.key === 'Escape') {
@@ -166,7 +179,7 @@ export function Modal({
         document.addEventListener('keydown', handleKeyDown, true);
         return () => {
             document.removeEventListener('keydown', handleKeyDown, true);
-            const idx = modalStack.lastIndexOf(id);
+            const idx = modalStack.findIndex((entry) => entry.id === id);
             if (idx >= 0) modalStack.splice(idx, 1);
             if (previousFocus && document.contains(previousFocus)) {
                 previousFocus.focus();

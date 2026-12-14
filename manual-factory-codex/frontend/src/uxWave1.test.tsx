@@ -220,6 +220,45 @@ describe('V1.2.4 UX Wave 1 (UX-04 ~ UX-10)', () => {
             expect(wrapBackward.defaultPrevented).toBe(true);
             expect(document.activeElement).toBe(lastBtn);
         });
+
+        it('keeps Tab and Escape working on a visible modal even if a [hidden] modal mounts after it', async () => {
+            const onCloseVisible = vi.fn();
+            const onCloseHidden = vi.fn();
+            await act(async () => {
+                root.render(
+                    <div>
+                        <Modal title="可见弹窗" onClose={onCloseVisible}>
+                            <button type="button" data-testid="vis-last">
+                                确认
+                            </button>
+                        </Modal>
+                        <div hidden>
+                            <Modal title="仅由hidden隐藏的弹窗" onClose={onCloseHidden}>
+                                <button type="button">隐藏按钮</button>
+                            </Modal>
+                        </div>
+                    </div>,
+                );
+            });
+
+            const visDialog = container.querySelector('section[role="dialog"]') as HTMLElement;
+            const visClose = visDialog.querySelector('header button') as HTMLButtonElement;
+            const visLast = container.querySelector('[data-testid="vis-last"]') as HTMLButtonElement;
+            visLast.focus();
+
+            const tabEvt = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+            await act(async () => {
+                visLast.dispatchEvent(tabEvt);
+            });
+            expect(tabEvt.defaultPrevented).toBe(true);
+            expect(document.activeElement).toBe(visClose);
+
+            await act(async () => {
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            });
+            expect(onCloseVisible).toHaveBeenCalledTimes(1);
+            expect(onCloseHidden).not.toHaveBeenCalled();
+        });
     });
 
     describe('UX-10: Field required marker & PasswordInput', () => {
