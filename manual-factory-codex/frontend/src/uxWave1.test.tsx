@@ -158,6 +158,68 @@ describe('V1.2.4 UX Wave 1 (UX-04 ~ UX-10)', () => {
             expect(onCloseOuter).toHaveBeenCalledTimes(1);
             expect(document.activeElement).toBe(trigger);
         });
+
+        it('traps Tab focus when active and does not intercept Tab/Escape when hidden or inactive', async () => {
+            function Harness() {
+                const [shown, setShown] = useState(false);
+                return (
+                    <div>
+                        <input data-testid="bg-input" />
+                        <button type="button" data-testid="show-modal" onClick={() => setShown(true)}>
+                            打开隐藏保留弹窗
+                        </button>
+                        <div hidden={!shown}>
+                            <Modal title="外部链接管理" active={shown} onClose={() => setShown(false)}>
+                                <button type="button" data-testid="modal-first">
+                                    首按钮
+                                </button>
+                                <button type="button" data-testid="modal-last">
+                                    末按钮
+                                </button>
+                            </Modal>
+                        </div>
+                    </div>
+                );
+            }
+
+            await act(async () => {
+                root.render(<Harness />);
+            });
+
+            const bgInput = container.querySelector('[data-testid="bg-input"]') as HTMLInputElement;
+            bgInput.focus();
+            const bgTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+            await act(async () => {
+                bgInput.dispatchEvent(bgTab);
+            });
+            expect(bgTab.defaultPrevented).toBe(false);
+
+            await act(async () => {
+                (container.querySelector('[data-testid="show-modal"]') as HTMLButtonElement).click();
+            });
+            const closeBtn = container.querySelector('section[role="dialog"] header button') as HTMLButtonElement;
+            const lastBtn = container.querySelector('[data-testid="modal-last"]') as HTMLButtonElement;
+
+            lastBtn.focus();
+            const wrapForward = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+            await act(async () => {
+                lastBtn.dispatchEvent(wrapForward);
+            });
+            expect(wrapForward.defaultPrevented).toBe(true);
+            expect(document.activeElement).toBe(closeBtn);
+
+            const wrapBackward = new KeyboardEvent('keydown', {
+                key: 'Tab',
+                shiftKey: true,
+                bubbles: true,
+                cancelable: true,
+            });
+            await act(async () => {
+                closeBtn.dispatchEvent(wrapBackward);
+            });
+            expect(wrapBackward.defaultPrevented).toBe(true);
+            expect(document.activeElement).toBe(lastBtn);
+        });
     });
 
     describe('UX-10: Field required marker & PasswordInput', () => {

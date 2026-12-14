@@ -93,11 +93,13 @@ export function Modal({
     title,
     onClose,
     closeDisabled = false,
+    active = true,
     children,
 }: {
     title: string;
     onClose: () => void;
     closeDisabled?: boolean;
+    active?: boolean;
     children: ReactNode;
 }) {
     const dialogRef = useRef<HTMLElement | null>(null);
@@ -107,6 +109,7 @@ export function Modal({
     closeDisabledRef.current = closeDisabled;
 
     useEffect(() => {
+        if (!active) return;
         const id = Symbol('modal');
         modalStack.push(id);
 
@@ -114,7 +117,7 @@ export function Modal({
             document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
         const dialogEl = dialogRef.current;
-        if (dialogEl && !dialogEl.contains(document.activeElement)) {
+        if (dialogEl && !dialogEl.closest('[hidden]') && !dialogEl.contains(document.activeElement)) {
             const focusables = Array.from(dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
             const headerEl = dialogEl.querySelector('header');
             const bodyFocusable = focusables.find((el) => !headerEl || !headerEl.contains(el));
@@ -124,6 +127,8 @@ export function Modal({
 
         const handleKeyDown = (e: KeyboardEvent) => {
             if (modalStack[modalStack.length - 1] !== id) return;
+            const container = dialogRef.current;
+            if (!container || container.closest('[hidden]')) return;
             if (e.key === 'Escape') {
                 if (closeDisabledRef.current) return;
                 e.preventDefault();
@@ -132,8 +137,6 @@ export function Modal({
                 return;
             }
             if (e.key === 'Tab') {
-                const container = dialogRef.current;
-                if (!container) return;
                 const focusables = Array.from(
                     container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
                 );
@@ -144,16 +147,16 @@ export function Modal({
                 }
                 const first = focusables[0];
                 const last = focusables[focusables.length - 1];
-                const active = document.activeElement as HTMLElement | null;
-                if (!active || !container.contains(active)) {
+                const activeEl = document.activeElement as HTMLElement | null;
+                if (!activeEl || !container.contains(activeEl)) {
                     e.preventDefault();
                     (e.shiftKey ? last : first).focus();
                     return;
                 }
-                if (e.shiftKey && active === first) {
+                if (e.shiftKey && activeEl === first) {
                     e.preventDefault();
                     last.focus();
-                } else if (!e.shiftKey && active === last) {
+                } else if (!e.shiftKey && activeEl === last) {
                     e.preventDefault();
                     first.focus();
                 }
@@ -169,7 +172,7 @@ export function Modal({
                 previousFocus.focus();
             }
         };
-    }, []);
+    }, [active]);
 
     return (
         <div
