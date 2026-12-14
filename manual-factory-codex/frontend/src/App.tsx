@@ -140,7 +140,7 @@ export default function App() {
                             window.onbeforeunload = null;
                             applyRoute();
                         } else {
-                            window.history.replaceState(null, '', currentHashRef.current);
+                            window.history.pushState(null, '', currentHashRef.current);
                         }
                     });
                 return;

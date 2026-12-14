@@ -123,12 +123,41 @@ export function Modal({
         }
 
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key !== 'Escape') return;
             if (modalStack[modalStack.length - 1] !== id) return;
-            if (closeDisabledRef.current) return;
-            e.preventDefault();
-            e.stopPropagation();
-            onCloseRef.current();
+            if (e.key === 'Escape') {
+                if (closeDisabledRef.current) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onCloseRef.current();
+                return;
+            }
+            if (e.key === 'Tab') {
+                const container = dialogRef.current;
+                if (!container) return;
+                const focusables = Array.from(
+                    container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+                );
+                if (!focusables.length) {
+                    e.preventDefault();
+                    container.focus();
+                    return;
+                }
+                const first = focusables[0];
+                const last = focusables[focusables.length - 1];
+                const active = document.activeElement as HTMLElement | null;
+                if (!active || !container.contains(active)) {
+                    e.preventDefault();
+                    (e.shiftKey ? last : first).focus();
+                    return;
+                }
+                if (e.shiftKey && active === first) {
+                    e.preventDefault();
+                    last.focus();
+                } else if (!e.shiftKey && active === last) {
+                    e.preventDefault();
+                    first.focus();
+                }
+            }
         };
 
         document.addEventListener('keydown', handleKeyDown, true);
@@ -694,6 +723,12 @@ export function DropdownMenu({
             }
         };
 
+        const handleFocusIn = (e: FocusEvent) => {
+            if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+                setOpen(false);
+            }
+        };
+
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
@@ -703,6 +738,7 @@ export function DropdownMenu({
                 return;
             }
             if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+            if (!wrapRef.current?.contains(document.activeElement)) return;
             const enabled = getEnabledItems();
             if (!enabled.length) return;
             e.preventDefault();
@@ -719,9 +755,11 @@ export function DropdownMenu({
         };
 
         document.addEventListener('mousedown', handlePointerDown);
+        document.addEventListener('focusin', handleFocusIn);
         document.addEventListener('keydown', handleKeyDown, true);
         return () => {
             document.removeEventListener('mousedown', handlePointerDown);
+            document.removeEventListener('focusin', handleFocusIn);
             document.removeEventListener('keydown', handleKeyDown, true);
         };
     }, [open]);

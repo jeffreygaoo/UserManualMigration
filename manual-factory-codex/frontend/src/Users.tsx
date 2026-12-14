@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {Api} from './api';
-import {Button,Field,ErrorBox,Busy,Modal,Empty,Badge} from './ui';
+import {Button,Field,ErrorBox,Busy,Modal,Empty,Badge,Toast} from './ui';
 import HelpButton from './help/HelpButton';
 import './users.css';
 import {loadMemberProjects, type MemberProject} from './memberProjects';
@@ -38,7 +38,7 @@ export default function Users({api,actorId,onResetSelf,initialProjectId,material
    <button role="tab" aria-selected={tab==='users'} aria-controls="users-panel" id="users-tab" disabled={busy} onClick={()=>{setTab('users');setProject(null);setError('');setNotice('');}}>用户管理</button>
    <button role="tab" aria-selected={tab==='projects'} aria-controls="members-panel" id="members-tab" disabled={busy} onClick={()=>{setTab('projects');setProject(null);setError('');setNotice('');}}>项目成员</button>
   </div>
-  <ErrorBox error={dialog?'':error}/>{tab==='projects'&&projectWarning&&<p role="status">{projectWarning}</p>}{notice&&<p className="users-notice" role="status">{notice}</p>}
+  <ErrorBox error={dialog?'':error}/>{tab==='projects'&&projectWarning&&<Toast message={projectWarning} tone="info" onClose={()=>setProjectWarning('')}/>}{notice&&<Toast message={notice} tone="success" onClose={()=>setNotice('')}/>}
   {tab==='users'?<section role="tabpanel" id="users-panel" aria-labelledby="users-tab">
    <div className="users-toolbar"><Field label="搜索用户"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="输入用户名"/></Field><Button kind="primary" disabled={busy} onClick={()=>{setUsername('');setPassword('');setRole('editor');setError('');setDialog('create');}}>创建用户</Button></div>
    {loading?<Busy/>:!visibleUsers.length?<Empty title="没有匹配的用户">可以调整搜索条件或创建新用户。</Empty>:<div className="users-table-wrap"><table className="users-table"><thead><tr><th>用户名</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>{visibleUsers.map(u=><tr key={u.id}><td><b>{u.username}</b>{u.id===actorId&&<small>当前账户</small>}{u.protected&&<small>系统内置 · 受保护</small>}</td><td><select aria-label={'角色 '+u.username} value={u.role} disabled={busy||u.id===actorId||!!u.protected} onChange={e=>void run(()=>api.send(`/users/${u.id}`,'PUT',{expected_version:u.version,role:e.target.value,active:!!u.active}),'用户角色已更新。')}><option value="admin">{u.protected?'超级管理员':ROLE_LABELS.admin}</option><option value="editor">{ROLE_LABELS.editor}</option><option value="viewer">{ROLE_LABELS.viewer}</option></select></td><td><Badge tone={u.active?'green':'neutral'}>{u.active?'已启用':'已禁用'}</Badge></td><td>{new Date(u.created_at).toLocaleString('zh-CN')}</td><td><div className="users-actions"><Button aria-label={(u.active?'禁用':'启用')+' '+u.username} disabled={busy||u.id===actorId||!!u.protected} onClick={()=>void run(()=>api.send(`/users/${u.id}`,'PUT',{expected_version:u.version,role:u.role,active:!u.active}),'账户状态已更新。')}>{u.active?'禁用':'启用'}</Button><Button aria-label={'重置密码 '+u.username} disabled={busy||!!u.protected} onClick={()=>{setTarget(u);setPassword('');setError('');setDialog('reset');}}>重置密码</Button><Button aria-label={'删除用户 '+u.username} kind="danger-quiet" disabled={busy||u.id===actorId||!!u.protected} onClick={()=>void openDelete(u)}>删除</Button></div></td></tr>)}</tbody></table></div>}

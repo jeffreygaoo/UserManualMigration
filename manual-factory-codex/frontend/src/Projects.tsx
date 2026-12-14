@@ -3,7 +3,7 @@ import AdminOverview from './AdminOverview';
 import { Archive, ArrowRight, BookOpen, FileText, FolderKanban, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { Api } from './api';
 import type { Actor, Baseline, ProjectHubTab, UnifiedProjectOverview, UnifiedProjectSummary } from './types';
-import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, useDialog } from './ui';
+import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, Toast, useDialog } from './ui';
 import HelpButton from './help/HelpButton';
 import PrdRequirementTreeSelect from './prd/PrdRequirementTreeSelect';
 import type { PrdProductLine, PrdRequirementSummary } from './prd/types';
@@ -77,6 +77,7 @@ export default function Projects({
     const [items, setItems] = useState<UnifiedProjectSummary[]>([]);
     const [baselines, setBaselines] = useState<Baseline[]>([]);
     const [baselinesLoading, setBaselinesLoading] = useState(true);
+    const [baselineError, setBaselineError] = useState('');
     const [loading, setLoading] = useState(true);
     const [query, setQuery] = useState('');
     const [workspaceFilter, setWorkspaceFilter] = useState<WorkspaceFilter>('all');
@@ -124,8 +125,9 @@ export default function Projects({
             .get<Baseline[]>('/baselines')
             .then((b) => {
                 setBaselines(b);
+                setBaselineError('');
             })
-            .catch((e) => setError((e as Error).message))
+            .catch((e) => setBaselineError((e as Error).message))
             .finally(() => setBaselinesLoading(false));
 
         return Promise.all([projectsReq, baselinesReq]);
@@ -363,7 +365,7 @@ export default function Projects({
             </div>
 
             <ErrorBox error={error} onClose={() => setError('')} />
-            {notice && <p role="status">{notice}</p>}
+            {notice && <Toast message={notice} tone="success" onClose={() => setNotice('')} />}
             {actor.role === 'admin' && <AdminOverview api={api} />}
 
             <div className="overview-strip">
@@ -816,7 +818,13 @@ export default function Projects({
                             </p>
                         )}
 
-                        <ErrorBox error={modalError} onClose={() => setModalError('')} />
+                        <ErrorBox
+                            error={modalError || (enableManual ? baselineError : '')}
+                            onClose={() => {
+                                setModalError('');
+                                setBaselineError('');
+                            }}
+                        />
                         <div className="form-footer">
                             <Button type="button" onClick={closeCreateWizard} disabled={busy}>
                                 取消
