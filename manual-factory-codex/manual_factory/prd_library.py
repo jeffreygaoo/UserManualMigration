@@ -71,6 +71,29 @@ def _clean_str_list(values: Any, max_items: int = 100, max_len: int = 200) -> li
     return result
 
 
+def _merge_deduplicated_docs(docs: list[dict[str, Any]]) -> dict[str, Any]:
+    merged = merge_docs(docs)
+    unique = {}
+    explicit_none = set()
+    substantive = False
+    for block in merged['content']:
+        children = block.get('content') or []
+        if block.get('type') in ('paragraph', 'heading') and all(
+            child.get('type') == 'text' and isinstance(child.get('text'), str) for child in children
+        ):
+            value = ''.join(child['text'] for child in children).strip()
+            key = ('text', value)
+            if value in ('无', '无。'):
+                explicit_none.add(key)
+        else:
+            key = ('json', json.dumps(block, sort_keys=True, ensure_ascii=False))
+        unique.setdefault(key, block)
+        substantive |= has_substantive_content({'type': 'doc', 'content': [block]}) and key not in explicit_none
+    return {'type': 'doc', 'content': [
+        block for key, block in unique.items() if not substantive or key not in explicit_none
+    ]}
+
+
 class PrdLibrary:
     """Service layer for P1: product lines, standard requirements, DOCX import & assets."""
 
@@ -769,6 +792,50 @@ class PrdLibrary:
         return self.get_requirement(actor, req_id)
 
     # ---------- Async DOCX Import & Candidate Review ----------
+    def delete_requirement(self, actor, req_id: str) -> dict[str, Any]:
+        self.require_admin(actor)
+        with self.db.transaction() as con:
+            if not con.execute('SELECT 1 FROM prd_requirements WHERE id=?', (req_id,)).fetchone():
+                raise FactoryError('NOT_FOUND', '标准需求不存在')
+            count = con.execute(
+                'SELECT COUNT(DISTINCT project_id) FROM prd_project_items WHERE source_requirement_id=?', (req_id,),
+            ).fetchone()[0]
+            if count:
+                raise FactoryError(
+                    'PRD_REQUIREMENT_IN_USE',
+                    f'该标准需求已被 {count} 个项目引用，暂不支持物理删除，请改用归档',
+                )
+            body_columns = 'preconditions_json, description_json, constraints_json'
+            versions = con.execute(
+                f'SELECT {body_columns} FROM prd_requirement_versions WHERE requirement_id=?', (req_id,),
+            ).fetchall()
+            asset_ids = {aid for row in versions for doc in row for aid in extract_asset_ids(json.loads(doc))}
+            con.execute('DELETE FROM prd_requirements WHERE id=?', (req_id,))
+            if asset_ids:
+                remaining = con.execute(
+                    f'SELECT {body_columns} FROM prd_requirement_versions UNION ALL '
+                    f'SELECT {body_columns} FROM prd_import_candidates',
+                )
+                for row in remaining:
+                    for doc in row:
+                        asset_ids.difference_update(extract_asset_ids(json.loads(doc)))
+                    if not asset_ids:
+                        break
+            keys = set()
+            removed_assets = 0
+            for aid in asset_ids:
+                asset = con.execute(
+                    "DELETE FROM prd_assets WHERE id=? AND scope_kind='standard' RETURNING storage_key, thumb_key",
+                    (aid,),
+                ).fetchone()
+                if asset:
+                    removed_assets += 1
+                    keys.update(asset)
+            audit(con, actor.id, None, 'prd.requirement.delete', req_id)
+        _, cleanup_pending = self._cleanup_asset_files(keys)
+        return dict(deleted=True, id=req_id, removed_versions=len(versions),
+                    removed_assets=removed_assets, cleanup_pending=cleanup_pending)
+
     def upload_import_batch(self, actor, product_line_id: str, filename: str, data: bytes,
                             rule_template_id: str = DEFAULT_IMPORT_RULE_ID) -> dict[str, Any]:
         self.require_maintainer(actor)
@@ -1003,6 +1070,19 @@ class PrdLibrary:
             con.execute('DELETE FROM prd_import_batches WHERE id=?', (batch_id,))
             audit(con, actor.id, None, 'prd.import.delete', batch_id)
 
+        removed_files, cleanup_pending = self._cleanup_asset_files(keys)
+        return {
+            'deleted': True,
+            'batch_id': batch_id,
+            'discarded_pending_count': counts.get('pending', 0),
+            'preserved_published_count': counts.get('published', 0),
+            'removed_files': removed_files,
+            'cleanup_pending': cleanup_pending,
+        }
+
+    def _cleanup_asset_files(self, keys) -> tuple[int, bool]:
+        if not keys:
+            return 0, False
         removed_files = 0
         cleanup_pending = False
         storage = self.settings.storage.resolve()
@@ -1024,14 +1104,7 @@ class PrdLibrary:
                     continue
                 except (OSError, RuntimeError):
                     cleanup_pending = True
-        return {
-            'deleted': True,
-            'batch_id': batch_id,
-            'discarded_pending_count': counts.get('pending', 0),
-            'preserved_published_count': counts.get('published', 0),
-            'removed_files': removed_files,
-            'cleanup_pending': cleanup_pending,
-        }
+        return removed_files, cleanup_pending
 
     def download_import_original(self, actor, batch_id: str) -> tuple[bytes, str]:
         self.require_maintainer(actor)
@@ -1118,9 +1191,9 @@ class PrdLibrary:
             return self._public_candidate(con.execute('SELECT * FROM prd_import_candidates WHERE id=?', (new_id,)).fetchone())
 
     def merge_candidates(self, actor, batch_id: str, candidate_ids: list[str], merged_title: str | None = None) -> dict[str, Any]:
-        """Merge multiple pending candidates into the first candidate and mark the rest ignored."""
+        """Merge candidates into the first candidate and remove the absorbed rows."""
         self.require_maintainer(actor)
-        if not candidate_ids or len(candidate_ids) < 2:
+        if len(candidate_ids) < 2 or len(set(candidate_ids)) != len(candidate_ids):
             raise FactoryError('INPUT_INVALID', '合并至少需要选择 2 条候选需求')
         with self.db.transaction() as con:
             rows = [
@@ -1133,9 +1206,9 @@ class PrdLibrary:
                 raise FactoryError('PRD_CANDIDATE_PUBLISHED', '已发布的候选条目不可合并')
             primary = rows[0]
             title = _clean_text(merged_title or primary['title'], '合并标题', 200, required=True)
-            pre = merge_docs([json.loads(r['preconditions_json']) for r in rows])
+            pre = _merge_deduplicated_docs([json.loads(r['preconditions_json']) for r in rows])
             desc = merge_docs([json.loads(r['description_json']) for r in rows])
-            cons = merge_docs([json.loads(r['constraints_json']) for r in rows])
+            cons = _merge_deduplicated_docs([json.loads(r['constraints_json']) for r in rows])
             pend: list[str] = []
             for r in rows:
                 for p in json.loads(r['pending_items_json'] or '[]'):
@@ -1150,7 +1223,7 @@ class PrdLibrary:
                 (title, _encode(pre), _encode(desc), _encode(cons), _encode(pend), ts, primary['id']),
             )
             for secondary in rows[1:]:
-                con.execute("UPDATE prd_import_candidates SET status='ignored', updated_at=? WHERE id=?", (ts, secondary['id']))
+                con.execute('DELETE FROM prd_import_candidates WHERE id=?', (secondary['id'],))
             audit(con, actor.id, None, 'prd.import.candidate.merge', primary['id'])
             return self._public_candidate(con.execute('SELECT * FROM prd_import_candidates WHERE id=?', (primary['id'],)).fetchone())
 

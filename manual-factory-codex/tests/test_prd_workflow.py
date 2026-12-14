@@ -297,7 +297,7 @@ class PrdWorkflowTests(PrdWorkflowFixture):
         }, status=201)
         ws = self.req('GET', f'/prd/projects/{self.project_a}')
         rev_before_clean = ws['workspace']['draft_revision']
-        self.assertTrue(any(n['title'] == '需求说明' for n in ws['toc']))
+        self.assertFalse(any(n['title'] == '需求说明' for n in ws['toc']))
         check_pending = self.req('GET', f'/prd/projects/{self.project_a}/validation')
         self.assertTrue(any(i['code'] == 'PENDING_TEXT_IN_FORMAL' and i.get('section') == 'constraints' for i in check_pending['issues']))
 

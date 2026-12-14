@@ -557,9 +557,54 @@ class TocSectionCreate(StrictModel):
 class TocNodeUpdate(StrictModel):
     title: str | None = None
     enabled: bool | None = None
+    cascade: bool = False
     parent_id: str | None = None
     position: int | None = None
     free_content: Any = None
+
+
+class RequirementDeleteResponse(StrictModel):
+    deleted: Literal[True]
+    id: str
+    removed_versions: int
+    removed_assets: int
+    cleanup_pending: bool
+
+
+class ReplacementsPreviewRequest(StrictModel):
+    find: str = Field(min_length=1, max_length=200)
+    replace: str = Field(max_length=500)
+    case_sensitive: bool = False
+    item_ids: list[str] | None = None
+
+
+class ReplacementsApplyRequest(ReplacementsPreviewRequest):
+    expected_revision: int | None = None
+
+
+class ReplacementSample(StrictModel):
+    section: Literal['preconditions', 'description', 'constraints']
+    before: str
+    after: str
+
+
+class ReplacementMatch(StrictModel):
+    item_id: str
+    title: str
+    match_count: int
+    samples: list[ReplacementSample]
+
+
+class ReplacementsPreviewResponse(StrictModel):
+    total_matches: int
+    matched_items: list[ReplacementMatch]
+    draft_revision: int
+
+
+class ReplacementsApplyResponse(StrictModel):
+    replaced_items: int
+    total_replacements: int
+    draft_revision: int
 
 
 class ReviewSubmit(StrictModel):
@@ -680,6 +725,10 @@ def mount(router: APIRouter, service, Actor) -> None:
     @router.get('/prd/requirements/{req_id}')
     def prd_requirement_get(req_id: ReqId, actor: Actor) -> dict[str, Any]:
         return lib.get_requirement(actor, req_id)
+
+    @router.delete('/prd/requirements/{req_id}', operation_id='prdDeleteRequirement', response_model=RequirementDeleteResponse)
+    def prd_requirement_delete(req_id: ReqId, actor: Actor) -> dict[str, Any]:
+        return lib.delete_requirement(actor, req_id)
 
     @router.post('/prd/requirements/{req_id}/drafts', status_code=201)
     def prd_requirement_draft(req_id: ReqId, actor: Actor) -> dict[str, Any]:
@@ -866,6 +915,16 @@ def mount(router: APIRouter, service, Actor) -> None:
     @router.post('/prd/projects/{project_id}/items/{item_id}/upgrade')
     def prd_project_item_upgrade(project_id: ProjectId, item_id: ItemId, body: ProjectItemUpgrade, actor: Actor) -> dict[str, Any]:
         return prj.apply_upgrade_item(actor, project_id, item_id, body.expected_revision, body.field_strategies)
+
+    @router.post('/prd/projects/{project_id}/replacements/preview', operation_id='prdProjectReplacementsPreview',
+                 response_model=ReplacementsPreviewResponse)
+    def prd_project_replacements_preview(project_id: ProjectId, body: ReplacementsPreviewRequest, actor: Actor) -> dict[str, Any]:
+        return prj.preview_replacements(actor, project_id, body.model_dump())
+
+    @router.post('/prd/projects/{project_id}/replacements/apply', operation_id='prdProjectReplacementsApply',
+                 response_model=ReplacementsApplyResponse)
+    def prd_project_replacements_apply(project_id: ProjectId, body: ReplacementsApplyRequest, actor: Actor) -> dict[str, Any]:
+        return prj.apply_replacements(actor, project_id, body.model_dump())
 
     @router.post('/prd/projects/{project_id}/toc', status_code=201)
     def prd_project_toc_create(project_id: ProjectId, body: TocSectionCreate, actor: Actor) -> dict[str, Any]:

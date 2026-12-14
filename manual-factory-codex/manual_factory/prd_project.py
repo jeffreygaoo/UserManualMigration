@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from contextlib import contextmanager
 import zipfile
 from pathlib import Path
@@ -32,6 +33,7 @@ PRESET_TOC_SECTIONS = (
     ('non_functional', '非功能需求', True),
     ('appendix', '附录', True),
 )
+BODY_SECTIONS = ('preconditions', 'description', 'constraints')
 
 
 class PrdProjectService:
@@ -448,7 +450,7 @@ class PrdProjectService:
             toc_parent = target_parent
             if not parent_toc_id:
                 line = con.execute('SELECT name FROM prd_product_lines WHERE id=?', (req['product_line_id'],)).fetchone()
-                for label in (line['name'], ver['module_name'], ver['submodule_name'], '需求说明'):
+                for label in (line['name'], ver['module_name'], ver['submodule_name']):
                     if label:
                         toc_parent = self._adoption_section(con, project_id, toc_parent, label, ts)
             pos = self._next_toc_position(con, project_id, toc_parent)
@@ -620,6 +622,93 @@ class PrdProjectService:
             updated = self._public_item(con.execute('SELECT * FROM prd_project_items WHERE id=?', (item_id,)).fetchone())
         return {'item': updated, 'draft_revision': draft_rev}
 
+    def preview_replacements(self, actor, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._replace_project_text(actor, project_id, payload, apply=False)
+
+    def apply_replacements(self, actor, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._replace_project_text(actor, project_id, payload, apply=True)
+
+    def _replace_project_text(self, actor, project_id, payload, *, apply):
+        find, replacement = payload['find'], payload['replace']
+        if not 1 <= len(find) <= 200 or len(replacement) > 500:
+            raise FactoryError('INPUT_INVALID', '查找或替换文本长度无效')
+        flags = 0 if payload.get('case_sensitive') else re.IGNORECASE
+        pattern = re.compile(re.escape(find), flags)
+        selected = payload.get('item_ids')
+        selected = None if selected is None else set(selected)
+        matches = []
+        total = 0
+        connection = self.db.transaction() if apply else self.db.read(snapshot=True)
+        with connection as con:
+            self.lib.require_project_edit(con, actor, project_id)
+            workspace = con.execute(
+                'SELECT draft_revision FROM prd_projects WHERE project_id=?', (project_id,),
+            ).fetchone()
+            if workspace is None:
+                raise FactoryError('NOT_FOUND', 'PRD 工作台不存在')
+            revision = workspace['draft_revision']
+            expected = payload.get('expected_revision')
+            if apply and expected is not None and expected != revision:
+                raise FactoryError('REVISION_CONFLICT', '项目草稿已更新，请重新预览')
+            rows = con.execute('SELECT * FROM prd_project_items WHERE project_id=? ORDER BY id', (project_id,))
+            for row in rows.fetchall():
+                if selected is not None and row['id'] not in selected:
+                    continue
+                documents = {}
+                samples = []
+                count = 0
+                for section in BODY_SECTIONS:
+                    doc = json.loads(row[f'{section}_json'])
+                    section_count = self._replace_text_nodes(doc, pattern, replacement, section, samples)
+                    if section_count:
+                        documents[section] = doc
+                        count += section_count
+                if not count:
+                    continue
+                total += count
+                matches.append(dict(item_id=row['id'], title=row['title'], match_count=count, samples=samples))
+                if apply:
+                    customized = set(json.loads(row['customized_fields_json'] or '[]'))
+                    customized.update(documents)
+                    con.execute(
+                        """UPDATE prd_project_items SET preconditions_json=?, description_json=?,
+                           constraints_json=?, customized_fields_json=?, revision=revision+1, updated_at=?
+                           WHERE id=?""",
+                        (*(_encode(documents[s]) if s in documents else row[f'{s}_json'] for s in BODY_SECTIONS),
+                         _encode(sorted(customized)), now(), row['id']),
+                    )
+            if apply:
+                if matches:
+                    revision = self._bump_revision(con, project_id, actor.id)
+                    audit(con, actor.id, project_id, 'prd.project.replacements.apply', project_id)
+                return dict(replaced_items=len(matches), total_replacements=total, draft_revision=revision)
+        return dict(total_matches=total, matched_items=matches, draft_revision=revision)
+
+    @staticmethod
+    def _replace_text_nodes(node, pattern, replacement, section, samples):
+        count = 0
+        children = node.get('content')
+        if not isinstance(children, list):
+            return count
+        kept = []
+        for child in children:
+            if isinstance(child, dict) and child.get('type') == 'text' and isinstance(child.get('text'), str):
+                before = child['text']
+                after, hits = pattern.subn(lambda _: replacement, before)
+                if hits:
+                    count += hits
+                    if len(samples) < 5:
+                        samples.append(dict(section=section, before=before, after=after))
+                    if not after:
+                        continue
+                    child['text'] = after
+            elif isinstance(child, dict):
+                count += PrdProjectService._replace_text_nodes(child, pattern, replacement, section, samples)
+            kept.append(child)
+        if count:
+            node['content'] = kept
+        return count
+
     def apply_upgrade_item(
         self,
         actor,
@@ -764,10 +853,35 @@ class PrdProjectService:
                 'UPDATE prd_project_toc SET title=?, enabled=?, parent_id=?, position=?, free_content_json=?, updated_at=? WHERE id=?',
                 (title, enabled, parent_id, position, free_json, ts, node_id),
             )
+            if payload.get('cascade') and 'enabled' in payload:
+                con.execute(
+                    """WITH RECURSIVE descendants(id) AS (
+                           SELECT ? UNION SELECT t.id FROM prd_project_toc t
+                           JOIN descendants d ON t.parent_id=d.id WHERE t.project_id=?
+                       )
+                       UPDATE prd_project_toc SET enabled=?, updated_at=?
+                       WHERE id IN (SELECT id FROM descendants)""",
+                    (node_id, project_id, enabled, ts),
+                )
+                if enabled:
+                    con.execute(
+                        """WITH RECURSIVE ancestors(id) AS (
+                               SELECT ? UNION SELECT t.parent_id FROM prd_project_toc t
+                               JOIN ancestors a ON t.id=a.id WHERE t.project_id=?
+                           )
+                           UPDATE prd_project_toc SET enabled=1, updated_at=?
+                           WHERE project_id=? AND id IN (SELECT id FROM ancestors)""",
+                        (parent_id, project_id, ts, project_id),
+                    )
             rev = self._bump_revision(con, project_id, actor.id)
             audit(con, actor.id, project_id, 'prd.toc.update', node_id)
             node = self._public_toc(con.execute('SELECT * FROM prd_project_toc WHERE id=?', (node_id,)).fetchone())
-        return {'node': node, 'draft_revision': rev}
+            toc = [
+                self._public_toc(row) for row in con.execute(
+                    'SELECT * FROM prd_project_toc WHERE project_id=? ORDER BY position, id', (project_id,),
+                )
+            ]
+        return {'node': node, 'toc': toc, 'draft_revision': rev}
 
     def delete_toc_node(self, actor, project_id: str, node_id: str) -> dict[str, Any]:
         with self.db.transaction() as con:
