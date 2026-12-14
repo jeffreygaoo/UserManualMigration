@@ -22,7 +22,7 @@ import {
     X,
 } from 'lucide-react';
 import { Api, ApiError } from '../api';
-import { Badge, Button, Busy, Empty, ErrorBox, Field, Toast, useDialog } from '../ui';
+import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, Toast, useDialog } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdAiSplitModal from './PrdAiSplitModal';
 import PrdRichEditor from './PrdRichEditor';
@@ -136,7 +136,19 @@ export function findMatchingOutlineIndex(
     return byTitle ? byTitle.index : null;
 }
 
-type CandidateFilter = 'all' | 'pending' | 'published' | 'ignored' | 'duplicate';
+type CandidateFilter = 'all' | 'importable' | 'needs_action' | 'pending' | 'published' | 'ignored' | 'duplicate';
+
+function isCandidateDirectlyImportable(cand: PrdImportCandidate): boolean {
+    if (cand.status === 'published' || cand.status === 'ignored') return false;
+    const { readinessState } = resolveCandidateReadiness(cand);
+    return readinessState === 'ready' || readinessState === 'ready_with_pending';
+}
+
+function isCandidateNeedsAction(cand: PrdImportCandidate): boolean {
+    if (cand.status === 'published' || cand.status === 'ignored') return false;
+    const { readinessState } = resolveCandidateReadiness(cand);
+    return readinessState === 'conflict' || readinessState === 'blocked';
+}
 
 export default function PrdImportReview({
     api,
@@ -174,6 +186,9 @@ export default function PrdImportReview({
     const [diagExpanded, setDiagExpanded] = useState(false);
     const [outlineQuery, setOutlineQuery] = useState('');
     const [expandedOutlineIndexes, setExpandedOutlineIndexes] = useState<Set<number>>(() => new Set());
+    const [showMergeModal, setShowMergeModal] = useState(false);
+    const [mergeTitle, setMergeTitle] = useState('');
+    const [justMergedId, setJustMergedId] = useState('');
 
     const outlineRefs = useRef<Map<number, HTMLDivElement>>(new Map());
     const candRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -331,6 +346,8 @@ export default function PrdImportReview({
     const filteredCandidates = useMemo(() => {
         return allCandidates.filter((c) => {
             if (candFilter === 'all') return true;
+            if (candFilter === 'importable') return isCandidateDirectlyImportable(c);
+            if (candFilter === 'needs_action') return isCandidateNeedsAction(c);
             if (candFilter === 'pending') return c.status === 'pending';
             if (candFilter === 'published') return c.status === 'published';
             if (candFilter === 'ignored') return c.status === 'ignored';
@@ -338,6 +355,16 @@ export default function PrdImportReview({
             return true;
         });
     }, [allCandidates, candFilter]);
+
+    useEffect(() => {
+        if (!justMergedId) return;
+        const el = candRowRefs.current.get(justMergedId);
+        if (el && typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        const timer = window.setTimeout(() => setJustMergedId(''), 3000);
+        return () => window.clearTimeout(timer);
+    }, [justMergedId, allCandidates]);
 
     const activeCand: PrdImportCandidate | undefined = allCandidates.find((c) => c.id === activeCandId);
 
@@ -589,16 +616,35 @@ export default function PrdImportReview({
         }
     }
 
-    async function mergeSelected() {
+    const selectedCandidatesForMerge = useMemo(() => {
+        const idSet = new Set(selectedIds);
+        return allCandidates.filter((c) => idSet.has(c.id));
+    }, [allCandidates, selectedIds]);
+
+    function openMergeModal() {
         if (!batch || selectedIds.length < 2) return;
+        const primary = selectedCandidatesForMerge[0] || allCandidates.find((c) => c.id === selectedIds[0]);
+        setMergeTitle(primary?.title || '');
+        setShowMergeModal(true);
+    }
+
+    async function confirmMergeSelected() {
+        if (!batch || selectedIds.length < 2) return;
+        const trimmedTitle = mergeTitle.trim();
+        const removedCount = selectedIds.length - 1;
         setBusy(true);
         setError('');
         try {
-            const merged = await api.send<PrdImportCandidate>(`/prd/imports/${batch.id}/candidates/merge`, 'POST', { candidate_ids: selectedIds });
+            const payload: { candidate_ids: string[]; merged_title?: string } = { candidate_ids: selectedIds };
+            if (trimmedTitle) payload.merged_title = trimmedTitle;
+            const merged = await api.send<PrdImportCandidate>(`/prd/imports/${batch.id}/candidates/merge`, 'POST', payload);
+            setShowMergeModal(false);
             setSelectedIds([]);
-            setNotice(`已合并为「${merged.title}」。`);
+            setNotice(`已合并为「${merged.title}」（已移除 ${removedCount} 条碎片候选）。`);
             await reloadDetail(batch.id);
+            setCandFilter('all');
             setActiveCandId(merged.id);
+            setJustMergedId(merged.id);
         } catch (e) {
             setError((e as Error).message);
         } finally {
@@ -818,11 +864,11 @@ export default function PrdImportReview({
         }
     }
 
-    const pendingVisibleIds = filteredCandidates
-        .filter((c) => c.status === 'pending' && resolveCandidateReadiness(c).readinessState !== 'blocked')
+    const importableVisibleIds = filteredCandidates
+        .filter((c) => isCandidateDirectlyImportable(c))
         .map((c) => c.id);
-    const allPendingSelected =
-        pendingVisibleIds.length > 0 && pendingVisibleIds.every((id) => selectedIds.includes(id));
+    const allImportableSelected =
+        importableVisibleIds.length > 0 && importableVisibleIds.every((id) => selectedIds.includes(id));
 
     const publishSummary = useMemo(() => {
         const selectedSet = new Set(selectedIds);
@@ -859,12 +905,12 @@ export default function PrdImportReview({
         return list;
     }, [batch?.existing_requirements, activeCand?.matched_requirement]);
 
-    function toggleSelectAllPending() {
-        if (!pendingVisibleIds.length) return;
-        if (allPendingSelected) {
-            setSelectedIds((prev) => prev.filter((id) => !pendingVisibleIds.includes(id)));
+    function toggleSelectAllImportable() {
+        if (!importableVisibleIds.length) return;
+        if (allImportableSelected) {
+            setSelectedIds((prev) => prev.filter((id) => !importableVisibleIds.includes(id)));
         } else {
-            setSelectedIds((prev) => Array.from(new Set([...prev, ...pendingVisibleIds])));
+            setSelectedIds((prev) => Array.from(new Set([...prev, ...importableVisibleIds])));
         }
     }
 
@@ -878,6 +924,8 @@ export default function PrdImportReview({
 
     const filterCounts: Record<CandidateFilter, number> = {
         all: allCandidates.length,
+        importable: allCandidates.filter((c) => isCandidateDirectlyImportable(c)).length,
+        needs_action: allCandidates.filter((c) => isCandidateNeedsAction(c)).length,
         pending: allCandidates.filter((c) => c.status === 'pending').length,
         published: allCandidates.filter((c) => c.status === 'published').length,
         ignored: allCandidates.filter((c) => c.status === 'ignored').length,
@@ -888,7 +936,7 @@ export default function PrdImportReview({
         productLines.find((l) => l.id === lineForUpload)?.name || lineForUpload || '当前产品线';
 
     return (
-        <div>
+        <div className="prd-import-root">
             <div className="prd-card prd-import-toolbar-card" style={{ marginBottom: 16 }}>
                 <div className="prd-import-toolbar">
                     <div className="prd-import-toolbar-row" data-testid="prd-import-toolbar-upload">
@@ -1061,7 +1109,7 @@ export default function PrdImportReview({
                                 onChange={(e) => setOutlineQuery(e.target.value)}
                             />
                         </label>
-                        <div className="prd-import-outline-list">
+                        <div className="prd-import-outline-list prd-thin-scroll">
                             {!filteredOutline.length ? (
                                 <p className="muted" style={{ fontSize: 12, margin: '8px 0' }}>
                                     {outlineQuery.trim() ? '没有匹配搜索条件的原文章节。' : '暂无原文章节大纲。'}
@@ -1130,12 +1178,12 @@ export default function PrdImportReview({
                             <div className="prd-inline-actions">
                                 <Button
                                     type="button"
-                                    disabled={busy || !pendingVisibleIds.length}
-                                    onClick={toggleSelectAllPending}
+                                    disabled={busy || !importableVisibleIds.length}
+                                    onClick={toggleSelectAllImportable}
                                 >
-                                    <CheckSquare size={14} />{allPendingSelected ? '取消全选待发布' : '全选待发布'}
+                                    <CheckSquare size={14} />{allImportableSelected ? '取消全选可导入' : '全选可导入'}
                                 </Button>
-                                <Button disabled={busy || selectedIds.length < 2} onClick={() => void mergeSelected()}>
+                                <Button disabled={busy || selectedIds.length < 2} onClick={openMergeModal}>
                                     <GitMerge size={14} />合并所选 ({selectedIds.length})
                                 </Button>
                                 <span className="prd-import-summary-count" data-testid="prd-import-summary-count">
@@ -1156,6 +1204,8 @@ export default function PrdImportReview({
                             {(
                                 [
                                     ['all', '全部'],
+                                    ['importable', '可直接导入'],
+                                    ['needs_action', '需处理'],
                                     ['pending', '待审核'],
                                     ['published', '已发布'],
                                     ['ignored', '已忽略'],
@@ -1179,7 +1229,7 @@ export default function PrdImportReview({
                                 <p className="prd-import-parsing-hint">页面将自动轮询解析进度，完成后自动展示候选需求列表。</p>
                             </div>
                         ) : (
-                            <div className="prd-list prd-import-cand-list">
+                            <div className="prd-list prd-import-cand-list prd-thin-scroll">
                                 {!filteredCandidates.length ? (
                                     <p className="muted" style={{ fontSize: 12, margin: '8px 0' }}>当前筛选条件下没有候选需求。</p>
                                 ) : (
@@ -1197,10 +1247,11 @@ export default function PrdImportReview({
                                                     if (el) candRowRefs.current.set(c.id, el);
                                                     else candRowRefs.current.delete(c.id);
                                                 }}
-                                                className={`prd-row prd-import-cand-row ${c.id === activeCandId ? 'selected' : ''} ${issueMsg ? 'prd-row-issue' : ''}`}
+                                                className={`prd-row prd-import-cand-row ${c.id === activeCandId ? 'selected' : ''} ${issueMsg ? 'prd-row-issue' : ''} ${c.id === justMergedId ? 'prd-row-merged' : ''}`}
                                                 data-testid={`candidate-row-${c.id}`}
                                                 data-readiness={readiness.readinessState}
                                                 data-issue={issueMsg ? 'true' : 'false'}
+                                                data-merged={c.id === justMergedId ? 'true' : 'false'}
                                                 onClick={() => handleSelectRow(c)}
                                                 style={{ cursor: 'pointer' }}
                                             >
@@ -1570,6 +1621,56 @@ export default function PrdImportReview({
                         });
                     }}
                 />
+            )}
+
+            {showMergeModal && batch && (
+                <Modal
+                    title="确认合并所选候选"
+                    closeDisabled={busy}
+                    onClose={() => !busy && setShowMergeModal(false)}
+                >
+                    <form
+                        data-testid="prd-import-merge-modal"
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            void confirmMergeSelected();
+                        }}
+                    >
+                        <p className="muted" style={{ marginTop: 0, marginBottom: 12 }}>
+                            将把选中的 <b>{selectedIds.length}</b> 条候选合并为 1 条主候选；前提条件与约束会自动去重，其余 <b>{Math.max(0, selectedIds.length - 1)}</b> 条碎片候选将被物理移除。
+                        </p>
+                        <Field label="合并后的主标题">
+                            <input
+                                autoFocus
+                                required
+                                aria-label="合并后的主标题"
+                                value={mergeTitle}
+                                onChange={(e) => setMergeTitle(e.target.value)}
+                                disabled={busy}
+                                placeholder="输入合并后的主候选标题…"
+                            />
+                        </Field>
+                        {!!selectedCandidatesForMerge.length && (
+                            <div className="prd-merge-preview-list">
+                                <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>参与合并的候选条目：</div>
+                                <ul>
+                                    {selectedCandidatesForMerge.map((c, idx) => (
+                                        <li key={c.id}>
+                                            <span>{c.title}</span>
+                                            {idx === 0 ? <Badge tone="green">主候选</Badge> : <Badge tone="neutral">将被移除</Badge>}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+                        <div className="form-footer">
+                            <Button type="button" disabled={busy} onClick={() => setShowMergeModal(false)}>取消</Button>
+                            <Button type="submit" kind="primary" disabled={busy || !mergeTitle.trim()}>
+                                <GitMerge size={14} />确认合并
+                            </Button>
+                        </div>
+                    </form>
+                </Modal>
             )}
 
             {showAiComplete && batch && activeCand && activeCand.status !== 'published' && (

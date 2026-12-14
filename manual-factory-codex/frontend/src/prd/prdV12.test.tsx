@@ -608,7 +608,11 @@ describe('PRD V1.2.0 Frontend Enhancements (FE-1 ~ FE-5)', () => {
             });
             await flush();
 
-            // 1. Move first TOC node down -> calls POST /toc/reorder
+            // 1. Move first TOC node down via 「···」 more menu -> calls POST /toc/reorder
+            const moreBtn = container.querySelector('[data-testid="toc-more-toc_sec_1"]') as HTMLButtonElement;
+            await act(async () => {
+                moreBtn.click();
+            });
             const moveDownBtn = container.querySelector('button[aria-label="下移 1. 项目概述"]') as HTMLButtonElement;
             await act(async () => {
                 moveDownBtn.click();
@@ -933,13 +937,19 @@ describe('PRD V1.2.0 Frontend Enhancements (FE-1 ~ FE-5)', () => {
             // Candidate 1 active -> outline 0 highlighted
             expect(container.querySelector('[data-testid="outline-item-0"]')?.getAttribute('data-active')).toBe('true');
 
-            // Select all pending button selects c1 and c2 (not published c3)
-            const selectAllPendingBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('全选待发布'))!;
+            // Select all importable button toggles only directly importable c1 (excludes conflict c2 & published c3)
+            const selectAllImportableBtn = () =>
+                Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('全选可导入'))!;
+            expect(selectAllImportableBtn().textContent).toContain('取消全选可导入');
             await act(async () => {
-                selectAllPendingBtn.click();
+                selectAllImportableBtn().click();
+            });
+            expect(container.textContent).toContain('新建 0 · 更新 0 · 跳过 2');
+            await act(async () => {
+                selectAllImportableBtn().click();
             });
             expect(container.textContent).toContain('确认导入并发布');
-            expect(container.textContent).toContain('新建 2 · 更新 0 · 跳过 0');
+            expect(container.textContent).toContain('新建 1 · 更新 0 · 跳过 1');
 
             // Filter to 疑似重复 -> only c2 remains in candidate list
             const dupFilter = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('疑似重复'))!;

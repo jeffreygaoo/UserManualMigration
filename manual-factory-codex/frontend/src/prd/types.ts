@@ -525,3 +525,36 @@ export const AI_SECTION_LABELS: Record<PrdAiSectionKey, string> = {
     description: '需求说明',
     constraints: '约束及异常管理',
 };
+
+export type PrdDeleteRequirementResult = {
+    deleted: boolean;
+    id: string;
+    removed_versions: number;
+    removed_assets: number;
+    cleanup_pending: boolean;
+};
+
+export type PrdReplacementSample = {
+    section: string;
+    before: string;
+    after: string;
+};
+
+export type PrdReplacementMatchedItem = {
+    item_id: string;
+    title: string;
+    match_count: number;
+    samples: PrdReplacementSample[];
+};
+
+export type PrdReplacementPreviewResponse = {
+    total_matches: number;
+    matched_items: PrdReplacementMatchedItem[];
+    draft_revision: number;
+};
+
+export type PrdReplacementApplyResponse = {
+    replaced_items: number;
+    total_replacements: number;
+    draft_revision: number;
+};
