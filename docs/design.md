@@ -1,92 +1,66 @@
-# V1.2.3 需求规格导入与标准库编辑流程简化方案
+# V1.2.4 全站 UI / UX 交互优化方案（UX-01 ~ UX-10）
 
-> 需求来源：[V1_1_0_PRD_WORKFLOW_SIMPLIFICATION.md](file:///D:/Codex/UserManual/manual-factory-codex/docs/V1_1_0_PRD_WORKFLOW_SIMPLIFICATION.md)  
-> 基线分支：`codex/prd-ai-split-complete`（`2261268`）  
-> 目标：将 Word 导入收敛为「上传 Word → 核对候选列表并确认导入」，将标准需求维护收敛为「编辑 → 保存并发布新版」，全面向后兼容既有接口与数据。  
+> 需求来源：[UX_OPTIMIZATION_TODO.md](file:///D:/Codex/UserManual/docs/UX_OPTIMIZATION_TODO.md)  
+> 影响范围：纯前端 UI/UX 改造（`manual-factory-codex/frontend/src/`），**不涉及后端 API 或数据库 Schema 变更**  
+> 基线分支：`codex/prd-ai-split-complete`（`4ae612e`）  
 > 状态：待确认（阶段一方案设计）
 
 ---
 
-## 一、核心流程改造设计
+## 一、总体架构与分波次实施策略
 
-### 1.1 Word 导入与发布收敛（导入审核页）
+为避免多文件并发冲突并保证现有 183 条前端单测平滑演进，按依赖关系分为**两个前端开发波次**（均在独立 Worktree 开发并由独立 Codex QA Agent 验收）：
 
-#### 五类候选状态判定（后端统一计算 `import_readiness`）
-后端在 `GET /api/v1/prd/imports/{batch_id}` 为每条候选补充结构化字段：
-- `readiness_state`: `'ready' | 'ready_with_pending' | 'conflict' | 'blocked' | 'published'`
-- `default_selected`: `boolean`
-- `blocking_reasons`: `string[]`（仅 `blocked` 时非空，例如「关键正文（需求说明）缺失，请补齐后再发布」）
-- `published_req_code`: `string | null`、`published_version_no`: `int | null`（已发布条目展示用）
+### 第一波：全局基础组件、导航与项目列表（UX-04, UX-05, UX-07, UX-08, UX-09, UX-10, UX-06 基础层）
+1. **UX-04 `Modal` 键盘与焦点管理（`ui.tsx`）**
+   - 监听 `keydown` `Escape` 关闭弹窗（仅当 `!closeDisabled` 时生效，支持嵌套弹窗仅关闭最顶层）。
+   - 打开时保存触发元素并自动将焦点移入弹窗容器/首个可聚焦控件，关闭时恢复焦点至原触发元素。
+2. **UX-06 统一 `ConfirmDialog`、`PromptDialog` 与 `Toast` 通知体系（`ui.tsx`, `style.css`）**
+   - 封装命令式/声明式统一对话框上下文 `DialogProvider`（提供 `confirm(options) => Promise<boolean>`、`prompt(options) => Promise<string | null>`，支持自定义校验函数如 `validate`）与 `ToastProvider`（提供 `toast(message, tone?)`，支持自动消失、手动关闭及 `role="status"` 无障碍兼容）。
+   - 同时保留导出 `ConfirmDialog` / `PromptDialog` / `Toast` 组件供独立单元测试使用。
+   - **全站替换所有 `window.confirm` 与 `window.prompt`**（覆盖 `App.tsx`、`Editor.tsx`、`Projects.tsx`、`ProjectHub.tsx`、`BatchReplace.tsx`、`RichEditor.tsx`、`TableToolbar.tsx`、`MaterialProjects.tsx`、`MaterialProjectSources.tsx`、`MaterialWorkspace.tsx`、`PrdDictionary.tsx`、`PrdImportReview.tsx`、`PrdLibrary.tsx`、`PrdWorkspace.tsx`），实现全站零 `window.confirm` / `window.prompt` 调用；特别是「修改文章地址」改用带 `/` 开头实时校验的 `PromptDialog`。
+3. **UX-07 侧边栏分组与图标语义化（`App.tsx`, `style.css`）**
+   - 侧边栏分为 **「内容工作台」**（项目管理、标准需求库、标准手册源、Word 模板、素材相关）与 **「系统与账户」**（字典管理、Git 服务配置、AI 服务管理、用户管理、账户设置、使用帮助）两组。
+   - 图标独立语义化：Git 服务配置 → `GitBranch`、AI 服务管理 → `Sparkles`、用户管理 → `Users`、账户设置 → `UserCog`（不再共用 `ShieldCheck`）。
+4. **UX-09 全站角色术语统一（新增 `roles.ts`，更新 `App.tsx`, `Users.tsx`）**
+   - 抽离共享常量 `ROLE_LABELS = { admin: '管理员', editor: '内容编辑', viewer: '只读用户' }`，侧边栏左下角与用户管理页完全一致。
+5. **UX-10 表单必填标识与密码显隐切换（`ui.tsx`, `Account.tsx`, `App.tsx`）**
+   - `Field` 自动检测子控件 `required` 属性并渲染红色 `*` 必填标识（`aria-hidden="true"`）；
+   - `Account.tsx` 新密码框补充 `hint="10～256 个字符"`；
+   - 新增可复用 `PasswordInput`（带 `Eye` / `EyeOff` 显隐切换按钮），应用于登录页与账户改密页。
+6. **UX-05 & UX-08 项目列表与新建弹窗体验升级（`Projects.tsx`）**
+   - 仅有 1 个可用标准基线时自动预选；基线清单加载中展示 `<Busy />`；关闭弹窗彻底重置表单与排除项；弹窗内错误状态（`modalError`）与列表页错误状态彻底隔离；
+   - 列表工具栏新增状态筛选分段器（`全部 / 进行中 / 已归档`）及排序切换（按最近更新时间降序 / 升序 / 项目名称）。
 
-判定规则：
-| 候选情况 | `readiness_state` | `default_selected` | 处理行为 |
-| --- | --- | --- | --- |
-| 解析正常且无冲突 | `ready` | `true` | 批量入库并发布首版 |
-| 结构完整，部分内容待确认（有 `pending_items` / 正文待确认标记 / `implementation_status='pending_confirmation'`） | `ready_with_pending` | `true` | 带「待确认」标记发布，供项目选用（项目正式版继续阻断直至解决） |
-| 检测到重名冲突（存在 `matched_requirement` 且未显式确认 `target_req_id`） | `conflict` | `false` | 抽屉中展示现有条目与当前版本，默认推荐「更新为新版本」（确认目标后变为可勾选），也可改名后新建 |
-| 关键正文解析失败或缺失（`description` 无实质文本/表格/图片） | `blocked` | `false` | 列表与抽屉展示阻断原因及原文位置，补齐保存后才可勾选发布 |
-| 已从本批次发布（`status='published'`） | `published` | `false` | 禁用勾选，显示对应标准条目编号与版本，防止重复发布 |
-
-#### 交互与主操作收敛
-- 主页面保持全高候选列表 + 右侧宽抽屉（复用 V1.2.2 抽屉架构），在抽屉内增加**原文对照区块**（展示该候选对应原文章节路径与大纲正文摘要），关闭抽屉后保留列表勾选状态与滚动位置。
-- 顶部主按钮统一为 **「确认导入并发布」**，按钮旁实时显示 **「新建 X · 更新 Y · 跳过 Z」**。
-- **移除**「存为标准草稿」按钮与「审核状态（`pending`/`ignored`）下拉框」；未勾选仅表示本次跳过，候选保留在批次中可继续处理。
-- **入库去向（更新已有需求选择器）仅在检测到重名冲突或已绑定 `target_req_id` 时在抽屉中展示**。
-
-#### 提交强校验、并发目标变更检测与幂等防重
-- 扩展 `POST /api/v1/prd/imports/{batch_id}/publish`（100% 兼容原有入参）：
-  - 新增可选 `idempotency_key: str | None`（64 字符内）：写入轻量表 `prd_import_publish_receipts`，重复点击或网络重试同一次提交直接返回原成功结果，**绝不重复创建标准条目或新版本**。
-  - 新增可选 `expected_targets: dict[str, { target_req_id, expected_version_no }]`：
-    - 校验期间若关键正文缺失 → 返回 `422 PRD_IMPORT_VALIDATION_FAILED`，在 `error.details.issues` 返回精确 `candidate_id` 与原因；
-    - 若未确认 `target_req_id` 但存在重名冲突 → 返回 `409 PRD_IMPORT_CONFLICT`，返回受影响的 `candidate_id` 与冲突目标条目；
-    - 若指定了 `target_req_id` 且目标标准需求的 `latest_version_no` 与 `expected_version_no` 不一致 → 返回 `409 PRD_IMPORT_TARGET_CHANGED`，返回受影响的 `candidate_id`、期望版本与当前最新版本；
-    - 前端收到上述 409/422 后，**保留用户当前勾选**，高亮并定位到首个受影响条目供重新确认。
-
----
-
-### 1.2 标准需求库编辑收敛（「编辑 → 保存并发布新版」）
-
-#### 后端原子接口（保留旧接口向后兼容）
-1. **`POST /api/v1/prd/requirements/{req_id}/save-and-publish`**：
-   - 入参：`expected_latest_version_no: int`、可选 `draft_version_id: str | None` + 全量需求字段（`title`, `module_name`, `submodule_name`, `preconditions`, `description`, `constraints`, `applicable_versions`, `dependencies`, `pending_items`, `implementation_status`）。
-   - 单事务执行：
-     - 校验 `req.latest_version_no == expected_latest_version_no`，若已被他人发布新版则返回 `409 PRD_VERSION_CONFLICT`（带 `latest_version_no`、`latest_version_id`、`published_by`、`published_at`），不覆盖数据；
-     - 若存在暂存草稿（`status='draft'`）则就地更新并发布为新不可变版本（版本号调整为 `latest_version_no + 1`），否则直接新建并发布 `v(latest_version_no + 1)`；
-     - 更新 `prd_requirements` 指向新版本，旧已发布版本严格保持只读，旧项目仍引用采用时固定的版本。
-2. **`PUT /api/v1/prd/requirements/{req_id}/draft`**（暂存草稿）：
-   - 入参同上（含 `expected_latest_version_no`）。
-   - 若已有草稿则更新之，否则基于当前发布版新建一条 `status='draft'` 暂存草稿；用于中途退出后下次点「编辑」自动恢复继续编辑。
-
-#### 前端 `PrdLibrary.tsx` 交互改造
-- 打开已发布条目默认只读浏览，顶部提供单一入口 **「编辑」**（若有未发布暂存草稿则显示「有暂存草稿」徽标，点击「编辑」自动载入该草稿继续编辑，否则以当前发布版作为初始表单）。
-- 编辑态操作栏：
-  - 主按钮：**「保存并发布新版（v{latest_version_no + 1}）」**，一次点击完成保存与发布，成功后切换展示新发布版本；
-  - 次按钮：**「暂存草稿」**，保存草稿不发布，退出后下次点「编辑」可继续；
-  - 遇到 `409 PRD_VERSION_CONFLICT` 时，**保留当前表单全部输入**，展示明确版本冲突提示条，允许用户查看最新已发布版本后再决定如何发布。
-- 已发布历史版本保持只读；编辑态继续支持「AI 补写」。
+### 第二波：轻量 URL 路由、编辑器顶部收口与「检查与导出」闭环（UX-01, UX-02, UX-03）
+1. **UX-01 轻量 Hash URL 路由同步（新增 `router.ts`，更新 `App.tsx`, `ProjectHub.tsx`, `Editor.tsx`）**
+   - 设计简洁无第三方依赖的 Hash 路由协议：
+     - `#/projects`（项目管理）
+     - `#/projects/:projectId/prd`（项目需求规格）
+     - `#/projects/:projectId/manual`（项目用户手册）
+     - `#/projects/:projectId/manual/docs/:docId`（项目用户手册指定章节）
+     - `#/projects/:projectId/settings`（项目成员与设置）
+     - `#/prd-library`、`#/prd-dictionary`、`#/sources`、`#/word-templates`、`#/git-settings`、`#/ai-settings`、`#/users`、`#/account`、`#/help`
+   - 刷新任意页面自动恢复原页面、项目、工作区页签与选中章节；监听 `hashchange` 支持浏览器前进/后退；若当前编辑器存在未保存内容，通过统一 `ConfirmDialog` 拦截确认，取消时回退 Hash 保持原页面不丢失。
+2. **UX-02 编辑器顶部 13 个平铺按钮收口为 4 组结构化入口（`Editor.tsx`, `style.css`）**
+   - 新增轻量化 `DropdownMenu`（点击展开、点击外部或 `Esc` 收起、键盘可达）将 `.heading-actions` 收口为：
+     1. `AI 写作 ▾`（AI 新增文章、AI 批量改写、AI 草稿、AI 设置）
+     2. `内容工具 ▾`（批量替换、外部链接、图片资源、正文高清图片开关）
+     3. `项目设置 ▾`（平台配置、Word 模板、保存为标准手册源）
+     4. `检查与导出`（唯一主按钮）+ `帮助` 图标按钮
+   - 1280px 及以上屏幕顶部单行无换行，视觉焦点清晰。
+3. **UX-03 整合交付版本与质量报告进「检查与导出」并移除原始 JSON（`DeliveryPanel.tsx`, `Exports.tsx`, `Editor.tsx`）**
+   - 移除编辑器正文上方的内联 `DeliveryPanel` 条；
+   - 在「检查与导出」弹窗（`Exports.tsx`）顶部增加 Tab 切换：**「交付配置与质量报告」** | **「生成与下载交付」**（合并原 7 步为 4 步同弹窗闭环）；
+   - `DeliveryPanel.tsx` 全面改用标准 `Button` / `Field` / `Badge` 替换原生无样式 HTML 控件；将 `JSON.stringify(report.summary)` 替换为直观的统计徽章（`阻断 N`、`警告 N`、`提示 N`）；保存交付信息后展示明确成功提示（`Toast` / 状态通知）。
 
 ---
 
-### 1.3 数据库增量迁移（Schema 6 → 7）
-- 新增 `prd_import_publish_receipts` 表：
-  ```sql
-  CREATE TABLE IF NOT EXISTS prd_import_publish_receipts(
-      idempotency_key TEXT PRIMARY KEY,
-      batch_id TEXT NOT NULL REFERENCES prd_import_batches(id) ON DELETE CASCADE,
-      actor_id TEXT NOT NULL,
-      response_json TEXT NOT NULL,
-      created_at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS prd_publish_receipts_batch ON prd_import_publish_receipts(batch_id, created_at);
-  ```
-- 首次从 `< 7` 升级至 Schema 7 时自动生成 `before-prd-workflow-schema-<uuid>.sqlite3` 热备，不修改任何旧表。
-- 更新 `database.py`（`SCHEMA_VERSION = 7`）、`deployment.py` 及 [PROJECT_DECOUPLE_UPGRADE_GUIDE.md](file:///C:/Users/leinao/.t3/worktrees/UserManual/codex-prd-ai-split-comp-526a740f753eeea2/manual-factory-codex/docs/PROJECT_DECOUPLE_UPGRADE_GUIDE.md) 变更记录。
+## 二、测试与验收计划
 
----
-
-### 1.4 待确认事项与项目交付回归核验
-- 确认带待确认事项或 `implementation_status='pending_confirmation'` 的标准需求发布后：
-  - 在标准需求库与项目三态树选配中清晰可见；
-  - 可纳入项目并生成草稿 Word；
-  - 正式 Word 交付校验准确阻断并定位到具体条目；
-  - 解决待确认事项后可顺利正式交付，历史文件 SHA-256 保持不变。
+1. **全量前端单测与新增专项单测**（`uxOptimization.test.tsx`）：
+   - 覆盖 `Modal` `Esc` 与 `closeDisabled`、`Field` 自动 `*` 与 `PasswordInput` 显隐、`ConfirmDialog` / `PromptDialog`（含 `/` 地址校验）与 `Toast`、侧边栏分组/图标/角色术语、`Projects` 单基线预选/错误隔离/状态筛选排序、Hash 路由刷新恢复与前进后退、编辑器 4 组下拉菜单、检查与导出双 Tab 无原始 JSON。
+   - 代码静态扫描确认 `manual-factory-codex/frontend/src/`（不含测试文件）**零 `window.confirm` / `window.prompt` 调用**。
+2. **独立 Codex QA 验收与全页面响应式/键盘走查**：
+   - 执行 `npm.cmd test` 与 `npm.cmd run build` 零错误通过；
+   - 核查 1280px / 1440px / 窄屏下布局无遮挡溢出及核心流程纯键盘可达性。
