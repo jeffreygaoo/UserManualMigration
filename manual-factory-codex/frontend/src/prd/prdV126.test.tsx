@@ -488,6 +488,124 @@ describe('V1.2.6 Frontend Enhancements (Backlog #17 ~ #28)', () => {
             expect(container.querySelector('[data-testid="prd-batch-replace-modal"]')).toBeNull();
             expect(container.textContent).toContain('已完成批量替换：更新 1 条需求，共替换 2 处');
         });
+
+        it('guards unsaved active item edits during batch replacement (#28 P1 fix)', async () => {
+            const { ws, itemDetails } = buildWorkspaceFixture();
+            const { api, sendSpy } = makeMockApi({
+                get: (path) => {
+                    if (path === '/prd/projects/prj_126') return ws;
+                    if (path === '/prd/projects/prj_126/items/item_1') {
+                        return { ...itemDetails.item_1, pinned_standard: null, latest_standard: null, diff_vs_pinned: {}, upgrade_diff: null };
+                    }
+                    throw new Error(`Unexpected GET ${path}`);
+                },
+                send: (path, method) => {
+                    if (path === '/prd/projects/prj_126/replacements/preview' && method === 'POST') {
+                        return {
+                            total_matches: 3,
+                            draft_revision: 5,
+                            matched_items: [
+                                {
+                                    item_id: 'item_1',
+                                    title: 'GPU 算力池调度',
+                                    match_count: 2,
+                                    samples: [{ section: 'description', before: '旧平台支持', after: '新平台支持' }],
+                                },
+                                {
+                                    item_id: 'item_2',
+                                    title: '镜像仓库同步',
+                                    match_count: 1,
+                                    samples: [{ section: 'preconditions', before: '旧平台就绪', after: '新平台就绪' }],
+                                },
+                            ],
+                        };
+                    }
+                    if (path === '/prd/projects/prj_126/replacements/apply' && method === 'POST') {
+                        return { replaced_items: 1, total_replacements: 1, draft_revision: 6 };
+                    }
+                    throw new Error(`Unexpected ${method} ${path}`);
+                },
+            });
+
+            await act(async () => {
+                root.render(
+                    <DialogProvider>
+                        <PrdWorkspace api={api} projectId="prj_126" onBack={vi.fn()} />
+                    </DialogProvider>,
+                );
+            });
+            await flush();
+
+            // Select item_1 and modify its title without saving
+            const req1Row = container.querySelector('[data-testid="toc-node-toc_req_1"]') as HTMLElement;
+            await act(async () => {
+                req1Row.click();
+            });
+            await flush();
+            const titleInput = container.querySelector('input[aria-label="子功能名称"]') as HTMLInputElement;
+            await act(async () => {
+                setNativeValue(titleInput, '未保存新标题');
+            });
+            expect(titleInput.value).toBe('未保存新标题');
+
+            // Open batch replace and preview
+            const openBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('批量替换'),
+            ) as HTMLButtonElement;
+            await act(async () => {
+                openBtn.click();
+            });
+            const findInput = container.querySelector('input[aria-label="查找内容"]') as HTMLInputElement;
+            await act(async () => {
+                setNativeValue(findInput, '旧平台');
+            });
+            const previewBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('预览替换'),
+            ) as HTMLButtonElement;
+            await act(async () => {
+                previewBtn.click();
+            });
+            await flush();
+
+            // Attempt apply while active item_1 is checked -> confirm dialog appears; cancel preserves unsaved title
+            const applyBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('应用替换'),
+            ) as HTMLButtonElement;
+            await act(async () => {
+                applyBtn.click();
+            });
+            await flush();
+            expect(container.textContent).toContain('存在未保存修改');
+            const dialogs = Array.from(container.querySelectorAll('section[role="dialog"]'));
+            const confirmDialog = dialogs[dialogs.length - 1];
+            const cancelConfirmBtn = Array.from(confirmDialog.querySelectorAll('button')).find(
+                (b) => b.textContent === '取消',
+            ) as HTMLButtonElement;
+            await act(async () => {
+                cancelConfirmBtn.click();
+            });
+            await flush();
+            expect(sendSpy).not.toHaveBeenCalledWith('/prd/projects/prj_126/replacements/apply', 'POST', expect.anything());
+            expect((container.querySelector('input[aria-label="子功能名称"]') as HTMLInputElement).value).toBe('未保存新标题');
+
+            // Uncheck active item_1 (apply only to item_2) -> applies without clobbering item_1's unsaved title
+            const item1Check = container.querySelector('input[aria-label="选择替换 GPU 算力池调度"]') as HTMLInputElement;
+            await act(async () => {
+                item1Check.click();
+            });
+            await act(async () => {
+                applyBtn.click();
+            });
+            await flush();
+            expect(sendSpy).toHaveBeenCalledWith('/prd/projects/prj_126/replacements/apply', 'POST', {
+                find: '旧平台',
+                replace: '',
+                case_sensitive: false,
+                item_ids: ['item_2'],
+                expected_revision: 5,
+            });
+            expect((container.querySelector('input[aria-label="子功能名称"]') as HTMLInputElement).value).toBe('未保存新标题');
+        });
     });
 
     describe('FE-2 (#19, #20): PrdLibrary unified wide drawer, fullscreen, prev/next, and admin safe delete', () => {

@@ -448,8 +448,31 @@ export default function PrdWorkspace({
         }
     }
 
+    const hasUnsavedItemEdits = useMemo(() => {
+        if (!itemDetail) return false;
+        const item = itemDetail.item;
+        return (
+            edTitle !== item.title ||
+            edImpl !== item.implementation_status ||
+            edPending !== (item.pending_items || []).join('\n') ||
+            JSON.stringify(edPre) !== JSON.stringify(item.preconditions) ||
+            JSON.stringify(edDesc) !== JSON.stringify(item.description) ||
+            JSON.stringify(edCons) !== JSON.stringify(item.constraints)
+        );
+    }, [itemDetail, edTitle, edImpl, edPending, edPre, edDesc, edCons]);
+
     async function applyBatchReplace() {
         if (!replacePreview || !replaceSelectedIds.length) return;
+        const activeItemAffected = !!activeToc?.item_id && replaceSelectedIds.includes(activeToc.item_id);
+        if (activeItemAffected && hasUnsavedItemEdits) {
+            const confirmed = await dialog.confirm({
+                title: '存在未保存修改',
+                message: '当前正在编辑的需求条目包含未保存修改，应用批量替换将刷新该条目并放弃未保存内容。确认继续吗？',
+                confirmText: '放弃修改并替换',
+                tone: 'danger',
+            });
+            if (!confirmed) return;
+        }
         setBusy(true);
         setReplaceError('');
         try {
@@ -469,7 +492,7 @@ export default function PrdWorkspace({
             setReplaceSelectedIds([]);
             setNotice(`已完成批量替换：更新 ${res.replaced_items} 条需求，共替换 ${res.total_replacements} 处。`);
             await reload();
-            if (activeToc?.item_id) {
+            if (activeItemAffected && activeToc?.item_id) {
                 try {
                     const refreshed = await api.get<ItemDetailResponse>(`/prd/projects/${projectId}/items/${activeToc.item_id}`);
                     setItemDetail(refreshed);
