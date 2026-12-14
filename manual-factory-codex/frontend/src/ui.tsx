@@ -13,7 +13,7 @@ import {
     useState,
 } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { AlertCircle, Eye, EyeOff, FolderOpen, LoaderCircle, X } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, Eye, EyeOff, FolderOpen, LoaderCircle, X } from 'lucide-react';
 
 const FOCUSABLE_SELECTOR =
     'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -651,4 +651,145 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 export function useToast(): ToastContextValue {
     const ctx = useContext(ToastContext);
     return ctx || FALLBACK_TOAST;
+}
+
+export type DropdownMenuItem = {
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+    title?: string;
+    icon?: ReactNode;
+    checked?: boolean;
+};
+
+export function DropdownMenu({
+    label,
+    icon,
+    items,
+    align = 'left',
+}: {
+    label: string;
+    icon?: ReactNode;
+    items: DropdownMenuItem[];
+    align?: 'left' | 'right';
+}) {
+    const [open, setOpen] = useState(false);
+    const wrapRef = useRef<HTMLDivElement | null>(null);
+    const triggerRef = useRef<HTMLButtonElement | null>(null);
+    const menuRef = useRef<HTMLDivElement | null>(null);
+
+    const getEnabledItems = () =>
+        Array.from(
+            menuRef.current?.querySelectorAll<HTMLButtonElement>(
+                'button[role="menuitem"]:not(:disabled), button[role="menuitemcheckbox"]:not(:disabled)',
+            ) || [],
+        );
+
+    useEffect(() => {
+        if (!open) return;
+
+        const handlePointerDown = (e: MouseEvent) => {
+            if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+                setOpen(false);
+            }
+        };
+
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                setOpen(false);
+                triggerRef.current?.focus();
+                return;
+            }
+            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+            const enabled = getEnabledItems();
+            if (!enabled.length) return;
+            e.preventDefault();
+            const currentIdx = enabled.indexOf(document.activeElement as HTMLButtonElement);
+            if (e.key === 'Home') {
+                enabled[0].focus();
+            } else if (e.key === 'End') {
+                enabled[enabled.length - 1].focus();
+            } else if (e.key === 'ArrowDown') {
+                enabled[(currentIdx + 1) % enabled.length].focus();
+            } else if (e.key === 'ArrowUp') {
+                enabled[(currentIdx - 1 + enabled.length) % enabled.length].focus();
+            }
+        };
+
+        document.addEventListener('mousedown', handlePointerDown);
+        document.addEventListener('keydown', handleKeyDown, true);
+        return () => {
+            document.removeEventListener('mousedown', handlePointerDown);
+            document.removeEventListener('keydown', handleKeyDown, true);
+        };
+    }, [open]);
+
+    return (
+        <div className="dropdown-menu" ref={wrapRef}>
+            <button
+                ref={triggerRef}
+                type="button"
+                className={`button dropdown-trigger${open ? ' open' : ''}`}
+                aria-haspopup="menu"
+                aria-expanded={open}
+                onClick={() => setOpen((v) => !v)}
+                onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown' && !open) {
+                        e.preventDefault();
+                        setOpen(true);
+                        requestAnimationFrame(() => {
+                            const first = getEnabledItems()[0];
+                            first?.focus();
+                        });
+                    }
+                }}
+            >
+                {icon}
+                <span>{label}</span>
+                <ChevronDown
+                    size={14}
+                    className={`dropdown-chevron${open ? ' open' : ''}`}
+                    aria-hidden="true"
+                />
+            </button>
+            {open && (
+                <div
+                    ref={menuRef}
+                    className={`dropdown-popover dropdown-align-${align}`}
+                    role="menu"
+                    aria-label={label}
+                >
+                    {items.map((item) => (
+                        <button
+                            key={item.label}
+                            type="button"
+                            role={item.checked !== undefined ? 'menuitemcheckbox' : 'menuitem'}
+                            aria-checked={item.checked}
+                            className={`dropdown-item${item.checked ? ' checked' : ''}`}
+                            disabled={item.disabled}
+                            title={item.title}
+                            onClick={() => {
+                                if (item.disabled) return;
+                                setOpen(false);
+                                item.onClick();
+                            }}
+                        >
+                            <span className="dropdown-item-icon" aria-hidden="true">
+                                {item.checked !== undefined ? (
+                                    item.checked ? (
+                                        <Check size={14} />
+                                    ) : null
+                                ) : (
+                                    item.icon || null
+                                )}
+                            </span>
+                            <span className="dropdown-item-label">{item.label}</span>
+                        </button>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
 }

@@ -1,6 +1,6 @@
 import Users from './Users';
 import Account from './Account';
-import { useMemo, useState, useEffect, lazy, Suspense } from 'react';
+import { useMemo, useRef, useState, useEffect, lazy, Suspense } from 'react';
 import {
     ArrowRight,
     BookOpen,
@@ -19,6 +19,7 @@ import {
 import { Api, ApiError } from './api';
 import type { Actor, ProjectHubTab } from './types';
 import { ROLE_LABELS } from './roles';
+import { formatHash, parseHash, type AppPage } from './router';
 import Projects from './Projects';
 import Sources from './Sources';
 import GitServers from './GitServers';
@@ -33,21 +34,7 @@ const PrdLibrary = lazy(() => import('./prd/PrdLibrary'));
 const PrdDictionary = lazy(() => import('./prd/PrdDictionary'));
 import { Button, ErrorBox, Field, PasswordInput, useDialog } from './ui';
 
-type Page =
-    | 'projects'
-    | 'project-hub'
-    | 'sources'
-    | 'git-settings'
-    | 'ai-settings'
-    | 'users'
-    | 'account'
-    | 'word-templates'
-    | 'materials'
-    | 'material-projects'
-    | 'material-editor'
-    | 'prd-library'
-    | 'prd-dictionary'
-    | 'help';
+type Page = AppPage;
 type NavPage = Exclude<Page, 'project-hub' | 'material-editor'>;
 const PAGE_LABELS: Record<Page, string> = {
     projects: '项目管理',
@@ -68,6 +55,7 @@ const PAGE_LABELS: Record<Page, string> = {
 
 export default function App() {
     const dialog = useDialog();
+    const initialRoute = useMemo(() => parseHash(window.location.hash), []);
     const [username, setUsername] = useState(''),
         [password, setPassword] = useState(''),
         [memberProject, setMemberProject] = useState('');
@@ -77,14 +65,91 @@ export default function App() {
     const [actor, setActor] = useState<Actor | null>(null),
         [error, setError] = useState(''),
         [busy, setBusy] = useState(false);
-    const [page, setPage] = useState<Page>('projects'),
-        [project, setProject] = useState(''),
-        [projectTab, setProjectTab] = useState<ProjectHubTab | undefined>(undefined);
+    const [page, setPage] = useState<Page>(initialRoute.page),
+        [project, setProject] = useState(initialRoute.projectId || ''),
+        [projectTab, setProjectTab] = useState<ProjectHubTab | undefined>(initialRoute.projectTab),
+        [docId, setDocId] = useState(initialRoute.docId || '');
     const [helpContext, setHelpContext] = useState<{ articleId?: string; sourcePage: Page; sourceLabel: string } | null>(null);
     const [compatReadonly, setCompatReadonly] = useState(false);
     const [materialEnabled, setMaterialEnabled] = useState(false);
     const [prdEnabled, setPrdEnabled] = useState(true);
     const [importMethods, setImportMethods] = useState<string[]>([]);
+    const currentHashRef = useRef<string>(formatHash(initialRoute));
+    const pageRef = useRef<Page>(page);
+    pageRef.current = page;
+    const confirmingHashRef = useRef(false);
+    const hasSyncedHashRef = useRef(false);
+    useEffect(() => {
+        if (!actor) return;
+        const nextHash = formatHash({
+            page,
+            projectId: page === 'project-hub' || page === 'material-editor' ? project || undefined : undefined,
+            projectTab: page === 'project-hub' ? projectTab : undefined,
+            docId: page === 'project-hub' && (projectTab || 'manual') === 'manual' ? docId || undefined : undefined,
+        });
+        currentHashRef.current = nextHash;
+        if (window.location.hash !== nextHash) {
+            if (!hasSyncedHashRef.current && (!window.location.hash || window.location.hash === '#')) {
+                window.history.replaceState(null, '', nextHash);
+            } else {
+                window.location.hash = nextHash;
+            }
+        }
+        hasSyncedHashRef.current = true;
+    }, [actor, page, project, projectTab, docId]);
+    useEffect(() => {
+        if (!actor) return;
+        const onHashChange = () => {
+            const incomingHash = window.location.hash || '#/projects';
+            if (incomingHash === currentHashRef.current) return;
+            if (confirmingHashRef.current) {
+                window.history.replaceState(null, '', currentHashRef.current);
+                return;
+            }
+            const parsed = parseHash(incomingHash);
+            const normalizedIncoming = formatHash(parsed);
+            if (normalizedIncoming === currentHashRef.current) {
+                if (window.location.hash !== normalizedIncoming) {
+                    window.history.replaceState(null, '', normalizedIncoming);
+                }
+                return;
+            }
+            const applyRoute = () => {
+                currentHashRef.current = normalizedIncoming;
+                if (window.location.hash !== normalizedIncoming) {
+                    window.history.replaceState(null, '', normalizedIncoming);
+                }
+                setPage(parsed.page);
+                if (parsed.projectId !== undefined) setProject(parsed.projectId);
+                setProjectTab(parsed.projectTab);
+                setDocId(parsed.docId || '');
+            };
+            if (
+                (pageRef.current === 'project-hub' || pageRef.current === 'material-editor') &&
+                window.onbeforeunload
+            ) {
+                confirmingHashRef.current = true;
+                void dialog
+                    .confirm({
+                        title: '离开编辑器',
+                        message: '当前有未保存修改，确认离开编辑器？',
+                    })
+                    .then((confirmed) => {
+                        confirmingHashRef.current = false;
+                        if (confirmed) {
+                            window.onbeforeunload = null;
+                            applyRoute();
+                        } else {
+                            window.history.replaceState(null, '', currentHashRef.current);
+                        }
+                    });
+                return;
+            }
+            applyRoute();
+        };
+        window.addEventListener('hashchange', onHashChange);
+        return () => window.removeEventListener('hashchange', onHashChange);
+    }, [actor, dialog]);
     useEffect(() => {
         let valid = true;
         setMaterialEnabled(false);
@@ -250,6 +315,8 @@ export default function App() {
             }))
         )
             return false;
+        setProjectTab(undefined);
+        setDocId('');
         setPage(target);
         return true;
     };
@@ -262,6 +329,7 @@ export default function App() {
         return navigate('help');
     };
     function enterProjectHub(id: string, initialTab?: ProjectHubTab) {
+        if (id !== project) setDocId('');
         setProject(id);
         setProjectTab(initialTab);
         setPage('project-hub');
@@ -550,12 +618,20 @@ export default function App() {
                             projectId={project}
                             prdEnabled={prdEnabled}
                             initialTab={projectTab}
+                            initialDocId={docId || undefined}
+                            onTabChange={(nextTab) => {
+                                setProjectTab(nextTab);
+                                if (nextTab !== 'manual') setDocId('');
+                            }}
+                            onDocChange={(nextDocId) => setDocId(nextDocId)}
                             onBack={() => void navigate('projects')}
                             onManageTemplates={() => void navigate('word-templates')}
                             onManageAI={() => void navigate('ai-settings')}
                             onHelp={(articleId) => void openHelp(articleId)}
                             onDeleted={() => {
                                 setProject('');
+                                setProjectTab(undefined);
+                                setDocId('');
                                 setPage('projects');
                             }}
                         />

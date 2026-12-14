@@ -118,3 +118,41 @@
 .project-sort{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#54655c}
 .project-sort select{width:auto;padding:6px 10px;font-size:12px;min-height:32px}
 @media(max-width:900px){.nav-group+.nav-group{margin-top:8px;padding-top:8px}}
+/* V1.2.4 UX Wave 2: DropdownMenu, 4-group Editor toolbar, Unified Check & Export modal */
+.badge.danger{color:#a83226;background:#fff0ee;border-color:#f2c7c2}
+.editor-heading .heading-actions{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;flex-shrink:0;justify-content:flex-end}
+@media(max-width:1120px){.editor-heading .heading-actions{flex-wrap:wrap}}
+.dropdown-menu{position:relative;display:inline-flex}
+.dropdown-trigger{gap:6px}
+.dropdown-trigger.open{background:#eef5ef;border-color:#9fc1ae;color:var(--ink)}
+.dropdown-chevron{transition:transform .16s ease;opacity:.75}
+.dropdown-chevron.open{transform:rotate(180deg)}
+.dropdown-popover{position:absolute;top:calc(100% + 6px);min-width:176px;background:#fff;border:1px solid #d7e2da;border-radius:9px;box-shadow:0 12px 30px rgba(18,48,39,.14);padding:5px;z-index:120;display:flex;flex-direction:column;gap:2px}
+.dropdown-align-left{left:0}
+.dropdown-align-right{right:0}
+.dropdown-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;border-radius:6px;font-size:12px;color:#243b32;white-space:nowrap}
+.dropdown-item:hover:not(:disabled),.dropdown-item:focus-visible:not(:disabled){background:#eef5ef;color:var(--ink)}
+.dropdown-item.checked{color:#1f573d;font-weight:500}
+.dropdown-item-icon{width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;color:#4f6d5e}
+.dropdown-item-label{flex:1}
+.exports-tabs{display:flex;gap:6px;border-bottom:1px solid #dfe7e1;margin-bottom:18px}
+.exports-tab{display:inline-flex;align-items:center;gap:7px;padding:10px 14px;font-size:13px;font-weight:500;color:#627267;border-bottom:2px solid transparent;border-radius:6px 6px 0 0;margin-bottom:-1px}
+.exports-tab:hover{background:#f1f5f1;color:var(--ink)}
+.exports-tab.active{color:var(--green);border-bottom-color:var(--green);background:#f4f9f5;font-weight:600}
+.delivery-panel{display:flex;flex-direction:column;gap:18px}
+.delivery-section{border:1px solid #e2eae4;border-radius:9px;background:#fbfdfb;padding:16px}
+.delivery-section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+.delivery-section-head h4{font-size:14px}
+.delivery-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:12px}
+.delivery-fields .field{margin-bottom:0}
+.delivery-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.delivery-saved-notice{margin-bottom:0;background:#edf7f0;border-color:#c4e1cd;color:#1f573d}
+.delivery-summary-badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.delivery-filters{display:grid;grid-template-columns:repeat(2,minmax(0,220px));gap:12px;margin-bottom:14px}
+.delivery-filters .field{margin-bottom:0}
+.delivery-issue-list{display:flex;flex-direction:column;gap:10px}
+.delivery-issue-item{border:1px solid #e2eae4;border-radius:8px;background:#fff;padding:12px 14px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.delivery-issue-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:13px}
+.delivery-issue-msg{font-size:12px;color:#394c44;line-height:1.6}
+.delivery-history-wrap{border-top:1px solid #e6ede8;padding-top:14px}
+@media(max-width:720px){.delivery-fields,.delivery-filters{grid-template-columns:1fr}}

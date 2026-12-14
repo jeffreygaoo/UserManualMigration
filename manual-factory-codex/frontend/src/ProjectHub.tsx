@@ -59,6 +59,9 @@ export default function ProjectHub({
     projectId,
     prdEnabled = true,
     initialTab,
+    initialDocId,
+    onTabChange,
+    onDocChange,
     onBack,
     onManageTemplates,
     onManageAI,
@@ -70,6 +73,9 @@ export default function ProjectHub({
     projectId: string;
     prdEnabled?: boolean;
     initialTab?: ProjectHubTab;
+    initialDocId?: string;
+    onTabChange?: (tab: ProjectHubTab) => void;
+    onDocChange?: (docId: string) => void;
     onBack: () => void;
     onManageTemplates: () => void;
     onManageAI: () => void;
@@ -121,7 +127,9 @@ export default function ProjectHub({
         setMetaPlatform(ov.platform_name || '');
         if (initTab && !tabInitialized.current) {
             tabInitialized.current = true;
-            setTab(pickInitialTab(ov, prdEnabled, initialTab));
+            const picked = pickInitialTab(ov, prdEnabled, initialTab);
+            setTab(picked);
+            onTabChange?.(picked);
         }
     };
 
@@ -149,8 +157,15 @@ export default function ProjectHub({
     useEffect(() => {
         if (!prdEnabled && tab === 'prd') {
             setTab('manual');
+            onTabChange?.('manual');
         }
     }, [prdEnabled, tab]);
+
+    useEffect(() => {
+        if (initialTab && (initialTab !== 'prd' || prdEnabled) && initialTab !== tab) {
+            setTab(initialTab);
+        }
+    }, [initialTab, prdEnabled]);
 
     // Load baselines when viewing unenabled manual workspace
     useEffect(() => {
@@ -250,6 +265,7 @@ export default function ProjectHub({
         setError('');
         setNotice('');
         setTab(next);
+        onTabChange?.(next);
     }
 
     async function handleBack() {
@@ -603,6 +619,8 @@ export default function ProjectHub({
                     <Editor
                         api={api}
                         projectId={projectId}
+                        initialDocId={initialDocId}
+                        onDocChange={onDocChange}
                         onBack={handleBack}
                         onManageTemplates={onManageTemplates}
                         onManageAI={onManageAI}
