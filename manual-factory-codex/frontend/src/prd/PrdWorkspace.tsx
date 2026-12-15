@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Editor } from '@tiptap/react';
 import {
     AlertTriangle,
@@ -13,8 +13,10 @@ import {
     ChevronRight,
     Columns2,
     FilePlus2,
+    FolderInput,
     FolderPlus,
     GitCompare,
+    GripVertical,
     ListChecks,
     Maximize2,
     Minimize2,
@@ -46,6 +48,14 @@ import {
     useCtrlSaveShortcut,
     usePrdEditorSession,
 } from './usePrdEditorSession';
+import {
+    applyOptimisticTocMove,
+    computeDropTarget,
+    isTocDescendant,
+    listValidParentSections,
+    type TocDropTarget,
+    type TocMovePayload,
+} from './tocDragDrop';
 import './prd.css';
 import type {
     ImplementationStatus,
@@ -62,6 +72,24 @@ import type {
 import { AI_SECTION_LABELS, EMPTY_RICH_DOC } from './types';
 
 type TocTriState = 'checked' | 'unchecked' | 'indeterminate';
+
+type TocDragVisualState = {
+    draggedId: string;
+    draggedTitle: string;
+    pointerX: number;
+    pointerY: number;
+    dropTarget: TocDropTarget | null;
+    invalidHover: boolean;
+};
+
+type PendingTocDrag = {
+    nodeId: string;
+    nodeTitle: string;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    activated: boolean;
+};
 
 function TocCheckbox({
     state,
@@ -245,6 +273,13 @@ export default function PrdWorkspace({
     const [tocQuery, setTocQuery] = useState('');
     const [tocStatusFilter, setTocStatusFilter] = useState<'all' | 'pending' | 'upgrade'>('all');
 
+    // TOC drag-and-drop & move-to modal (#47)
+    const [tocMoveInFlight, setTocMoveInFlight] = useState(false);
+    const [tocMoveError, setTocMoveError] = useState('');
+    const [tocDrag, setTocDrag] = useState<TocDragVisualState | null>(null);
+    const [moveModalNode, setMoveModalNode] = useState<PrdTocNode | null>(null);
+    const [moveTargetParentId, setMoveTargetParentId] = useState('');
+
     // Cross-requirement batch find & replace modal
     const [showBatchReplace, setShowBatchReplace] = useState(false);
     const [replaceFind, setReplaceFind] = useState('');
@@ -257,6 +292,20 @@ export default function PrdWorkspace({
     const detailReqSeqRef = useRef(0);
     const activeTocIdRef = useRef(activeTocId);
     activeTocIdRef.current = activeTocId;
+    const dataRef = useRef(data);
+    dataRef.current = data;
+    const collapsedTocIdsRef = useRef(collapsedTocIds);
+    collapsedTocIdsRef.current = collapsedTocIds;
+    const tocMoveInFlightRef = useRef(tocMoveInFlight);
+    tocMoveInFlightRef.current = tocMoveInFlight;
+    const tocListRef = useRef<HTMLDivElement | null>(null);
+    const pendingTocDragRef = useRef<PendingTocDrag | null>(null);
+    const tocDragRef = useRef<TocDragVisualState | null>(null);
+    const tocDragCleanupRef = useRef<(() => void) | null>(null);
+    const autoExpandTimerRef = useRef<{ nodeId: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+    const edgeScrollRafRef = useRef<number | null>(null);
+    const lastPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+    const suppressClickAfterDragRef = useRef(false);
 
     // Register immersive authoring layout only when workspace is loaded, editable, and in author tab
     const authoringLayoutActive = !loading && Boolean(data?.can_edit) && tab === 'author';
@@ -521,7 +570,12 @@ export default function PrdWorkspace({
     );
 
     const anyModalOpen =
-        showAdopt || showCustom || Boolean(childModalParent) || showBatchReplace || showPendingModal;
+        showAdopt ||
+        showCustom ||
+        Boolean(childModalParent) ||
+        Boolean(moveModalNode) ||
+        showBatchReplace ||
+        showPendingModal;
 
     useCtrlSaveShortcut(
         tab === 'author' &&
@@ -534,6 +588,7 @@ export default function PrdWorkspace({
     );
 
     async function requestSelectToc(nodeId: string) {
+        if (suppressClickAfterDragRef.current) return;
         if (nodeId === activeTocId) return;
         if (!(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再切换目录？'))) {
             return;
@@ -709,13 +764,321 @@ export default function PrdWorkspace({
         });
     }
 
-    function expandTocNode(nodeId: string) {
+    const expandTocNode = useCallback((nodeId: string) => {
         setCollapsedTocIds((prev) => {
             if (!prev.has(nodeId)) return prev;
             const next = new Set(prev);
             next.delete(nodeId);
             return next;
         });
+    }, []);
+
+    const clearAutoExpandTimer = useCallback(() => {
+        if (autoExpandTimerRef.current) {
+            clearTimeout(autoExpandTimerRef.current.timer);
+            autoExpandTimerRef.current = null;
+        }
+    }, []);
+
+    const stopEdgeScroll = useCallback(() => {
+        if (edgeScrollRafRef.current !== null) {
+            cancelAnimationFrame(edgeScrollRafRef.current);
+            edgeScrollRafRef.current = null;
+        }
+    }, []);
+
+    const cancelTocDrag = useCallback(() => {
+        clearAutoExpandTimer();
+        stopEdgeScroll();
+        if (tocDragCleanupRef.current) {
+            const cleanup = tocDragCleanupRef.current;
+            tocDragCleanupRef.current = null;
+            cleanup();
+        }
+        pendingTocDragRef.current = null;
+        tocDragRef.current = null;
+        setTocDrag(null);
+        document.body.classList.remove('prd-toc-dragging-body', 'prd-toc-dragging-invalid');
+    }, [clearAutoExpandTimer, stopEdgeScroll]);
+
+    useEffect(() => {
+        return () => {
+            cancelTocDrag();
+        };
+    }, [cancelTocDrag]);
+
+    const executeTocMove = useCallback(
+        async (payload: TocMovePayload): Promise<boolean> => {
+            const currentData = dataRef.current;
+            if (!currentData || tocMoveInFlightRef.current) return false;
+            const prevToc = currentData.toc;
+            const optimisticToc = applyOptimisticTocMove(prevToc, payload);
+            tocMoveInFlightRef.current = true;
+            setTocMoveInFlight(true);
+            setTocMoveError('');
+            setData((prev) => (prev ? { ...prev, toc: optimisticToc } : prev));
+            try {
+                const res = await api.send<{ toc: PrdTocNode[]; draft_revision: number }>(
+                    `/prd/projects/${projectId}/toc/move`,
+                    'POST',
+                    payload,
+                );
+                setData((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              toc: res.toc,
+                              workspace: {
+                                  ...prev.workspace,
+                                  draft_revision: res.draft_revision,
+                              },
+                          }
+                        : prev,
+                );
+                if (payload.target_parent_id) {
+                    expandTocNode(payload.target_parent_id);
+                }
+                return true;
+            } catch (e) {
+                setData((prev) => (prev ? { ...prev, toc: prevToc } : prev));
+                setTocMoveError((e as Error).message || '调整目录顺序失败');
+                return false;
+            } finally {
+                tocMoveInFlightRef.current = false;
+                setTocMoveInFlight(false);
+            }
+        },
+        [api, expandTocNode, projectId],
+    );
+
+    const updateEdgeScroll = useCallback(() => {
+        const listEl = tocListRef.current;
+        if (!listEl || !pendingTocDragRef.current?.activated) {
+            stopEdgeScroll();
+            return;
+        }
+        const rect = listEl.getBoundingClientRect();
+        const pointerY = lastPointerRef.current.y;
+        if (rect.height <= 0) {
+            stopEdgeScroll();
+            return;
+        }
+        const edgeZone = 36;
+        let delta = 0;
+        if (pointerY >= rect.top - 24 && pointerY < rect.top + edgeZone) {
+            const intensity = Math.max(0.2, 1 - Math.max(0, pointerY - rect.top) / edgeZone);
+            delta = -Math.ceil(intensity * 10);
+        } else if (pointerY <= rect.bottom + 24 && pointerY > rect.bottom - edgeZone) {
+            const intensity = Math.max(0.2, 1 - Math.max(0, rect.bottom - pointerY) / edgeZone);
+            delta = Math.ceil(intensity * 10);
+        }
+        if (delta !== 0) {
+            listEl.scrollTop += delta;
+            edgeScrollRafRef.current = requestAnimationFrame(updateEdgeScroll);
+        } else {
+            stopEdgeScroll();
+        }
+    }, [stopEdgeScroll]);
+
+    const handleTocDragPointerDown = (
+        e: ReactPointerEvent<HTMLElement>,
+        node: PrdTocNode,
+        filteringActive: boolean,
+    ) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if (!dataRef.current?.can_edit || filteringActive || tocMoveInFlightRef.current) return;
+        e.stopPropagation();
+        setOpenTocMenuId(null);
+
+        cancelTocDrag();
+
+        const pending: PendingTocDrag = {
+            nodeId: node.id,
+            nodeTitle: node.title,
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            activated: false,
+        };
+        pendingTocDragRef.current = pending;
+        lastPointerRef.current = { x: e.clientX, y: e.clientY };
+
+        const onPointerMove = (ev: PointerEvent) => {
+            const curPending = pendingTocDragRef.current;
+            if (!curPending) return;
+            const dx = ev.clientX - curPending.startX;
+            const dy = ev.clientY - curPending.startY;
+            if (!curPending.activated) {
+                if (Math.hypot(dx, dy) < 5) return;
+                curPending.activated = true;
+                document.body.classList.add('prd-toc-dragging-body');
+            }
+
+            lastPointerRef.current = { x: ev.clientX, y: ev.clientY };
+
+            const listEl = tocListRef.current;
+            const toc = dataRef.current?.toc ?? [];
+            let dropTarget: TocDropTarget | null = null;
+            let invalidHover = false;
+
+            if (listEl) {
+                const listRect = listEl.getBoundingClientRect();
+                const withinHorizontal =
+                    listRect.width <= 0 ||
+                    (ev.clientX >= listRect.left - 32 && ev.clientX <= listRect.right + 32);
+
+                if (withinHorizontal) {
+                    const rowEls = listEl.querySelectorAll<HTMLElement>('[data-toc-node-id]');
+                    for (const rowEl of rowEls) {
+                        const rect = rowEl.getBoundingClientRect();
+                        if (rect.height <= 0) continue;
+                        if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+                            const targetId = rowEl.dataset.tocNodeId;
+                            const targetNode = toc.find((n) => n.id === targetId);
+                            if (targetNode) {
+                                if (
+                                    targetNode.id === curPending.nodeId ||
+                                    isTocDescendant(toc, curPending.nodeId, targetNode.id)
+                                ) {
+                                    invalidHover = true;
+                                    dropTarget = null;
+                                } else {
+                                    dropTarget = computeDropTarget({
+                                        draggedId: curPending.nodeId,
+                                        targetNode,
+                                        pointerY: ev.clientY,
+                                        targetRect: rect,
+                                        toc,
+                                    });
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+
+                if (
+                    listRect.height > 0 &&
+                    ((ev.clientY >= listRect.top - 24 && ev.clientY < listRect.top + 36) ||
+                        (ev.clientY <= listRect.bottom + 24 && ev.clientY > listRect.bottom - 36))
+                ) {
+                    if (edgeScrollRafRef.current === null) {
+                        edgeScrollRafRef.current = requestAnimationFrame(updateEdgeScroll);
+                    }
+                } else {
+                    stopEdgeScroll();
+                }
+            }
+
+            if (
+                dropTarget &&
+                dropTarget.zone === 'inside' &&
+                collapsedTocIdsRef.current.has(dropTarget.targetNodeId)
+            ) {
+                const targetId = dropTarget.targetNodeId;
+                if (autoExpandTimerRef.current?.nodeId !== targetId) {
+                    clearAutoExpandTimer();
+                    const timer = setTimeout(() => {
+                        expandTocNode(targetId);
+                        autoExpandTimerRef.current = null;
+                    }, 500);
+                    autoExpandTimerRef.current = { nodeId: targetId, timer };
+                }
+            } else {
+                clearAutoExpandTimer();
+            }
+
+            document.body.classList.toggle('prd-toc-dragging-invalid', invalidHover);
+
+            const nextVisual: TocDragVisualState = {
+                draggedId: curPending.nodeId,
+                draggedTitle: curPending.nodeTitle,
+                pointerX: ev.clientX,
+                pointerY: ev.clientY,
+                dropTarget,
+                invalidHover,
+            };
+            tocDragRef.current = nextVisual;
+            setTocDrag(nextVisual);
+        };
+
+        const onPointerUp = () => {
+            const curPending = pendingTocDragRef.current;
+            const finalTarget = tocDragRef.current?.dropTarget ?? null;
+            const wasActivated = Boolean(curPending?.activated);
+            const draggedId = curPending?.nodeId;
+            cancelTocDrag();
+            if (wasActivated) {
+                suppressClickAfterDragRef.current = true;
+                setTimeout(() => {
+                    suppressClickAfterDragRef.current = false;
+                }, 0);
+                if (draggedId && finalTarget) {
+                    void executeTocMove({
+                        node_id: draggedId,
+                        target_parent_id: finalTarget.targetParentId,
+                        target_position: finalTarget.targetPosition,
+                    });
+                }
+            }
+        };
+
+        const onPointerCancel = () => {
+            cancelTocDrag();
+        };
+
+        const onKeyDown = (ev: KeyboardEvent) => {
+            if (ev.key === 'Escape' && (pendingTocDragRef.current?.activated || tocDragRef.current)) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                ev.stopImmediatePropagation();
+                cancelTocDrag();
+            }
+        };
+
+        window.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('pointerup', onPointerUp);
+        window.addEventListener('pointercancel', onPointerCancel);
+        window.addEventListener('keydown', onKeyDown, true);
+
+        tocDragCleanupRef.current = () => {
+            window.removeEventListener('pointermove', onPointerMove);
+            window.removeEventListener('pointerup', onPointerUp);
+            window.removeEventListener('pointercancel', onPointerCancel);
+            window.removeEventListener('keydown', onKeyDown, true);
+        };
+    };
+
+    function openMoveToModal(node: PrdTocNode) {
+        setMoveModalNode(node);
+        setMoveTargetParentId(node.parent_id ?? '');
+    }
+
+    async function submitMoveToModal(e: React.FormEvent) {
+        e.preventDefault();
+        if (!moveModalNode || !data) return;
+        const targetParentId = moveTargetParentId || null;
+        const siblings = data.toc
+            .filter((n) => n.parent_id === targetParentId && n.id !== moveModalNode.id)
+            .sort((a, b) => a.position - b.position);
+        const origSiblings = data.toc
+            .filter((n) => n.parent_id === moveModalNode.parent_id)
+            .sort((a, b) => a.position - b.position);
+        const origIdx = origSiblings.findIndex((n) => n.id === moveModalNode.id);
+        const targetPosition = siblings.length;
+        const nodeToMove = moveModalNode;
+        setMoveModalNode(null);
+        if (targetParentId === nodeToMove.parent_id && origIdx === origSiblings.length - 1) {
+            return;
+        }
+        const ok = await executeTocMove({
+            node_id: nodeToMove.id,
+            target_parent_id: targetParentId,
+            target_position: targetPosition,
+        });
+        if (ok) {
+            setNotice(`已移动目录「${nodeToMove.title}」。`);
+        }
     }
 
     function openAddChildModal(parent: PrdTocNode) {
@@ -1424,9 +1787,14 @@ export default function PrdWorkspace({
                         有新版可升级 ({tocUpgradeCount})
                     </button>
                 </div>
+                {data.can_edit && isFilteringToc && (
+                    <div className="prd-toc-drag-filter-hint" data-testid="toc-drag-filter-hint">
+                        清空搜索与筛选后可拖拽调整目录
+                    </div>
+                )}
             </div>
 
-            <div className="prd-toc-list prd-thin-scroll">
+            <div className="prd-toc-list prd-thin-scroll" ref={tocListRef}>
                 {!flatToc.length ? (
                     <div className="prd-toc-empty">
                         <span>{isFilteringToc ? '没有匹配的目录节点' : '暂无目录节点'}</span>
@@ -1449,13 +1817,29 @@ export default function PrdWorkspace({
                         const isMenuOpen = openTocMenuId === node.id;
                         const itemHasPending = isItemPending(item);
                         const itemHasUpgrade = isItemUpgrade(item);
+                        const canDragRow = data.can_edit && !isFilteringToc && !tocMoveInFlight;
+                        const isDraggingRow = tocDrag?.draggedId === node.id;
+                        const activeDropZone =
+                            tocDrag?.dropTarget?.targetNodeId === node.id
+                                ? tocDrag.dropTarget.zone
+                                : null;
+                        const isDropInside = activeDropZone === 'inside';
                         return (
                             <div key={node.id} className="prd-toc-row-wrap">
+                                {(activeDropZone === 'before' || activeDropZone === 'after') && (
+                                    <div
+                                        className={`prd-toc-drop-line is-${activeDropZone}`}
+                                        style={{ left: 6 + clampedDepth * 12 }}
+                                        data-testid={`toc-drop-line-${node.id}-${activeDropZone}`}
+                                        aria-hidden="true"
+                                    />
+                                )}
                                 <div
-                                    className={`prd-toc-item ${activeTocId === node.id ? 'active' : ''} ${!node.enabled ? 'disabled' : ''} ${isMenuOpen ? 'menu-open' : ''}`}
+                                    className={`prd-toc-item ${activeTocId === node.id ? 'active' : ''} ${!node.enabled ? 'disabled' : ''} ${isMenuOpen ? 'menu-open' : ''} ${isDraggingRow ? 'prd-toc-item-dragging' : ''} ${isDropInside ? 'prd-toc-item-drop-inside' : ''}`}
                                     style={{ paddingLeft: 6 + clampedDepth * 12 }}
                                     onClick={() => void requestSelectToc(node.id)}
                                     data-testid={`toc-node-${node.id}`}
+                                    data-toc-node-id={node.id}
                                     data-depth={depth}
                                 >
                                     {clampedDepth > 0 &&
@@ -1467,6 +1851,21 @@ export default function PrdWorkspace({
                                                 style={{ left: 10 + lvl * 12 }}
                                             />
                                         ))}
+                                    {canDragRow && (
+                                        <button
+                                            type="button"
+                                            className="prd-toc-drag-handle"
+                                            data-testid={`toc-drag-handle-${node.id}`}
+                                            title="拖拽调整顺序或层级"
+                                            aria-label={`拖拽调整 ${node.title}`}
+                                            onPointerDown={(e) =>
+                                                handleTocDragPointerDown(e, node, isFilteringToc)
+                                            }
+                                            onClick={(e) => e.stopPropagation()}
+                                        >
+                                            <GripVertical size={12} />
+                                        </button>
+                                    )}
                                     {hasChildren ? (
                                         <button
                                             type="button"
@@ -1496,6 +1895,14 @@ export default function PrdWorkspace({
                                         {node.node_kind === 'requirement' ? '▪ ' : ''}
                                         {node.title}
                                     </span>
+                                    {isDropInside && (
+                                        <span
+                                            className="prd-toc-drop-inside-badge"
+                                            data-testid={`toc-drop-inside-badge-${node.id}`}
+                                        >
+                                            移入子级
+                                        </span>
+                                    )}
                                     {(itemHasPending || itemHasUpgrade) && (
                                         <span className="prd-toc-status-dots" aria-hidden="true">
                                             {itemHasPending && <span className="prd-toc-dot amber" title="含待确认" />}
@@ -1555,13 +1962,25 @@ export default function PrdWorkspace({
                                                             type="button"
                                                             role="menuitem"
                                                             aria-label={`下移 ${node.title}`}
-                                                            disabled={busy || siblingIndex === siblings.length - 1}
+                                                            disabled={busy || tocMoveInFlight || siblingIndex === siblings.length - 1}
                                                             onClick={() => {
                                                                 setOpenTocMenuId(null);
                                                                 void moveTocNode(node, siblings, 1);
                                                             }}
                                                         >
                                                             <ArrowDown size={12} />下移
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            aria-label={`移动到 ${node.title}`}
+                                                            disabled={busy || tocMoveInFlight}
+                                                            onClick={() => {
+                                                                setOpenTocMenuId(null);
+                                                                openMoveToModal(node);
+                                                            }}
+                                                        >
+                                                            <FolderInput size={12} />移动到…
                                                         </button>
                                                         {node.node_kind === 'section' && (
                                                             <button
@@ -1804,6 +2223,23 @@ export default function PrdWorkspace({
     return (
         <div className="prd-workspace-root-wrap" data-testid="prd-workspace-root">
             {notice && <Toast message={notice} tone="success" onClose={() => setNotice('')} />}
+            {tocMoveError && (
+                <Toast message={tocMoveError} tone="error" onClose={() => setTocMoveError('')} />
+            )}
+            {tocDrag && (
+                <div
+                    className={`prd-toc-drag-ghost ${tocDrag.invalidHover ? 'is-invalid' : ''}`}
+                    data-testid="toc-drag-ghost"
+                    style={{
+                        left: tocDrag.pointerX + 12,
+                        top: tocDrag.pointerY + 12,
+                    }}
+                    aria-hidden="true"
+                >
+                    <GripVertical size={12} />
+                    <span>{tocDrag.draggedTitle}</span>
+                </div>
+            )}
 
             {tab === 'delivery' ? (
                 <div className="page prd-full-page prd-delivery-page">
@@ -1848,6 +2284,10 @@ export default function PrdWorkspace({
                     referencePanel={referencePanelNode}
                     statusBar={statusBarNode}
                     onEscapeOverlay={() => {
+                        if (tocDragRef.current || pendingTocDragRef.current?.activated) {
+                            cancelTocDrag();
+                            return true;
+                        }
                         if (openTocMenuId) {
                             setOpenTocMenuId(null);
                             return true;
@@ -2181,6 +2621,44 @@ export default function PrdWorkspace({
                                 }
                             >
                                 确定
+                            </Button>
+                        </div>
+                    </form>
+                </Modal>
+            )}
+
+            {moveModalNode && (
+                <Modal
+                    title={`移动「${moveModalNode.title}」到…`}
+                    closeDisabled={tocMoveInFlight}
+                    onClose={() => !tocMoveInFlight && setMoveModalNode(null)}
+                >
+                    <form onSubmit={(e) => void submitMoveToModal(e)} data-testid="toc-move-modal">
+                        <Field label="目标父级章节">
+                            <select
+                                aria-label="目标父级章节"
+                                value={moveTargetParentId}
+                                onChange={(e) => setMoveTargetParentId(e.target.value)}
+                                disabled={tocMoveInFlight}
+                            >
+                                <option value="">顶层根目录</option>
+                                {listValidParentSections(data.toc, moveModalNode.id).map(({ node: sec, depth }) => (
+                                    <option key={sec.id} value={sec.id}>
+                                        {`${'　'.repeat(depth)}${sec.title}`}
+                                    </option>
+                                ))}
+                            </select>
+                        </Field>
+                        <div className="form-footer">
+                            <Button
+                                type="button"
+                                disabled={tocMoveInFlight}
+                                onClick={() => setMoveModalNode(null)}
+                            >
+                                取消
+                            </Button>
+                            <Button type="submit" kind="primary" disabled={tocMoveInFlight}>
+                                确认移动
                             </Button>
                         </div>
                     </form>

@@ -721,6 +721,28 @@
 .prd-banner-dismiss-btn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 6px; border: 0; background: transparent; color: #475569; cursor: pointer; }
 .prd-banner-dismiss-btn:hover { background: #dbeafe; color: #0f172a; }
 
+/* #47: TOC drag-and-drop visual feedback (zero jitter) */
+.prd-toc-drag-filter-hint { font-size: 11px; color: #64748b; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 4px 8px; line-height: 1.4; }
+.prd-toc-drag-handle { width: 16px; height: 18px; flex-shrink: 0; border: 0; background: transparent; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: #94a3b8; border-radius: 4px; cursor: grab; touch-action: none; opacity: 0.35; transition: opacity 0.14s ease, color 0.14s ease, background 0.14s ease; }
+.prd-toc-item:hover .prd-toc-drag-handle,
+.prd-toc-item.active .prd-toc-drag-handle,
+.prd-toc-item:focus-within .prd-toc-drag-handle { opacity: 1; }
+.prd-toc-drag-handle:hover { background: #e2e8f0; color: #334155; }
+.prd-toc-drag-handle:active { cursor: grabbing; }
+.prd-toc-item.prd-toc-item-dragging { opacity: 0.45; }
+.prd-toc-item.prd-toc-item-drop-inside { background: #e0f2fe; border-color: #0284c7; box-shadow: inset 0 0 0 0.5px #0284c7; }
+.prd-toc-drop-inside-badge { flex-shrink: 0; font-size: 10px; font-weight: 600; color: #0369a1; background: #bae6fd; border: 1px solid #7dd3fc; border-radius: 999px; padding: 1px 6px; line-height: 1.4; white-space: nowrap; }
+.prd-toc-drop-line { position: absolute; right: 4px; height: 2px; background: #0284c7; pointer-events: none; z-index: 20; border-radius: 999px; }
+.prd-toc-drop-line.is-before { top: -1px; }
+.prd-toc-drop-line.is-after { bottom: -1px; }
+.prd-toc-drop-line::before { content: ''; position: absolute; left: -3px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: #0284c7; }
+.prd-toc-drag-ghost { position: fixed; z-index: 1000; pointer-events: none; display: inline-flex; align-items: center; gap: 5px; max-width: 240px; padding: 5px 10px; border-radius: 999px; background: rgba(15, 23, 42, 0.9); color: #f8fafc; font-size: 12px; font-weight: 500; box-shadow: 0 8px 20px rgba(15, 23, 42, 0.24); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prd-toc-drag-ghost span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prd-toc-drag-ghost.is-invalid { background: rgba(185, 28, 28, 0.9); }
+body.prd-toc-dragging-body { user-select: none; cursor: grabbing; }
+body.prd-toc-dragging-invalid,
+body.prd-toc-dragging-invalid * { cursor: not-allowed !important; }
+
 @media (max-width: 640px) {
     .prd-author-project-bar {
         height: auto;
