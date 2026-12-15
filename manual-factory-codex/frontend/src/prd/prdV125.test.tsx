@@ -250,11 +250,16 @@ describe('V1.2.5 Frontend Enhancements (Backlog #10 ~ #16)', () => {
             await flush();
             expect(shell().getAttribute('data-sidebar-collapsed')).toBe('true');
 
-            // Return to projects list -> auto-restores
-            const projectsNav = container.querySelector('.app-sidebar nav button[title="项目管理"]') as HTMLButtonElement;
+            // Return to projects list -> auto-restores (supports both sidebar nav and immersive PRD back button)
+            const returnBtn = (
+                container.querySelector('.app-sidebar nav button[title="项目管理"]') ||
+                container.querySelector('.prd-bar-back-btn')
+            ) as HTMLButtonElement;
+            expect(returnBtn).not.toBeNull();
             await act(async () => {
-                projectsNav.click();
+                returnBtn.click();
             });
+            await flush();
             await flush();
             expect(shell().getAttribute('data-sidebar-collapsed')).toBe('false');
         });

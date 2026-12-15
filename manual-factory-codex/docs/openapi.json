@@ -29376,9 +29376,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Prd Asset Upload Api V1 Prd Assets Upload Post"
+                  "$ref": "#/components/schemas/PrdAssetUploadResponse"
                 }
               }
             }
@@ -29472,6 +29470,24 @@
               }
             },
             "description": "Insufficient Storage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "Raw image bytes (PNG/JPEG/GIF/WebP, 1B to 10 MiB).",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/*": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
           }
         }
       }
@@ -38004,6 +38020,50 @@
           "services"
         ],
         "title": "PrdAiServicesResponse"
+      },
+      "PrdAssetUploadResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "src": {
+            "type": "string",
+            "title": "Src"
+          },
+          "mime": {
+            "type": "string",
+            "title": "Mime"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "caption": {
+            "type": "string",
+            "title": "Caption",
+            "default": ""
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "url",
+          "src",
+          "mime",
+          "width",
+          "height"
+        ],
+        "title": "PrdAssetUploadResponse"
       },
       "PrdProjectCreate": {
         "properties": {

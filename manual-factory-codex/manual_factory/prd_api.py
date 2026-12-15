@@ -129,6 +129,17 @@ class RequirementSummaryItem(BaseModel):
     published_versions: list[PublishedVersionSummary] = Field(default_factory=list)
 
 
+class PrdAssetUploadResponse(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    id: str
+    url: str
+    src: str
+    mime: str
+    width: int
+    height: int
+    caption: str = ''
+
+
 class DictionaryDeleteResponse(StrictModel):
     deleted: bool
     id: str
@@ -843,7 +854,25 @@ def mount(router: APIRouter, service, Actor) -> None:
         return lib.publish_candidates(actor, batch_id, **body.model_dump(exclude_unset=True))
 
     # ---------- Protected Assets ----------
-    @router.post('/prd/assets/upload', status_code=201)
+    @router.post(
+        '/prd/assets/upload',
+        status_code=201,
+        response_model=PrdAssetUploadResponse,
+        openapi_extra={
+            'requestBody': {
+                'required': True,
+                'description': 'Raw image bytes (PNG/JPEG/GIF/WebP, 1B to 10 MiB).',
+                'content': {
+                    'application/octet-stream': {
+                        'schema': {'type': 'string', 'format': 'binary'},
+                    },
+                    'image/*': {
+                        'schema': {'type': 'string', 'format': 'binary'},
+                    },
+                },
+            }
+        },
+    )
     async def prd_asset_upload(request: Request, actor: Actor, scope_kind: Literal['standard', 'project'], scope_id: str, caption: str = '') -> dict[str, Any]:
         data = await request.body()
         return lib.upload_asset(actor, scope_kind, scope_id, data, caption)
