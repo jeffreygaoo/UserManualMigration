@@ -1,21 +1,20 @@
-# V1.2.6 任务拆分清单（Backlog #17 ～ #28）
+# V1.2.7 任务拆分清单（Backlog #32 ～ #39）
 
 ## 后端任务（Codex — `manual-factory-codex/manual_factory/` & `tests/` & `docs/openapi.json`）
 
-- [ ] **BE-1（#17）**：扩展 `PUT /prd/projects/{project_id}/toc/{node_id}` 支持 `cascade: bool = False`，级联更新后代 `enabled`（启用时同步勾选祖先链）并返回最新 `toc` 与 `draft_revision`。
-- [ ] **BE-2（#20）**：新增 `DELETE /api/v1/prd/requirements/{req_id}`（仅 `admin`；被项目引用返回 `409 PRD_REQUIREMENT_IN_USE`；未引用时级联删需求/版本并清理独占 `standard` 图片资产与磁盘文件；受 `MF_ENABLE_PRD` 与 `MF_COMPAT_READONLY` 保护）。
-- [ ] **BE-3（#24）**：改造 `merge_candidates`：对 `preconditions` / `constraints` 做精确块级去重并剔除孤立「无」（`description` 保持原顺序拼接），物理删除被合入的次级候选条目。
-- [ ] **BE-4（#26）**：修改 `_adopt` 默认目录链，移除硬编码的冗余「需求说明」空层级。
-- [ ] **BE-5（#28）**：新增 `POST /prd/projects/{project_id}/replacements/preview` 与 `apply`，仅替换三节富文本纯文本节点、保护图片与表格结构、支持 `expected_revision` 乐观锁与审计。
-- [ ] **BE-6**：同步更新 `docs/openapi.json`，新增 `tests/test_prd_v126_enhancements.py` 全面覆盖 #17/#20/#24/#26/#28 全部正反边界并通过全量 PRD 回归。
+- [ ] **BE-1（#34）**：支持 `standard` 暂存作用域（`staging_*`）上传图片，并在 `create_requirement` 时将正文引用的暂存图片重绑至新建 `req_id`。
+- [ ] **BE-2（#37）**：升级候选重名匹配逻辑，优先按 `(product_line_id, module_name, submodule_name, title)` 精确匹配；跨模块同名允许独立新建并返回 `similar_matches`（含完整路径、编号、版本）；模块缺失且多条同名时不自动指定 `target_req_id`。
+- [ ] **BE-3（#39 & #36）**：候选返回 `missing_sections`（`title`/`description` 缺失阻断；`preconditions`/`constraints` 留空标缺失并允许带待确认入库，「无」视为已确认）；发布接口严格拒绝 `conflict`/`blocked`/`published`。
+- [ ] **BE-4（#38）**：扩展 `POST /prd/requirements` 支持可选 `publish: bool = False`，`publish=True` 单事务校验并直接发布 v1，校验失败回滚不产生孤儿条目。
+- [ ] **BE-5**：同步 `docs/openapi.json`，新增 `tests/test_prd_v127_enhancements.py` 覆盖 #34/#36/#37/#38/#39 全部边界并通过全量 PRD 回归。
 
 ## 前端任务（Antigravity — `manual-factory-codex/frontend/`）
 
-- [ ] **FE-1（#17、#18、#21、#25、#27、#28）**：`PrdWorkspace.tsx` + `prd.css` + `api.ts` 实现全宽视口锁定双栏独立滚动、目录栏拖拽调宽、悬停浮层 `+`/`···` 更多菜单、紧凑缩进与引导线、复选框三态级联与 Tooltip、目录标题搜索 + 状态筛选、跨需求「批量替换」弹窗。
-- [ ] **FE-2（#19、#20）**：`PrdLibrary.tsx` + `prd.css` 升级为全高紧凑列表 + 新增/查看/编辑统一右侧宽抽屉（支持全屏切换、上一条/下一条、吸顶共享工具栏与一体化三节文档流）+ 管理员安全删除按钮与 `PRD_REQUIREMENT_IN_USE` 提示。
-- [ ] **FE-3（#22、#23、#24、#25）**：`PrdImportReview.tsx` + `prd.css` 实现全宽布局与消除右侧底部留白、新增「可直接导入 / 需处理」筛选胶囊与「全选可导入」收紧、「合并所选」确认弹窗（支持微调标题）与合并后自动高亮定位。
-- [ ] **FE-4**：新增 `src/prd/prdV126.test.tsx` 覆盖 #17 ～ #28 核心交互，确保全量 `npm.cmd test` 与 `npm.cmd run build` 零错误通过。
+- [ ] **FE-1（#32、#33）**：修复「跨需求批量替换」弹窗双层嵌套滚动条（仅中间预览列表滚动）；侧边栏「标准需求库」改用 `ClipboardList` 图标与「标准手册源」区分。
+- [ ] **FE-2（#34、#38）**：`PrdLibrary.tsx` 新建抽屉传入 `staging_*` `uploadScope` 开放插图与粘贴截图；头部主按钮改为「保存并发布 v1」+ 次按钮「暂存草稿」，校验失败保留输入。
+- [ ] **FE-3（#35、#36、#37、#39）**：`PrdImportReview.tsx` 实现合并模式独立选择（空选进入、取消恢复导入勾选、允许选残缺碎片、合并后清理失效 ID）；普通导入模式禁用 `conflict`/`blocked`/`published` 单行复选框；展示 `similar_matches` 完整路径/编号/版本与 `missing_sections` 三段式缺失提示。
+- [ ] **FE-4**：新增 `src/prd/prdV127.test.tsx` 覆盖 #32 ～ #39 全部交互，确保全量 `npm.cmd test -- --maxWorkers=4` 与 `npm.cmd run build` 零错误通过。
 
 ## 独立验收（Codex QA — 独立 Worktree）
 
-- [ ] **QA-1**：合入前后端后执行全量前后端回归、OpenAPI 契约核对、真实浏览器/接口端到端联调与构建验收。
+- [ ] **QA-1**：合入前后端后执行全量前后端回归、OpenAPI 契约核对及 #32 ～ #39 逐项验收。
