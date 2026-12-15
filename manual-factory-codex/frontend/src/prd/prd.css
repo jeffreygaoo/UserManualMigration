@@ -738,6 +738,10 @@
         justify-content: flex-end;
         flex-wrap: wrap;
     }
+    .prd-bar-dropdown-tabs .prd-bar-dropdown-menu {
+        left: auto;
+        right: 0;
+    }
 }
 
 @media (max-width: 960px) {
