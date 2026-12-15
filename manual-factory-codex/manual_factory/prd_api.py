@@ -81,6 +81,12 @@ class TocReorderRequest(StrictModel):
     ordered_node_ids: list[str] = Field(min_length=1, max_length=500)
 
 
+class TocMoveRequest(StrictModel):
+    node_id: str
+    target_parent_id: str | None = None
+    target_position: int = 0
+
+
 class ProductLineItem(StrictModel):
     id: str
     name: str
@@ -967,6 +973,10 @@ def mount(router: APIRouter, service, Actor) -> None:
     @router.post('/prd/projects/{project_id}/toc/reorder', operation_id='prdProjectTocReorder', response_model=TocReorderResponse)
     def prd_project_toc_reorder(project_id: ProjectId, body: TocReorderRequest, actor: Actor) -> dict[str, Any]:
         return prj.reorder_toc(actor, project_id, body.parent_id, body.ordered_node_ids)
+
+    @router.post('/prd/projects/{project_id}/toc/move', operation_id='prdProjectTocMove', response_model=TocReorderResponse)
+    def prd_project_toc_move(project_id: ProjectId, body: TocMoveRequest, actor: Actor) -> dict[str, Any]:
+        return prj.move_toc_node(project_id, body.node_id, body.target_parent_id, body.target_position, actor=actor)
 
     @router.put('/prd/projects/{project_id}/toc/{node_id}')
     def prd_project_toc_update(project_id: ProjectId, node_id: TocId, body: TocNodeUpdate, actor: Actor) -> dict[str, Any]:
