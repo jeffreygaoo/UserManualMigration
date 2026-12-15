@@ -1,44 +1,23 @@
-# V1.2.7 精准导入、新建直发与体验抛光设计方案（Backlog #32 ～ #39）
+# V1.2.8 前端体验修复与打磨方案（Backlog #42 ～ #46）
 
-> **目标**：一次性交付 [BACKLOG.md](../manual-factory-codex/docs/BACKLOG.md) 中 `#32 ～ #39` 共 8 项待办，覆盖导入范围/合并范围隔离、异常项防误勾、跨模块同名区分、三段式缺失提示、新建标准需求直接插图与直发 v1、以及批量替换弹窗与侧栏图标抛光。
-> **兼容性与数据库**：**保持 Schema 7 零迁移**，所有接口扩展均向后兼容。
+> **范围**：纯前端修复与交互打磨，零数据库变更、零后端改动。
 
----
-
-## 一、后端契约与逻辑设计（#34、#36、#37、#38、#39）
-
-### 1.1 新建标准子功能插图归属（#34）
-- `POST /api/v1/prd/assets` 在 `scope_kind='standard'` 时支持维护者使用新建暂存 `scope_id`（如 `staging_<hex>`）上传图片。
-- `POST /api/v1/prd/requirements` 创建需求时，扫描三节正文中引用的 `prd-asset://{asset_id}`，将其中属于 `scope_kind='standard'` 且 `scope_id LIKE 'staging_%'` 的资产原子重绑为 `scope_id = new_req_id`，确保后续删除/治理隔离完整。
-
-### 1.2 跨模块同名区分（#37）与三段式缺失提示（#39）
-- **路径优先匹配（#37）**：
-  - 精确匹配键：`(product_line_id, normalized(module_name), normalized(submodule_name), normalized(title))`；
-  - 仅当 `module_name` 非空且精确匹配唯一命中时，判定 `readiness_state = 'conflict'` 并推荐更新（仍需用户显式确认 `target_req_id`）；
-  - 不同模块/子模块下的同名需求（如 `开发环境 / 删除` 与 `模型管理 / 删除`）**不判为冲突**，可独立新建；同时在候选响应中附带 `similar_matches: [{ id, req_code, title, module_name, submodule_name, latest_version_no }]` 供参考或手动绑定；
-  - 若 `module_name` 缺失且同产品线存在多条同名标准需求，不自动指定 `target_req_id`，判为 `conflict` 并在 `similar_matches` 中展示完整路径、编号与版本，要求用户明确选择目标或补齐模块路径。
-- **三段式结构缺失提示（#39）**：
-  - 候选对象新增 `missing_sections: list[str]`（取值 `'title' | 'preconditions' | 'description' | 'constraints'`）；
-  - `title` 或 `description` 缺失 → `readiness_state = 'blocked'`（阻断入库）；
-  - `preconditions` 或 `constraints` 为空 → 写入 `missing_sections` 并归为 `readiness_state = 'ready_with_pending'`（允许带待确认标记入库，不阻断）；两节中明确填写 `无`（或 `无。`）视为已确认，不计入缺失；
-  - 每次保存候选后动态重算 `missing_sections` 与 `readiness_state`，保留人工记录的 `pending_items`。
-
-### 1.3 导入发布后端强复核（#36）
-- `POST /api/v1/prd/imports/{batch_id}/publish` 严格复核所有勾选候选的实时状态：任何 `conflict`、`blocked` 或 `published` 均拒绝提交（返回 `409 PRD_IMPORT_CONFLICT` / `422 PRD_IMPORT_VALIDATION_FAILED` 及 `issues[]`）；仅含待确认事项或缺少前提/约束（`ready_with_pending`）的条目允许入库。
-
-### 1.4 标准需求库手动新建直接发布首版（#38）
-- 扩展 `POST /api/v1/prd/requirements` 请求体增加可选 `publish: bool = False`（默认 `False` 兼容旧调用）：
-  - `publish=True`：在单一事务内复用发布校验（标题与需求说明必填等），校验通过直接创建需求与已发布 `v1`（`edit_status='published'`, `latest_version_no=1`, `published_by`, `published_at`），项目可立即选配；校验失败整事务回滚（返回 `422`），不产生孤儿草稿，重试不重复建条目；
-  - `publish=False`：创建 `v1` 草稿（`edit_status='draft'`），项目不可选配。
-
----
-
-## 二、前端交互与样式设计（#32 ～ #39）
-
-- **#32（`PrdWorkspace.tsx` + `prd.css`）**：跨需求批量替换弹窗设为 Flex 固定高度容器（`max-height: 85vh; overflow: hidden`），头部、查找替换区与底部操作栏固定，仅中间命中预览列表独立滚动，彻底消除外层嵌套滚动条。
-- **#33（`App.tsx`）**：侧边栏「标准需求库」图标由 `Layers` 改为 `ClipboardList`，「标准手册源」保留 `Layers`。
-- **#34（`PrdLibrary.tsx`）**：新建标准需求抽屉生成会话级 `staging_<id>` 作为 `uploadScope={{ kind: 'standard', id }}` 传给 `PrdDocumentEditor`，开放「插图」与 `Ctrl+V` 粘贴截图。
-- **#38（`PrdLibrary.tsx`）**：新建抽屉头部主按钮升级为 **「保存并发布 v1」**（`publish: true`），次按钮 **「暂存草稿」**（`publish: false`）；校验失败保留输入不重复创建。
-- **#35（`PrdImportReview.tsx`）**：引入独立 `mergeMode` 与 `mergeSelectedIds`，进入合并模式从空选择开始、保留原 `selectedIds` 并暂停发布；允许勾选任意未发布碎片（含正文不完整项）；取消恢复原导入勾选；合并成功后从 `selectedIds` 移除失效碎片 ID、保留其余勾选并提示复核合并后的主候选。
-- **#36（`PrdImportReview.tsx`）**：普通导入模式下禁用 `conflict`、`blocked`、`published` 行的单行复选框，异常行清晰展示原因且仍可点「编辑」修复；状态变更后自动剔除失效勾选。
-- **#37 & #39（`PrdImportReview.tsx`）**：展示 `similar_matches` 完整路径/编号/版本，支持跨模块同名直接新建或显式选择目标；行内与抽屉清晰展示 `missing_sections` 具体缺失小节提示，编辑保存后即时重算。
+1. **#42 修复「项目 PRD 工作台」顶栏下拉菜单裁切**（`prd.css`）：
+   - 移除 `.prd-author-project-bar` 的 `overflow: hidden`（改为 `overflow: visible; position: relative; z-index: 30;`），确保「切换项目页签」与「更多」向下展开的绝对定位下拉菜单完整可见且不被正文区遮挡；
+   - 保持 `.prd-project-bar-left` 的 `min-width: 0; overflow: hidden;` 与 `.prd-project-bar-title` 的 `text-overflow: ellipsis`，确保缩窄窗口（含 390px）时标题正常省略且无整页横向溢出。
+2. **#43「标准需求库」详情页完整显示模块与子模块路径**（`PrdLibrary.tsx`、`prd.css`）：
+   - 只读态将分类路径（产品线 / 模块 / 子模块）渲染为可自然换行的富文本路径标签（`white-space: normal; word-break: break-word;`），不再截断；
+   - 编辑态分类属性行允许 `flex-wrap: wrap` 并在窄屏下自然折行，输入框 `min-width` 合理且支持完整查看，绝不挤压「实现状态」与「更多属性」按钮。
+3. **#44「跨产品线选配标准需求」禁用并标记当前项目已纳入的需求**（`PrdRequirementTreeSelect.tsx`、`PrdWorkspace.tsx`、`prd.css`）：
+   - `PrdRequirementTreeSelect` 新增可选 `disabledIds?: string[]`（或 `alreadyAdoptedIds?: string[]`）：
+     - 已纳入条目展示柔和「已纳入」徽标并禁用单行复选框，不计入新选数；
+     - 父节点三态复选框与「全选当前结果」仅统计和勾选**未纳入**的叶子条目（全部已纳入的分支自动禁用复选框）；
+     - 顶部工具栏新增「隐藏已纳入」勾选开关（当 `alreadyAdoptedIds.length > 0` 时显示），一键只看尚未选配的需求。
+   - `PrdWorkspace.tsx` 将当前项目 `data.items` 中所有非空 `source_requirement_id` 传入 `PrdRequirementTreeSelect`。
+4. **#45「评审、校验与交付」阻断项跳转编辑后提供上下文返回条**（`PrdWorkspace.tsx`、`prd.css`）：
+   - 维护 `returnFromDeliveryIssue: { message: string; code?: string; itemId?: string } | null`；
+   - 在评审交付页点击阻断项跳转到对应需求时记录该上下文并切回 `author` 页签；
+   - 编辑区顶部（需求栏下方或项目栏下方）渲染醒目但轻量的上下文返回条（`正在处理交付阻断项：{message}` + `[返回评审交付]` + 关闭 `×`）；
+   - 点击「返回评审交付」走 `confirmLeaveIfDirty` 离开保护，切回 `delivery` 页签后自动触发一次 `runValidation()` 重新校验刷新阻断列表。
+5. **#46「PRD 编写工作台」来源与差异栏「已定制字段」中文汉化**（`PrdWorkspace.tsx`、`types.ts`）：
+   - 新增 `CUSTOMIZED_FIELD_LABELS` 映射：`title`→`子功能名称`、`preconditions`→`前提条件`、`description`→`需求说明`、`constraints`→`约束及异常管理`、`implementation_status`→`实现状态`、`pending_items`→`待确认事项`（未知键回退原值），替换右侧「来源、版本与差异」面板中原始英文键展示。
