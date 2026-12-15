@@ -35,6 +35,7 @@ const WritingEditor = lazy(() => import('./MaterialWorkspace'));
 const PrdLibrary = lazy(() => import('./prd/PrdLibrary'));
 const PrdDictionary = lazy(() => import('./prd/PrdDictionary'));
 import { Button, ErrorBox, Field, PasswordInput, useDialog } from './ui';
+import { PrdLayoutProvider, usePrdLayoutState } from './prd/PrdLayoutContext';
 
 type Page = AppPage;
 type NavPage = Exclude<Page, 'project-hub' | 'material-editor'>;
@@ -69,7 +70,16 @@ const PAGE_LABELS: Record<Page, string> = {
 };
 
 export default function App() {
+    return (
+        <PrdLayoutProvider>
+            <AppContent />
+        </PrdLayoutProvider>
+    );
+}
+
+function AppContent() {
     const dialog = useDialog();
+    const { isAuthoringActive, meta: prdLayoutMeta } = usePrdLayoutState();
     const initialRoute = useMemo(() => parseHash(window.location.hash), []);
     const [username, setUsername] = useState(''),
         [password, setPassword] = useState(''),
@@ -379,12 +389,14 @@ export default function App() {
             // ignore storage errors
         }
     };
+    const hideGlobalChrome = isAuthoringActive && prdLayoutMeta?.hideGlobalChrome !== false;
     return (
         <div
-            className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+            className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${hideGlobalChrome ? 'prd-authoring-immersive' : ''}`.trim()}
             data-sidebar-collapsed={sidebarCollapsed ? 'true' : 'false'}
+            data-prd-authoring={hideGlobalChrome ? 'true' : 'false'}
         >
-            <aside className="app-sidebar">
+            {!hideGlobalChrome && <aside className="app-sidebar">
                 <div className="sidebar-brand-row">
                     <div className="brand brand-text-only">
                         <span className="brand-wordmark">一册</span>
@@ -584,17 +596,19 @@ export default function App() {
                         <LogOut size={16} />
                     </button>
                 </footer>
-            </aside>
+            </aside>}
             <main className="app-main">
-                <header className="app-topbar">
-                    <span>
-                        工作空间 <span className="breadcrumb-slash">/</span> {PAGE_LABELS[page] ?? '项目管理'}
-                    </span>
-                    <span className="topbar-tag">
-                        <span className="status-dot" />
-                        项目专属 · 同源交付
-                    </span>
-                </header>
+                {!hideGlobalChrome && (
+                    <header className="app-topbar">
+                        <span>
+                            工作空间 <span className="breadcrumb-slash">/</span> {PAGE_LABELS[page] ?? '项目管理'}
+                        </span>
+                        <span className="topbar-tag">
+                            <span className="status-dot" />
+                            项目专属 · 同源交付
+                        </span>
+                    </header>
+                )}
                 <ErrorBox error={error} onClose={() => setError('')} />
                 {compatReadonly && (
                     <div className="notice" role="status">

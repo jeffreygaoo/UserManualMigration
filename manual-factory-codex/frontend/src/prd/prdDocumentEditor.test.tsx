@@ -17,7 +17,10 @@ import PrdEditorShell, {
 } from './PrdEditorShell';
 import { PrdLayoutProvider, usePrdAuthoringLayout, usePrdLayoutState } from './PrdLayoutContext';
 import PrdLibrary from './PrdLibrary';
+import PrdImportReview from './PrdImportReview';
 import PrdSharedToolbar from './PrdSharedToolbar';
+import PrdWorkspace from './PrdWorkspace';
+import ProjectHub from '../ProjectHub';
 import {
     canonicalSerialize,
     normalizeRichDoc,
@@ -25,7 +28,15 @@ import {
     usePrdEditorSession,
 } from './usePrdEditorSession';
 import { uploadPrdImageFile } from './prdAssets';
-import type { PrdProductLine, PrdRequirementDetail, PrdRequirementSummary, RichDoc } from './types';
+import type {
+    PrdImportBatch,
+    PrdProductLine,
+    PrdRequirementDetail,
+    PrdRequirementSummary,
+    PrdWorkspaceData,
+    RichDoc,
+} from './types';
+import type { UnifiedProjectOverview } from '../types';
 import { EMPTY_RICH_DOC } from './types';
 
 vi.mock('./prdAssets', () => ({
@@ -767,6 +778,566 @@ describe('PRD Document Editor Wave 1 (Session, Shared Editor, Shell & PrdLibrary
             });
             await flush();
             expect(container.textContent).toContain('AI-001 · 创建及查看 Notebook');
+        });
+    });
+
+    describe('5. Wave 2 Stage C: ProjectHub & PrdWorkspace immersive 4-bar shell, concurrency & leave guards', () => {
+        function makeWorkspaceData(canEdit = true): PrdWorkspaceData {
+            return {
+                project: { id: 'prj_w2', name: '智算云交付项目', customer: '某运营商', platform_name: '智算平台' },
+                workspace: {
+                    project_id: 'prj_w2',
+                    document_title: '智算云交付项目需求规格',
+                    word_template_id: 'prd-zh-v1',
+                    draft_revision: 3,
+                    updated_at: '2026-12-15T00:00:00Z',
+                },
+                toc: [
+                    {
+                        id: 'toc_sec_1',
+                        project_id: 'prj_w2',
+                        parent_id: null,
+                        node_kind: 'section',
+                        preset_key: 'overview',
+                        title: '1. 项目概述',
+                        item_id: null,
+                        position: 0,
+                        enabled: true,
+                        free_content: docWithText('项目背景与建设目标'),
+                        updated_at: '2026-12-15T00:00:00Z',
+                    },
+                    {
+                        id: 'toc_req_1',
+                        project_id: 'prj_w2',
+                        parent_id: null,
+                        node_kind: 'requirement',
+                        preset_key: '',
+                        title: 'GPU 算力池调度',
+                        item_id: 'item_1',
+                        position: 1,
+                        enabled: true,
+                        free_content: EMPTY_RICH_DOC,
+                        updated_at: '2026-12-15T00:00:00Z',
+                    },
+                    {
+                        id: 'toc_req_2',
+                        project_id: 'prj_w2',
+                        parent_id: null,
+                        node_kind: 'requirement',
+                        preset_key: '',
+                        title: '镜像仓库同步',
+                        item_id: 'item_2',
+                        position: 2,
+                        enabled: true,
+                        free_content: EMPTY_RICH_DOC,
+                        updated_at: '2026-12-15T00:00:00Z',
+                    },
+                ],
+                items: [
+                    {
+                        id: 'item_1',
+                        project_id: 'prj_w2',
+                        source_requirement_id: 'req_1',
+                        source_product_line_id: 'ai',
+                        source_req_code: 'AI-001',
+                        source_version_id: 'ver_1',
+                        source_version_no: 1,
+                        module_name: '算力调度',
+                        submodule_name: '池化',
+                        title: 'GPU 算力池调度',
+                        implementation_status: 'implemented',
+                        preconditions: docWithText('已完成节点纳管'),
+                        description: docWithText('支持按卡分配'),
+                        constraints: docWithText('单任务最多 8 卡'),
+                        pending_items: [],
+                        customized_fields: [],
+                        revision: 1,
+                        updated_at: '2026-12-15T00:00:00Z',
+                    },
+                    {
+                        id: 'item_2',
+                        project_id: 'prj_w2',
+                        source_requirement_id: null,
+                        source_product_line_id: '',
+                        source_req_code: '',
+                        source_version_id: null,
+                        source_version_no: null,
+                        module_name: '镜像服务',
+                        submodule_name: '同步',
+                        title: '镜像仓库同步',
+                        implementation_status: 'pending_confirmation',
+                        preconditions: EMPTY_RICH_DOC,
+                        description: docWithText('支持跨集群镜像同步'),
+                        constraints: EMPTY_RICH_DOC,
+                        pending_items: ['确认带宽上限'],
+                        customized_fields: [],
+                        revision: 1,
+                        updated_at: '2026-12-15T00:00:00Z',
+                    },
+                ],
+                latest_review: null,
+                can_edit: canEdit,
+            };
+        }
+
+        function makeOverview(): UnifiedProjectOverview {
+            return {
+                id: 'prj_w2',
+                name: '智算云交付项目',
+                customer: '某运营商',
+                platform_name: '智算平台',
+                owner: 'u1',
+                creator_name: 'admin',
+                status: 'draft',
+                edit_version: 1,
+                can_write: true,
+                can_manage_members: true,
+                member_count: 2,
+                workspaces: {
+                    manual: { enabled: false },
+                    prd: { enabled: true },
+                },
+            } as unknown as UnifiedProjectOverview;
+        }
+
+        it('collapses ProjectHub header during PRD authoring, renders 4-bar shell with toolbar outside doc-scroll, and restores on delivery or tab switch (E01/E02)', async () => {
+            Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
+            const ws = makeWorkspaceData(true);
+            let observedActive = false;
+
+            function LayoutObserver() {
+                const { isAuthoringActive } = usePrdLayoutState();
+                observedActive = isAuthoringActive;
+                return <div data-testid="layout-observer" data-active={isAuthoringActive ? 'true' : 'false'} />;
+            }
+
+            const api = {
+                get: vi.fn(async (path: string) => {
+                    if (path === '/projects/prj_w2/overview') return makeOverview();
+                    if (path === '/prd/projects/prj_w2') return ws;
+                    if (path === '/prd/projects/prj_w2/items/item_1') {
+                        return {
+                            item: ws.items[0],
+                            pinned_standard: { version_no: 1, source_filename: 'spec.docx', source_path: '1.1' },
+                            latest_standard: { version_no: 1 },
+                            diff_vs_pinned: {},
+                            upgrade_diff: null,
+                        };
+                    }
+                    if (path.startsWith('/prd/projects/prj_w2/deliveries')) return [];
+                    if (path.startsWith('/prd/projects/prj_w2/reviews')) return [];
+                    if (path.startsWith('/prd/projects/prj_w2/validation')) return { issues: [], error_count: 0, warning_count: 0, passed: true };
+                    if (path === '/projects/prj_w2/members') return [];
+                    if (path === '/users/directory') return [];
+                    return [];
+                }),
+                send: vi.fn(async (path: string) => {
+                    if (path.includes('/validate')) {
+                        return { issues: [], error_count: 0, warning_count: 0 };
+                    }
+                    return {};
+                }),
+            } as unknown as Api;
+
+            await act(async () => {
+                root.render(
+                    <DialogProvider>
+                        <PrdLayoutProvider>
+                            <LayoutObserver />
+                            <ProjectHub
+                                api={api}
+                                actor={{ id: 'u1', username: 'admin', role: 'admin' }}
+                                projectId="prj_w2"
+                                prdEnabled
+                                initialTab="prd"
+                                onBack={vi.fn()}
+                                onManageTemplates={vi.fn()}
+                                onManageAI={vi.fn()}
+                            />
+                        </PrdLayoutProvider>
+                    </DialogProvider>,
+                );
+            });
+            await flush();
+            await flush();
+
+            // Active authoring state hides ProjectHub header & renders 4-bar shell
+            expect(observedActive).toBe(true);
+            expect(container.querySelector('.hub-header')).toBeNull();
+            expect(container.querySelector('[data-testid="prd-author-project-bar"]')).not.toBeNull();
+            expect(container.querySelector('[data-testid="prd-author-req-bar"]')).not.toBeNull();
+            expect(container.querySelector('[data-testid="prd-author-toolbar-slot"]')).not.toBeNull();
+            expect(container.querySelector('[data-testid="prd-author-status-bar"]')).not.toBeNull();
+
+            // Toolbar is OUTSIDE .prd-doc-scroll
+            const docScroll = container.querySelector('[data-testid="prd-doc-scroll"]') as HTMLElement;
+            expect(docScroll.querySelector('[data-testid="prd-shared-toolbar"]')).toBeNull();
+            expect(container.querySelector('[data-testid="prd-author-toolbar-slot"] [data-testid="prd-shared-toolbar"]')).not.toBeNull();
+
+            // Switch to delivery -> authoring layout automatically restores to false, shows 返回编写
+            const deliveryBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('评审交付'),
+            ) as HTMLButtonElement;
+            await act(async () => {
+                deliveryBtn.click();
+            });
+            await flush();
+            expect(observedActive).toBe(false);
+            expect(container.querySelector('.hub-header')).not.toBeNull();
+
+            // Return to authoring -> authoring layout re-activates
+            const returnBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+                b.textContent?.includes('返回编写'),
+            ) as HTMLButtonElement;
+            await act(async () => {
+                returnBtn.click();
+            });
+            await flush();
+            expect(observedActive).toBe(true);
+
+            // Switch project tab to 成员与设置 -> authoring layout restores to false & hub-header returns
+            const tabSwitcher = container.querySelector('[data-testid="prd-project-tab-switcher"]') as HTMLButtonElement;
+            await act(async () => {
+                tabSwitcher.click();
+            });
+            const settingsItem = Array.from(container.querySelectorAll('[role="menuitem"]')).find((b) =>
+                b.textContent?.includes('成员与设置'),
+            ) as HTMLButtonElement;
+            await act(async () => {
+                settingsItem.click();
+            });
+            await flush();
+            expect(observedActive).toBe(false);
+            expect(container.querySelector('.hub-header')).not.toBeNull();
+        });
+
+        it('keeps edits typed during in-flight save (no clobber), handles 409 conflict, disables save when clean, and guards dirty leave (E05/E06/E07)', async () => {
+            Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
+            const ws = makeWorkspaceData(true);
+            let resolveFirstSave!: () => void;
+            const firstSaveGate = new Promise<void>((r) => {
+                resolveFirstSave = r;
+            });
+            let putCount = 0;
+
+            const sendSpy = vi.fn(async (path: string, method: string, body?: unknown) => {
+                if (path === '/prd/projects/prj_w2/items/item_1' && method === 'PUT') {
+                    putCount += 1;
+                    const payload = body as Record<string, unknown>;
+                    if (putCount === 1) {
+                        await firstSaveGate;
+                        return {
+                            item: {
+                                ...ws.items[0],
+                                title: String(payload.title),
+                                revision: 2,
+                            },
+                        };
+                    }
+                    if (putCount === 2) {
+                        throw new ApiError('PRD_VERSION_CONFLICT', 409, '该需求已被他人更新');
+                    }
+                }
+                throw new Error(`Unexpected ${method} ${path}`);
+            });
+
+            const api = {
+                get: vi.fn(async (path: string) => {
+                    if (path === '/prd/projects/prj_w2') return ws;
+                    if (path === '/prd/projects/prj_w2/items/item_1') {
+                        return {
+                            item: ws.items[0],
+                            pinned_standard: null,
+                            latest_standard: null,
+                            diff_vs_pinned: {},
+                            upgrade_diff: null,
+                        };
+                    }
+                    if (path === '/prd/projects/prj_w2/items/item_2') {
+                        return {
+                            item: ws.items[1],
+                            pinned_standard: null,
+                            latest_standard: null,
+                            diff_vs_pinned: {},
+                            upgrade_diff: null,
+                        };
+                    }
+                    throw new Error(`Unexpected GET ${path}`);
+                }),
+                send: sendSpy,
+            } as unknown as Api;
+
+            await act(async () => {
+                root.render(
+                    <DialogProvider>
+                        <PrdLayoutProvider>
+                            <PrdWorkspace api={api} projectId="prj_w2" onBack={vi.fn()} />
+                        </PrdLayoutProvider>
+                    </DialogProvider>,
+                );
+            });
+            await flush();
+
+            // Select item_1
+            await act(async () => {
+                (container.querySelector('[data-testid="toc-node-toc_req_1"]') as HTMLElement).click();
+            });
+            await flush();
+
+            // Clean state: 保存 button is disabled (#31), status bar shows 已保存 (not 修订 #)
+            const findSaveBtn = () =>
+                Array.from(container.querySelectorAll('[data-testid="prd-author-req-bar"] button')).find((b) =>
+                    b.textContent?.includes('保存'),
+                ) as HTMLButtonElement;
+            expect(findSaveBtn().disabled).toBe(true);
+            expect(container.querySelector('[data-testid="prd-save-status"]')?.textContent).toBe('已保存');
+            expect(container.textContent).not.toContain('修订 #');
+
+            // Edit to A -> save button enabled, click save (in-flight)
+            const titleInput = container.querySelector('input[aria-label="子功能名称"]') as HTMLInputElement;
+            await act(async () => {
+                setNativeValue(titleInput, 'GPU 算力池调度-A');
+            });
+            expect(findSaveBtn().disabled).toBe(false);
+            expect(container.querySelector('[data-testid="prd-save-status"]')?.textContent).toBe('未保存');
+
+            await act(async () => {
+                findSaveBtn().click();
+            });
+            expect(container.querySelector('[data-testid="prd-save-status"]')?.textContent).toBe('保存中…');
+
+            // Continue typing B while save A is in flight
+            await act(async () => {
+                setNativeValue(titleInput, 'GPU 算力池调度-A+B');
+            });
+
+            // Resolve save A -> input MUST remain A+B and status MUST stay 未保存!
+            await act(async () => {
+                resolveFirstSave();
+            });
+            await flush();
+            await flush();
+            expect(titleInput.value).toBe('GPU 算力池调度-A+B');
+            expect(container.querySelector('[data-testid="prd-save-status"]')?.textContent).toBe('未保存');
+
+            // Save again -> sends expected_revision: 2, hits 409 conflict -> local input preserved & banner shown
+            await act(async () => {
+                findSaveBtn().click();
+            });
+            await flush();
+            expect(sendSpy).toHaveBeenLastCalledWith(
+                '/prd/projects/prj_w2/items/item_1',
+                'PUT',
+                expect.objectContaining({
+                    expected_revision: 2,
+                    title: 'GPU 算力池调度-A+B',
+                }),
+            );
+            expect(titleInput.value).toBe('GPU 算力池调度-A+B');
+            expect(container.querySelector('[data-testid="prd-save-status"]')?.textContent).toBe('服务端已有更新');
+            expect(container.querySelector('[data-testid="prd-item-conflict-banner"]')).not.toBeNull();
+
+            // Dirty leave guard on clicking 下一条 -> 3-choice dialog appears, clicking 取消 keeps item_1
+            const nextBtn = Array.from(container.querySelectorAll('[data-testid="prd-author-status-bar"] button')).find((b) =>
+                b.textContent?.includes('下一条'),
+            ) as HTMLButtonElement;
+            await act(async () => {
+                nextBtn.click();
+            });
+            await flush();
+            const leaveDialog = document.querySelector('[data-testid="prd-unsaved-leave-dialog"]') as HTMLElement;
+            expect(leaveDialog).not.toBeNull();
+            expect(leaveDialog.textContent).toContain('保存后继续');
+            expect(leaveDialog.textContent).toContain('放弃修改');
+            const cancelBtn = Array.from(leaveDialog.querySelectorAll('button')).find((b) =>
+                b.textContent?.trim() === '取消',
+            ) as HTMLButtonElement;
+            await act(async () => {
+                cancelBtn.click();
+            });
+            await flush();
+            expect(titleInput.value).toBe('GPU 算力池调度-A+B');
+        });
+    });
+
+    describe('6. Wave 2 Stage D: PrdImportReview drawer shared PrdDocumentEditor, Ctrl+S save-only & readonly published', () => {
+        const LINES: PrdProductLine[] = [
+            { id: 'ai', name: '智算平台', code_prefix: 'AI', position: 0, requirement_count: 1 },
+        ];
+
+        function makeBatch(): PrdImportBatch {
+            return {
+                id: 'b_w2',
+                product_line_id: 'ai',
+                filename: 'spec.docx',
+                sha256: 'abc123',
+                bytes: 1024,
+                parser_version: 'v1',
+                state: 'succeeded',
+                attempts: 1,
+                error_code: '',
+                error_message: '',
+                candidate_count: 2,
+                published_count: 1,
+                created_by: 'u1',
+                created_at: '2026-12-15T00:00:00Z',
+                updated_at: '2026-12-15T00:00:00Z',
+                diagnostics: [],
+                outline: [
+                    {
+                        index: 0,
+                        level: 2,
+                        title: '训练任务提交',
+                        raw_title: '2.1 训练任务提交',
+                        path: '2 / 2.1',
+                        preview: '支持分布式训练',
+                        locator: {},
+                        block_count: 2,
+                    },
+                ],
+                existing_requirements: [
+                    {
+                        id: 'req_dup',
+                        req_code: 'AI-009',
+                        title: '训练任务提交',
+                        module_name: '训练',
+                        submodule_name: '任务',
+                        edit_status: 'published',
+                        latest_version_no: 2,
+                    },
+                ],
+                candidates: [
+                    {
+                        id: 'c_pending',
+                        batch_id: 'b_w2',
+                        position: 0,
+                        module_name: '训练管理',
+                        submodule_name: '任务',
+                        title: '训练任务提交',
+                        preconditions: docWithText('已配置算力队列'),
+                        description: docWithText('支持提交多机多卡训练任务'),
+                        constraints: docWithText('单任务最多 64 卡'),
+                        implementation_status: 'implemented',
+                        pending_items: [],
+                        mapping_mode: 'structured',
+                        source_path: '2 / 2.1 训练任务提交',
+                        source_locator: {},
+                        diagnostics: [],
+                        status: 'pending',
+                        target_req_id: null,
+                        published_req_id: null,
+                        published_version_id: null,
+                        matched_requirement: {
+                            id: 'req_dup',
+                            req_code: 'AI-009',
+                            title: '训练任务提交',
+                            module_name: '训练',
+                            submodule_name: '任务',
+                            edit_status: 'published',
+                            latest_version_no: 2,
+                        },
+                        updated_at: '2026-12-15T00:00:00Z',
+                    },
+                    {
+                        id: 'c_published',
+                        batch_id: 'b_w2',
+                        position: 1,
+                        module_name: '开发环境',
+                        submodule_name: '实例',
+                        title: '已发布条目',
+                        preconditions: docWithText('前提'),
+                        description: docWithText('说明'),
+                        constraints: docWithText('约束'),
+                        implementation_status: 'implemented',
+                        pending_items: [],
+                        mapping_mode: 'structured',
+                        source_path: '1 / 1.1',
+                        source_locator: {},
+                        diagnostics: [],
+                        status: 'published',
+                        published_req_id: 'req_1',
+                        published_version_id: 'ver_1',
+                        published_req_code: 'AI-001',
+                        published_version_no: 1,
+                        target_req_id: null,
+                        updated_at: '2026-12-15T00:00:00Z',
+                    },
+                ],
+            };
+        }
+
+        it('replaces 3 separate editors with shared PrdDocumentEditor, keeps conflict/source visible, Ctrl+S saves without publishing, and renders published candidate readonly without toolbar (E11)', async () => {
+            const batch = makeBatch();
+            const sendSpy = vi.fn(async (path: string, method: string) => {
+                if (path === '/prd/imports/b_w2/candidates/c_pending' && method === 'PUT') {
+                    return { ok: true };
+                }
+                throw new Error(`Unexpected ${method} ${path}`);
+            });
+
+            const api = {
+                get: vi.fn(async (path: string) => {
+                    if (path === '/prd/imports') return [batch];
+                    if (path === '/prd/imports/b_w2') return batch;
+                    if (path === '/prd/import-rules') return [];
+                    throw new Error(`Unexpected GET ${path}`);
+                }),
+                send: sendSpy,
+            } as unknown as Api;
+
+            await act(async () => {
+                root.render(
+                    <DialogProvider>
+                        <PrdImportReview api={api} productLines={LINES} selectedLine="ai" />
+                    </DialogProvider>,
+                );
+            });
+            await flush();
+            await flush();
+
+            // Open pending candidate drawer
+            const editPendingBtn = container.querySelector('button[aria-label="编辑 训练任务提交"]') as HTMLButtonElement;
+            await act(async () => {
+                editPendingBtn.click();
+            });
+            await flush();
+
+            const drawer = container.querySelector('[data-testid="prd-import-edit-drawer"]') as HTMLElement;
+            expect(drawer).not.toBeNull();
+            // Single shared PrdDocumentEditor + single shared toolbar (no 3 separate toolbars)
+            expect(drawer.querySelectorAll('[data-testid="prd-document-editor"]').length).toBe(1);
+            expect(drawer.querySelectorAll('[data-testid="prd-shared-toolbar"]').length).toBe(1);
+            // Source ref & duplicate conflict box remain always visible
+            expect(drawer.querySelector('[data-testid="prd-drawer-source-ref"]')).not.toBeNull();
+            expect(drawer.querySelector('[data-testid="prd-drawer-target-box"]')).not.toBeNull();
+
+            // Edit title and press Ctrl+S -> saves candidate via PUT, NEVER calls /publish
+            const titleInput = drawer.querySelector('input[value="训练任务提交"]') as HTMLInputElement;
+            await act(async () => {
+                setNativeValue(titleInput, '训练任务提交-修订');
+            });
+            await act(async () => {
+                window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true }));
+            });
+            await flush();
+            expect(sendSpy).toHaveBeenCalledWith(
+                '/prd/imports/b_w2/candidates/c_pending',
+                'PUT',
+                expect.objectContaining({ title: '训练任务提交-修订' }),
+            );
+            expect(sendSpy).not.toHaveBeenCalledWith('/prd/imports/b_w2/publish', 'POST', expect.anything());
+
+            // Switch to published candidate -> readonly PrdDocumentEditor with ZERO shared toolbars
+            const nextBtn = Array.from(drawer.querySelectorAll('button')).find((b) =>
+                b.textContent?.trim() === '下一条',
+            ) as HTMLButtonElement;
+            await act(async () => {
+                nextBtn.click();
+            });
+            await flush();
+            const docEditor = drawer.querySelector('[data-testid="prd-document-editor"]') as HTMLElement;
+            expect(docEditor.getAttribute('data-editable')).toBe('false');
+            expect(drawer.querySelector('[data-testid="prd-shared-toolbar"]')).toBeNull();
         });
     });
 });

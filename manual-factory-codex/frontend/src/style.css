@@ -179,3 +179,7 @@
 .app-shell.sidebar-collapsed .app-sidebar footer{flex-direction:column;justify-content:center;gap:10px;margin-top:auto;padding:14px 0}
 .app-shell.sidebar-collapsed .app-sidebar footer>button{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:6px;color:#9bb6a7}
 .app-shell.sidebar-collapsed .app-sidebar footer>button:hover{background:#2b5144;color:#f1f6eb}
+/* PRD Immersive Authoring Shell */
+.app-shell.prd-authoring-immersive{height:100dvh;min-height:0;overflow:hidden}
+.app-shell.prd-authoring-immersive .app-main{margin-left:0;width:100%;height:100dvh;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.project-hub.prd-authoring-immersive{height:100dvh;min-height:0;overflow:hidden}

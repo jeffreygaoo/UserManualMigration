@@ -390,6 +390,7 @@ describe('V1.2.5 Frontend Enhancements (Backlog #10 ~ #16)', () => {
                 },
             });
 
+            Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
             await act(async () => {
                 root.render(<PrdWorkspace api={api} projectId="prj_001" onBack={vi.fn()} />);
             });
@@ -928,12 +929,13 @@ describe('V1.2.5 Frontend Enhancements (Backlog #10 ~ #16)', () => {
             );
 
             // 2. PrdWorkspace adopt preview & commit
+            Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
             await act(async () => {
                 root.render(<PrdWorkspace api={api} projectId="prj_001" onBack={vi.fn()} />);
             });
             await flush();
             await act(async () => {
-                (Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('跨产品线选配需求')) as HTMLButtonElement).click();
+                (Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('选配需求')) as HTMLButtonElement).click();
             });
             await flush();
             const adoptModal = container.querySelector('[role="dialog"][aria-label="跨产品线选配标准需求"]') as HTMLElement;

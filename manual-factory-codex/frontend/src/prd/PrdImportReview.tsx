@@ -25,7 +25,13 @@ import { Api, ApiError } from '../api';
 import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, Toast, useDialog } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdAiSplitModal from './PrdAiSplitModal';
-import PrdRichEditor from './PrdRichEditor';
+import PrdDocumentEditor, { type PrdDocumentSection } from './PrdDocumentEditor';
+import {
+    canonicalSerialize,
+    normalizeRichDoc,
+    useCtrlSaveShortcut,
+    usePrdEditorSession,
+} from './usePrdEditorSession';
 import type {
     ImplementationStatus,
     PrdDeleteImportBatchResult,
@@ -38,7 +44,7 @@ import type {
     PrdProductLine,
     RichDoc,
 } from './types';
-import { BATCH_STATE_LABELS, DIAGNOSTIC_CODE_LABELS, IMPL_LABELS } from './types';
+import { BATCH_STATE_LABELS, DIAGNOSTIC_CODE_LABELS, EMPTY_RICH_DOC, IMPL_LABELS } from './types';
 
 function blockLabel(block: Record<string, unknown>): string {
     if (typeof block.text === 'string') return block.text;
@@ -150,6 +156,47 @@ function isCandidateNeedsAction(cand: PrdImportCandidate): boolean {
     return readinessState === 'conflict' || readinessState === 'blocked';
 }
 
+type CandidateDraft = {
+    title: string;
+    module_name: string;
+    submodule_name: string;
+    source_path: string;
+    implementation_status: ImplementationStatus;
+    target_req_id: string;
+    pending_text: string;
+    preconditions: RichDoc;
+    description: RichDoc;
+    constraints: RichDoc;
+};
+
+const EMPTY_CANDIDATE_DRAFT: CandidateDraft = {
+    title: '',
+    module_name: '',
+    submodule_name: '',
+    source_path: '',
+    implementation_status: 'implemented',
+    target_req_id: '',
+    pending_text: '',
+    preconditions: EMPTY_RICH_DOC,
+    description: EMPTY_RICH_DOC,
+    constraints: EMPTY_RICH_DOC,
+};
+
+function draftFromCandidate(cand: PrdImportCandidate): CandidateDraft {
+    return {
+        title: cand.title,
+        module_name: cand.module_name,
+        submodule_name: cand.submodule_name,
+        source_path: cand.source_path,
+        implementation_status: cand.implementation_status,
+        target_req_id: cand.target_req_id || '',
+        pending_text: (cand.pending_items || []).join('\n'),
+        preconditions: normalizeRichDoc(cand.preconditions),
+        description: normalizeRichDoc(cand.description),
+        constraints: normalizeRichDoc(cand.constraints),
+    };
+}
+
 export default function PrdImportReview({
     api,
     productLines,
@@ -195,31 +242,6 @@ export default function PrdImportReview({
     const initializedBatchIdRef = useRef<string>('');
     const detailReqSeqRef = useRef(0);
     const idempotencyKeyRef = useRef<{ sig: string; key: string } | null>(null);
-
-    // Editable state for active candidate
-    const [editTitle, setEditTitle] = useState('');
-    const [editMod, setEditMod] = useState('');
-    const [editSub, setEditSub] = useState('');
-    const [editPath, setEditPath] = useState('');
-    const [editImpl, setEditImpl] = useState<ImplementationStatus>('implemented');
-    const [editTargetReqId, setEditTargetReqId] = useState('');
-    const [editPending, setEditPending] = useState('');
-    const [editPre, setEditPre] = useState<RichDoc>({ type: 'doc', content: [{ type: 'paragraph' }] });
-    const [editDesc, setEditDesc] = useState<RichDoc>({ type: 'doc', content: [{ type: 'paragraph' }] });
-    const [editCons, setEditCons] = useState<RichDoc>({ type: 'doc', content: [{ type: 'paragraph' }] });
-
-    function loadCandidateDraft(cand: PrdImportCandidate) {
-        setEditTitle(cand.title);
-        setEditMod(cand.module_name);
-        setEditSub(cand.submodule_name);
-        setEditPath(cand.source_path);
-        setEditImpl(cand.implementation_status);
-        setEditTargetReqId(cand.target_req_id || '');
-        setEditPending((cand.pending_items || []).join('\n'));
-        setEditPre(cand.preconditions);
-        setEditDesc(cand.description);
-        setEditCons(cand.constraints);
-    }
 
     useEffect(() => { setSplitAfter(''); }, [activeCandId]);
 
@@ -392,27 +414,93 @@ export default function PrdImportReview({
         }
     }, [matchedOutlineIndex, activeCandId]);
 
-    const hasUnsavedChanges = Boolean(
-        activeCand &&
-            (editTitle !== activeCand.title ||
-                editMod !== activeCand.module_name ||
-                editSub !== activeCand.submodule_name ||
-                editPath !== activeCand.source_path ||
-                editImpl !== activeCand.implementation_status ||
-                editTargetReqId !== (activeCand.target_req_id || '') ||
-                editPending !== (activeCand.pending_items || []).join('\n') ||
-                JSON.stringify(editPre) !== JSON.stringify(activeCand.preconditions) ||
-                JSON.stringify(editDesc) !== JSON.stringify(activeCand.description) ||
-                JSON.stringify(editCons) !== JSON.stringify(activeCand.constraints)),
-    );
+    const candEntityKey = batch && activeCand ? `import:${batch.id}:cand:${activeCand.id}` : 'import:none';
+    const candEntityKeyRef = useRef(candEntityKey);
+    candEntityKeyRef.current = candEntityKey;
 
-    async function confirmDiscardIfDirty(message: string): Promise<boolean> {
-        if (!hasUnsavedChanges) return true;
-        return dialog.confirm({ title: '放弃未保存修改', message, tone: 'danger' });
+    const candSession = usePrdEditorSession<CandidateDraft>({
+        entityKey: candEntityKey,
+        initialValue: activeCand ? draftFromCandidate(activeCand) : EMPTY_CANDIDATE_DRAFT,
+        enableBeforeUnload: drawerOpen,
+    });
+
+    const loadCandidateDraft = (cand: PrdImportCandidate) => {
+        candSession.resetBaseline(draftFromCandidate(cand), { clearLastSaved: true });
+    };
+
+    const hasUnsavedChanges = Boolean(activeCand && candSession.isDirty);
+
+    async function saveCandidate(options?: { advanceToNext?: boolean }): Promise<boolean> {
+        if (!batch || !activeCand || activeCand.status === 'published') return false;
+        const nextTargetId = options?.advanceToNext ? nextCand?.id || '' : '';
+        const targetBatchId = batch.id;
+        const targetCandId = activeCand.id;
+        const targetCandStatus = activeCand.status;
+        setError('');
+
+        const res = await candSession.runSave(async ({ snapshot }) => {
+            await api.send(`/prd/imports/${targetBatchId}/candidates/${targetCandId}`, 'PUT', {
+                title: snapshot.title,
+                module_name: snapshot.module_name,
+                submodule_name: snapshot.submodule_name,
+                source_path: snapshot.source_path,
+                implementation_status: snapshot.implementation_status,
+                target_req_id: snapshot.target_req_id || null,
+                status: targetCandStatus === 'ignored' ? 'ignored' : 'pending',
+                pending_items: snapshot.pending_text
+                    .split('\n')
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                preconditions: snapshot.preconditions,
+                description: snapshot.description,
+                constraints: snapshot.constraints,
+            });
+            return { baseline: snapshot };
+        });
+
+        if (!res.ok) {
+            if (!res.skipped && !res.stale && res.error instanceof Error) {
+                setError(res.error.message);
+            }
+            return false;
+        }
+
+        setIssueHighlights((prev) => {
+            if (!(targetCandId in prev)) return prev;
+            const next = { ...prev };
+            delete next[targetCandId];
+            return next;
+        });
+
+        const refreshed = await reloadDetail(targetBatchId);
+        if (options?.advanceToNext && nextTargetId) {
+            setActiveCandId(nextTargetId);
+            setNotice('候选需求修改已保存，已切换至下一条候选。');
+        } else {
+            if (refreshed) {
+                const updatedCand = refreshed.candidates?.find((c) => c.id === targetCandId);
+                if (updatedCand && !res.stillDirty) {
+                    candSession.resetBaseline(draftFromCandidate(updatedCand));
+                }
+            }
+            setNotice('候选需求修改已保存。');
+        }
+        return true;
+    }
+
+    async function confirmLeaveCandidateIfDirty(message: string): Promise<boolean> {
+        if (!activeCand || activeCand.status === 'published') return true;
+        return candSession.confirmLeaveIfDirty(dialog, () => saveCandidate(), {
+            title: '存在未保存修改',
+            message,
+            saveLabel: '保存后继续',
+            discardLabel: '放弃修改',
+            cancelLabel: '取消',
+        });
     }
 
     async function requestCloseDrawer() {
-        if (!(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并关闭编辑抽屉吗？'))) {
+        if (!(await confirmLeaveCandidateIfDirty('当前候选存在未保存修改，是否保存后再关闭编辑抽屉？'))) {
             return;
         }
         if (activeCand) loadCandidateDraft(activeCand);
@@ -421,29 +509,26 @@ export default function PrdImportReview({
 
     async function requestSwitchCandidate(targetCand: PrdImportCandidate) {
         if (targetCand.id === activeCandId) return;
-        if (!(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？'))) {
+        if (!(await confirmLeaveCandidateIfDirty('当前候选存在未保存修改，是否保存后再切换条目？'))) {
             return;
         }
         setError('');
-        loadCandidateDraft(targetCand);
         setActiveCandId(targetCand.id);
     }
 
     async function handleSelectRow(cand: PrdImportCandidate) {
         if (cand.id === activeCandId) return;
-        if (drawerOpen && !(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？'))) {
+        if (drawerOpen && !(await confirmLeaveCandidateIfDirty('当前候选存在未保存修改，是否保存后再切换条目？'))) {
             return;
         }
-        loadCandidateDraft(cand);
         setActiveCandId(cand.id);
     }
 
     async function handleOpenEditDrawer(cand: PrdImportCandidate) {
         if (cand.id !== activeCandId) {
-            if (drawerOpen && !(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？'))) {
+            if (drawerOpen && !(await confirmLeaveCandidateIfDirty('当前候选存在未保存修改，是否保存后再切换条目？'))) {
                 return;
             }
-            loadCandidateDraft(cand);
             setActiveCandId(cand.id);
         }
         setError('');
@@ -459,10 +544,9 @@ export default function PrdImportReview({
             return;
         }
         if (cand.id !== activeCandId) {
-            if (drawerOpen && !(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？'))) {
+            if (drawerOpen && !(await confirmLeaveCandidateIfDirty('当前候选存在未保存修改，是否保存后再切换条目？'))) {
                 return;
             }
-            loadCandidateDraft(cand);
             setActiveCandId(cand.id);
         }
         setError('');
@@ -470,16 +554,31 @@ export default function PrdImportReview({
     }
 
     useEffect(() => {
-        if (!activeCand) return;
-        loadCandidateDraft(activeCand);
+        if (!activeCand || candSession.isSaving) return;
+        candSession.resetBaseline(draftFromCandidate(activeCand), { clearLastSaved: true });
     }, [activeCand?.id, activeCand?.updated_at]);
+
+    useCtrlSaveShortcut(
+        drawerOpen &&
+            Boolean(batch && activeCand && activeCand.status !== 'published' && canEdit) &&
+            !showAiSplit &&
+            !showAiComplete &&
+            !showMergeModal,
+        () => {
+            void saveCandidate();
+        },
+    );
 
     useEffect(() => {
         if (!drawerOpen) return;
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape' && !showAiSplit && !showAiComplete) {
+                const openModals = document.querySelectorAll(
+                    '[role="dialog"][aria-modal="true"]:not([data-testid="prd-import-edit-drawer"])',
+                );
+                if (openModals.length > 0) return;
                 e.preventDefault();
-                requestCloseDrawer();
+                void requestCloseDrawer();
             }
         };
         window.addEventListener('keydown', onKeyDown);
@@ -515,53 +614,6 @@ export default function PrdImportReview({
             setActiveBatchId(created.id);
         } catch (e) {
             setError((e as Error).message);
-        } finally {
-            setBusy(false);
-        }
-    }
-
-    async function saveCandidate(options?: { advanceToNext?: boolean }): Promise<boolean> {
-        if (!batch || !activeCand) return false;
-        const nextTargetId = options?.advanceToNext ? nextCand?.id || '' : '';
-        setBusy(true);
-        setError('');
-        try {
-            await api.send(`/prd/imports/${batch.id}/candidates/${activeCand.id}`, 'PUT', {
-                title: editTitle,
-                module_name: editMod,
-                submodule_name: editSub,
-                source_path: editPath,
-                implementation_status: editImpl,
-                target_req_id: editTargetReqId || null,
-                status: activeCand.status === 'ignored' ? 'ignored' : 'pending',
-                pending_items: editPending.split('\n').map((s) => s.trim()).filter(Boolean),
-                preconditions: editPre,
-                description: editDesc,
-                constraints: editCons,
-            });
-            setIssueHighlights((prev) => {
-                if (!(activeCand.id in prev)) return prev;
-                const next = { ...prev };
-                delete next[activeCand.id];
-                return next;
-            });
-            const refreshed = await reloadDetail(batch.id);
-            if (options?.advanceToNext && nextTargetId) {
-                const refreshedNext = refreshed?.candidates?.find((c) => c.id === nextTargetId);
-                if (refreshedNext) {
-                    loadCandidateDraft(refreshedNext);
-                    setActiveCandId(refreshedNext.id);
-                } else {
-                    setActiveCandId(nextTargetId);
-                }
-                setNotice('候选需求修改已保存，已切换至下一条候选。');
-            } else {
-                setNotice('候选需求修改已保存。');
-            }
-            return true;
-        } catch (e) {
-            setError((e as Error).message);
-            return false;
         } finally {
             setBusy(false);
         }
@@ -849,10 +901,9 @@ export default function PrdImportReview({
         const linkedCand = outlineIndexToCandidate.get(o.index);
         if (!linkedCand) return;
         if (linkedCand.id !== activeCandId) {
-            if (drawerOpen && !(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换条目吗？'))) {
+            if (drawerOpen && !(await confirmLeaveCandidateIfDirty('当前候选存在未保存修改，是否保存后再切换条目？'))) {
                 return;
             }
-            loadCandidateDraft(linkedCand);
             setActiveCandId(linkedCand.id);
         }
         if (!filteredCandidates.some((c) => c.id === linkedCand.id)) {
@@ -951,7 +1002,7 @@ export default function PrdImportReview({
                                     void (async () => {
                                         if (
                                             drawerOpen &&
-                                            !(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换产品线吗？'))
+                                            !(await confirmLeaveCandidateIfDirty('当前候选存在未保存修改，是否保存后再切换产品线？'))
                                         ) {
                                             return;
                                         }
@@ -1009,7 +1060,7 @@ export default function PrdImportReview({
                                     void (async () => {
                                         if (
                                             drawerOpen &&
-                                            !(await confirmDiscardIfDirty('当前候选存在未保存修改，确定放弃未保存草稿并切换导入批次吗？'))
+                                            !(await confirmLeaveCandidateIfDirty('当前候选存在未保存修改，是否保存后再切换导入批次？'))
                                         ) {
                                             return;
                                         }
@@ -1412,28 +1463,28 @@ export default function PrdImportReview({
                                 <div className="prd-inline-actions">
                                     <Button
                                         type="button"
-                                        disabled={busy || !prevCand}
-                                        onClick={() => prevCand && requestSwitchCandidate(prevCand)}
+                                        disabled={busy || candSession.isSaving || !prevCand}
+                                        onClick={() => prevCand && void requestSwitchCandidate(prevCand)}
                                     >
                                         <ChevronLeft size={14} />上一条
                                     </Button>
                                     <Button
                                         type="button"
-                                        disabled={busy || !nextCand}
-                                        onClick={() => nextCand && requestSwitchCandidate(nextCand)}
+                                        disabled={busy || candSession.isSaving || !nextCand}
+                                        onClick={() => nextCand && void requestSwitchCandidate(nextCand)}
                                     >
                                         下一条<ChevronRight size={14} />
                                     </Button>
                                 </div>
-                                {activeCand.status !== 'published' && (
+                                {activeCand.status !== 'published' && canEdit && (
                                     <div className="prd-inline-actions">
-                                        <Button type="button" disabled={busy} onClick={() => setShowAiComplete(true)}>
+                                        <Button type="button" disabled={busy || candSession.isSaving} onClick={() => setShowAiComplete(true)}>
                                             <Sparkles size={14} />AI 补写
                                         </Button>
                                         {activeCand.status === 'pending' && (
                                             <Button
                                                 type="button"
-                                                disabled={busy || (activeCand.description.content?.length ?? 0) < 2}
+                                                disabled={busy || candSession.isSaving || (activeCand.description.content?.length ?? 0) < 2}
                                                 title={
                                                     (activeCand.description.content?.length ?? 0) < 2
                                                         ? '正文块数需不少于 2 块才可使用 AI 拆分'
@@ -1441,18 +1492,18 @@ export default function PrdImportReview({
                                                           ? '当前候选存在未保存修改，请先点击「保存修改」后再执行 AI 拆分'
                                                           : '使用 AI 智能识别并拆分多个子功能'
                                                 }
-                                                onClick={() => handleOpenAiSplit(activeCand)}
+                                                onClick={() => void handleOpenAiSplit(activeCand)}
                                             >
                                                 <Sparkles size={14} />AI 智能拆分
                                             </Button>
                                         )}
-                                        <Button type="button" disabled={busy} onClick={() => void saveCandidate()}>
-                                            <Save size={14} />保存修改
+                                        <Button type="button" disabled={busy || candSession.isSaving} onClick={() => void saveCandidate()}>
+                                            <Save size={14} />{candSession.isSaving ? '保存中…' : '保存修改'}
                                         </Button>
                                         <Button
                                             type="button"
                                             kind="primary"
-                                            disabled={busy || !nextCand}
+                                            disabled={busy || candSession.isSaving || !nextCand}
                                             onClick={() => void saveCandidate({ advanceToNext: true })}
                                         >
                                             保存并下一条
@@ -1462,7 +1513,7 @@ export default function PrdImportReview({
                             </div>
                         </header>
 
-                        <div className="prd-import-drawer-body">
+                        <div className="prd-import-drawer-body prd-thin-scroll">
                             <ErrorBox error={error} onClose={() => setError('')} />
 
                             {activeReadiness?.readinessState === 'blocked' && (
@@ -1476,11 +1527,11 @@ export default function PrdImportReview({
                                 </div>
                             )}
 
-                            <details className="prd-drawer-source-ref" data-testid="prd-drawer-source-ref" open>
-                                <summary>
+                            <div className="prd-drawer-source-ref" data-testid="prd-drawer-source-ref">
+                                <div className="prd-drawer-source-ref-title">
                                     <BookOpen size={13} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
                                     原文对照信息
-                                </summary>
+                                </div>
                                 <div className="prd-drawer-source-ref-body">
                                     <div>
                                         <b>章节路径：</b>
@@ -1502,94 +1553,191 @@ export default function PrdImportReview({
                                         <div className="muted">暂未匹配到原文章节大纲摘要。</div>
                                     )}
                                 </div>
-                            </details>
+                            </div>
 
-                            <div className="form-columns">
-                                <Field label="子功能名称"><input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
-                                <Field label="实现状态">
-                                    <select value={editImpl} onChange={(e) => setEditImpl(e.target.value as ImplementationStatus)} disabled={activeCand.status === 'published'}>
-                                        <option value="implemented">已实现</option>
-                                        <option value="pending_confirmation">待确认</option>
-                                        <option value="not_developed">未开发</option>
-                                    </select>
-                                </Field>
-                            </div>
-                            <div className="form-columns">
-                                <Field label="所属模块"><input value={editMod} onChange={(e) => setEditMod(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
-                                <Field label="子模块"><input value={editSub} onChange={(e) => setEditSub(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
-                            </div>
-                            <Field label="原文标题路径"><input value={editPath} onChange={(e) => setEditPath(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
-                            {activeCand.status !== 'published' && Boolean(activeCand.matched_requirement || activeCand.target_req_id || editTargetReqId) && (
-                                <div
-                                    className="prd-diff-box"
-                                    data-testid="prd-drawer-target-box"
-                                    style={{
-                                        marginBottom: 4,
-                                        borderColor: activeCand.matched_requirement ? '#f59e0b' : '#cbd5e1',
-                                        background: activeCand.matched_requirement ? '#fffbeb' : '#f8fafc',
-                                    }}
-                                >
-                                    {activeCand.matched_requirement && (
-                                        <div style={{ marginBottom: 8 }}>
-                                            <b style={{ color: '#92400e' }}>
-                                                检测到重名冲突：{activeCand.matched_requirement.req_code} · {activeCand.matched_requirement.title}（当前 v{activeCand.matched_requirement.latest_version_no || 0}）
-                                            </b>
-                                            <div className="prd-inline-actions" style={{ marginTop: 6 }}>
-                                                <Button
-                                                    type="button"
-                                                    kind="primary"
-                                                    disabled={busy}
-                                                    onClick={() => {
-                                                        setEditTargetReqId(activeCand.matched_requirement!.id);
-                                                    }}
-                                                >
-                                                    推荐：更新为新版本（{activeCand.matched_requirement.req_code} v{activeCand.matched_requirement.latest_version_no || 0}）
-                                                </Button>
+                            {activeCand.status !== 'published' &&
+                                Boolean(activeCand.matched_requirement || activeCand.target_req_id || candSession.value.target_req_id) && (
+                                    <div
+                                        className="prd-diff-box"
+                                        data-testid="prd-drawer-target-box"
+                                        style={{
+                                            marginBottom: 4,
+                                            borderColor: activeCand.matched_requirement ? '#f59e0b' : '#cbd5e1',
+                                            background: activeCand.matched_requirement ? '#fffbeb' : '#f8fafc',
+                                        }}
+                                    >
+                                        {activeCand.matched_requirement && (
+                                            <div style={{ marginBottom: 8 }}>
+                                                <b style={{ color: '#92400e' }}>
+                                                    检测到重名冲突：{activeCand.matched_requirement.req_code} · {activeCand.matched_requirement.title}（当前 v{activeCand.matched_requirement.latest_version_no || 0}）
+                                                </b>
+                                                <div className="prd-inline-actions" style={{ marginTop: 6 }}>
+                                                    <Button
+                                                        type="button"
+                                                        kind="primary"
+                                                        disabled={busy || candSession.isSaving}
+                                                        onClick={() => {
+                                                            candSession.updateValue((prev) => ({
+                                                                ...prev,
+                                                                target_req_id: activeCand.matched_requirement!.id,
+                                                            }));
+                                                        }}
+                                                    >
+                                                        推荐：更新为新版本（{activeCand.matched_requirement.req_code} v{activeCand.matched_requirement.latest_version_no || 0}）
+                                                    </Button>
+                                                </div>
+                                                <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>
+                                                    确认更新目标并保存后可勾选纳入发布；也可直接修改下方「子功能名称」并选择「新建标准需求条目」作为新需求入库。
+                                                </p>
                                             </div>
-                                            <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>
-                                                确认更新目标并保存后可勾选纳入发布；也可直接修改上方「子功能名称」并选择「新建标准需求条目」作为新需求入库。
-                                            </p>
-                                        </div>
-                                    )}
-                                    <Field label="入库去向（更新已有标准需求）">
-                                        <select value={editTargetReqId} onChange={(e) => setEditTargetReqId(e.target.value)}>
-                                            <option value="">新建标准需求条目</option>
-                                            {targetRequirementOptions.map((er) => (
-                                                <option key={er.id} value={er.id}>
-                                                    更新 {er.req_code} · {er.title} (v{er.latest_version_no || 0})
-                                                </option>
-                                            ))}
+                                        )}
+                                        <Field label="入库去向（更新已有标准需求）">
+                                            <select
+                                                value={candSession.value.target_req_id}
+                                                disabled={!canEdit || candSession.isSaving}
+                                                onChange={(e) =>
+                                                    candSession.updateValue((prev) => ({
+                                                        ...prev,
+                                                        target_req_id: e.target.value,
+                                                    }))
+                                                }
+                                            >
+                                                <option value="">新建标准需求条目</option>
+                                                {targetRequirementOptions.map((er) => (
+                                                    <option key={er.id} value={er.id}>
+                                                        更新 {er.req_code} · {er.title} (v{er.latest_version_no || 0})
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </Field>
+                                    </div>
+                                )}
+
+                            <div className="prd-import-drawer-meta-card">
+                                <div className="form-columns">
+                                    <Field label="子功能名称">
+                                        <input
+                                            value={candSession.value.title}
+                                            onChange={(e) =>
+                                                candSession.updateValue((prev) => ({ ...prev, title: e.target.value }))
+                                            }
+                                            disabled={activeCand.status === 'published' || !canEdit}
+                                        />
+                                    </Field>
+                                    <Field label="实现状态">
+                                        <select
+                                            value={candSession.value.implementation_status}
+                                            onChange={(e) =>
+                                                candSession.updateValue((prev) => ({
+                                                    ...prev,
+                                                    implementation_status: e.target.value as ImplementationStatus,
+                                                }))
+                                            }
+                                            disabled={activeCand.status === 'published' || !canEdit}
+                                        >
+                                            <option value="implemented">已实现</option>
+                                            <option value="pending_confirmation">待确认</option>
+                                            <option value="not_developed">未开发</option>
                                         </select>
                                     </Field>
                                 </div>
-                            )}
-                            <Field label="待确认事项（每行一条）"><textarea rows={2} value={editPending} onChange={(e) => setEditPending(e.target.value)} disabled={activeCand.status === 'published'} /></Field>
+                                <Field label="原文标题路径">
+                                    <input
+                                        value={candSession.value.source_path}
+                                        onChange={(e) =>
+                                            candSession.updateValue((prev) => ({ ...prev, source_path: e.target.value }))
+                                        }
+                                        disabled={activeCand.status === 'published' || !canEdit}
+                                    />
+                                </Field>
+                                <div className="prd-import-drawer-secondary-grid">
+                                    <Field label="所属模块">
+                                        <input
+                                            value={candSession.value.module_name}
+                                            onChange={(e) =>
+                                                candSession.updateValue((prev) => ({ ...prev, module_name: e.target.value }))
+                                            }
+                                            disabled={activeCand.status === 'published' || !canEdit}
+                                        />
+                                    </Field>
+                                    <Field label="子模块">
+                                        <input
+                                            value={candSession.value.submodule_name}
+                                            onChange={(e) =>
+                                                candSession.updateValue((prev) => ({
+                                                    ...prev,
+                                                    submodule_name: e.target.value,
+                                                }))
+                                            }
+                                            disabled={activeCand.status === 'published' || !canEdit}
+                                        />
+                                    </Field>
+                                </div>
+                                <Field label="待确认事项（每行一条）">
+                                    <textarea
+                                        rows={2}
+                                        value={candSession.value.pending_text}
+                                        onChange={(e) =>
+                                            candSession.updateValue((prev) => ({ ...prev, pending_text: e.target.value }))
+                                        }
+                                        disabled={activeCand.status === 'published' || !canEdit}
+                                    />
+                                </Field>
+                            </div>
 
-                            <Field label="前提条件">
-                                <PrdRichEditor key={`${activeCand.id}-pre`} identity={`${activeCand.id}-pre`} value={editPre} onChange={setEditPre} editable={activeCand.status !== 'published'} label="前提条件" />
-                            </Field>
-                            <Field label="需求说明">
-                                <PrdRichEditor key={`${activeCand.id}-desc`} identity={`${activeCand.id}-desc`} value={editDesc} onChange={setEditDesc} editable={activeCand.status !== 'published'} label="需求说明" />
-                            </Field>
-                            <Field label="约束及异常管理">
-                                <PrdRichEditor key={`${activeCand.id}-cons`} identity={`${activeCand.id}-cons`} value={editCons} onChange={setEditCons} editable={activeCand.status !== 'published'} label="约束及异常管理" />
-                            </Field>
+                            <PrdDocumentEditor
+                                entityKey={candEntityKey}
+                                values={{
+                                    preconditions: candSession.value.preconditions,
+                                    description: candSession.value.description,
+                                    constraints: candSession.value.constraints,
+                                }}
+                                editable={activeCand.status !== 'published' && canEdit}
+                                disabled={busy || candSession.isSaving}
+                                onSectionChange={(section: PrdDocumentSection, doc: RichDoc) => {
+                                    candSession.updateValue((prev) => ({ ...prev, [section]: doc }));
+                                }}
+                            />
 
-                            {activeCand.status !== 'published' && (
+                            {activeCand.status !== 'published' && canEdit && (
                                 <div className="prd-import-drawer-split-bar">
                                     <div className="prd-inline-actions">
-                                        <input placeholder="拆分新子功能标题…" value={splitTitle} onChange={(e) => setSplitTitle(e.target.value)} style={{ width: 200 }} />
-                                        <select key={activeCand.id} aria-label="已保存正文的拆分位置" value={splitAfter} onChange={(e) => setSplitAfter(e.target.value)}>
+                                        <input
+                                            placeholder="拆分新子功能标题…"
+                                            value={splitTitle}
+                                            onChange={(e) => setSplitTitle(e.target.value)}
+                                            style={{ width: 200 }}
+                                        />
+                                        <select
+                                            key={activeCand.id}
+                                            aria-label="已保存正文的拆分位置"
+                                            value={splitAfter}
+                                            onChange={(e) => setSplitAfter(e.target.value)}
+                                        >
                                             <option value="">选择已保存正文的拆分位置</option>
                                             {(activeCand.description.content ?? []).slice(0, -1).map((block, index) => (
-                                                <option key={index} value={index + 1}>第 {index + 1} 块之后 · {blockLabel(block).slice(0, 45) || '空段落'}</option>
+                                                <option key={index} value={index + 1}>
+                                                    第 {index + 1} 块之后 · {blockLabel(block).slice(0, 45) || '空段落'}
+                                                </option>
                                             ))}
                                         </select>
-                                        <Button disabled={busy || !splitTitle.trim() || !splitAfter || JSON.stringify(editDesc) !== JSON.stringify(activeCand.description)} onClick={() => void splitCandidate()}><Scissors size={14} />移动后续正文到新条目</Button>
+                                        <Button
+                                            disabled={
+                                                busy ||
+                                                candSession.isSaving ||
+                                                !splitTitle.trim() ||
+                                                !splitAfter ||
+                                                canonicalSerialize(candSession.value.description) !==
+                                                    canonicalSerialize(activeCand.description)
+                                            }
+                                            onClick={() => void splitCandidate()}
+                                        >
+                                            <Scissors size={14} />移动后续正文到新条目
+                                        </Button>
                                     </div>
                                     <Button
                                         kind="primary"
-                                        disabled={busy}
+                                        disabled={busy || candSession.isSaving}
                                         onClick={() => {
                                             if (hasUnsavedChanges) {
                                                 setError('当前候选存在未保存修改，请先点击「保存修改」后再发布，以免发布旧内容。');
@@ -1673,31 +1821,38 @@ export default function PrdImportReview({
                 </Modal>
             )}
 
-            {showAiComplete && batch && activeCand && activeCand.status !== 'published' && (
-                <PrdAiCompleteDrawer
-                    api={api}
-                    scopeKind="candidate"
-                    scopeId={activeCand.id}
-                    batchId={batch.id}
-                    targetTitle={editTitle || activeCand.title}
-                    draftOverrides={{
-                        title: editTitle,
-                        preconditions: editPre,
-                        description: editDesc,
-                        constraints: editCons,
-                    }}
-                    onClose={() => setShowAiComplete(false)}
-                    onAdopt={(payload) => {
-                        if (payload.sections.preconditions) setEditPre(payload.sections.preconditions);
-                        if (payload.sections.description) setEditDesc(payload.sections.description);
-                        if (payload.sections.constraints) setEditCons(payload.sections.constraints);
-                        if (payload.pendingItems.length) {
-                            setEditPending((prev) => mergePendingLines(prev, payload.pendingItems));
-                        }
-                        setNotice('已将 AI 补写建议写入编辑器草稿，请核对后点击「保存修改」。');
-                    }}
-                />
-            )}
+            {showAiComplete && batch && activeCand && activeCand.status !== 'published' && (() => {
+                const capturedKey = candEntityKey;
+                return (
+                    <PrdAiCompleteDrawer
+                        api={api}
+                        scopeKind="candidate"
+                        scopeId={activeCand.id}
+                        batchId={batch.id}
+                        targetTitle={candSession.value.title || activeCand.title}
+                        draftOverrides={{
+                            title: candSession.value.title,
+                            preconditions: candSession.value.preconditions,
+                            description: candSession.value.description,
+                            constraints: candSession.value.constraints,
+                        }}
+                        onClose={() => setShowAiComplete(false)}
+                        onAdopt={(payload) => {
+                            if (candEntityKeyRef.current !== capturedKey) return;
+                            candSession.updateValue((prev) => ({
+                                ...prev,
+                                preconditions: payload.sections.preconditions ?? prev.preconditions,
+                                description: payload.sections.description ?? prev.description,
+                                constraints: payload.sections.constraints ?? prev.constraints,
+                                pending_text: payload.pendingItems.length
+                                    ? mergePendingLines(prev.pending_text, payload.pendingItems)
+                                    : prev.pending_text,
+                            }));
+                            setNotice('已将 AI 补写建议写入编辑器草稿，请核对后点击「保存修改」。');
+                        }}
+                    />
+                );
+            })()}
         </div>
     );
 }

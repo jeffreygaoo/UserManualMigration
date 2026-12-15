@@ -603,6 +603,7 @@ describe('PRD V1.2.0 Frontend Enhancements (FE-1 ~ FE-5)', () => {
                 },
             });
 
+            Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
             await act(async () => {
                 root.render(<PrdWorkspace api={api} projectId="prj_001" onBack={vi.fn()} />);
             });
@@ -652,43 +653,43 @@ describe('PRD V1.2.0 Frontend Enhancements (FE-1 ~ FE-5)', () => {
             expect(container.querySelector('[data-testid="mock-rich-前提条件"]')?.getAttribute('data-hide-toolbar')).toBe('true');
             expect(container.querySelector('[data-testid="mock-rich-前提条件"]')?.getAttribute('data-autogrow')).toBe('true');
 
-            // Source drawer is collapsed by default, opens when clicking badge
-            expect(container.querySelector('[data-testid="prd-source-drawer"]')).toBeNull();
+            // Compare panel is collapsed by default, opens when clicking status bar source pill
+            expect(container.querySelector('[data-testid="prd-compare-panel"]')).toBeNull();
             const sourceTrigger = container.querySelector('[data-testid="prd-source-drawer-trigger"]') as HTMLButtonElement;
-            expect(sourceTrigger.textContent).toContain('标准 v1 · 有新版可升级');
+            expect(sourceTrigger.textContent).toContain('标准 v1 · 可升级');
             await act(async () => {
                 sourceTrigger.click();
             });
-            expect(container.querySelector('[data-testid="prd-source-drawer"]')).not.toBeNull();
-            const closeDrawerBtn = container.querySelector('button[aria-label="关闭来源抽屉"]') as HTMLButtonElement;
+            expect(container.querySelector('[data-testid="prd-compare-panel"]')).not.toBeNull();
+            const closeDrawerBtn = container.querySelector('button[aria-label="关闭对照面板"]') as HTMLButtonElement;
             await act(async () => {
                 closeDrawerBtn.click();
             });
-            expect(container.querySelector('[data-testid="prd-source-drawer"]')).toBeNull();
+            expect(container.querySelector('[data-testid="prd-compare-panel"]')).toBeNull();
 
             // 4. Collapse and expand left TOC
             const collapseTocBtn = container.querySelector('button[aria-label="收起目录"]') as HTMLButtonElement;
             await act(async () => {
                 collapseTocBtn.click();
             });
-            expect(container.querySelector('aside[aria-label="客户 Word 目录"]')).toBeNull();
-            const expandTocBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('展开目录'))!;
+            expect(container.querySelector('[data-testid="prd-toc-panel"]')).toBeNull();
+            const expandTocBtn = container.querySelector('button[aria-label="展开目录"]') as HTMLButtonElement;
             await act(async () => {
                 expandTocBtn.click();
             });
-            expect(container.querySelector('aside[aria-label="客户 Word 目录"]')).not.toBeNull();
+            expect(container.querySelector('[data-testid="prd-toc-panel"]')).not.toBeNull();
 
-            // 5. Enter fullscreen focus mode and exit via Escape key
-            const focusBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('全屏专注'))!;
+            // 5. Enter focus mode and exit via Escape key
+            const focusBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('专注'))!;
             await act(async () => {
                 focusBtn.click();
             });
-            expect(container.querySelector('[data-testid="prd-workspace-root"]')?.className).toContain('prd-focus-mode');
+            expect(container.querySelector('[data-testid="prd-editor-shell"]')?.getAttribute('data-view')).toBe('focus');
 
             await act(async () => {
                 window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
             });
-            expect(container.querySelector('[data-testid="prd-workspace-root"]')?.className).not.toContain('prd-focus-mode');
+            expect(container.querySelector('[data-testid="prd-editor-shell"]')?.getAttribute('data-view')).toBe('normal');
         });
 
         it('renders table quickbar in PrdSharedToolbar when cursor is inside a table', async () => {

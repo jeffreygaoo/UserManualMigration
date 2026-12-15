@@ -98,6 +98,7 @@ describe('V1.2.6 Frontend Enhancements (Backlog #17 ~ #28)', () => {
     let root: Root;
 
     beforeEach(() => {
+        Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
         container = document.createElement('div');
         document.body.appendChild(container);
         root = createRoot(container);
@@ -255,6 +256,7 @@ describe('V1.2.6 Frontend Enhancements (Backlog #17 ~ #28)', () => {
                 },
             });
 
+            Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
             await act(async () => {
                 root.render(
                     <DialogProvider>
@@ -264,25 +266,22 @@ describe('V1.2.6 Frontend Enhancements (Backlog #17 ~ #28)', () => {
             });
             await flush();
 
-            // #21 + #25: full-width & viewport-locked classes
-            const rootEl = container.querySelector('[data-testid="prd-workspace-root"]') as HTMLElement;
-            expect(rootEl.className).toContain('prd-full-page');
-            expect(rootEl.className).toContain('prd-viewport-locked');
+            // #21 + #25 + Wave 2: PrdEditorShell 4-bar locked layout & independent scroll containers
+            const shellEl = container.querySelector('[data-testid="prd-editor-shell"]') as HTMLElement;
+            expect(shellEl).not.toBeNull();
             expect(container.querySelector('.prd-toc-list.prd-thin-scroll')).not.toBeNull();
-            expect(container.querySelector('.prd-editor-canvas.prd-thin-scroll')).not.toBeNull();
-            expect(container.querySelector('.prd-doc-sticky-top')).not.toBeNull();
+            expect(container.querySelector('[data-testid="prd-doc-scroll"]')).not.toBeNull();
+            expect(container.querySelector('[data-testid="prd-author-toolbar-slot"]')).not.toBeNull();
 
-            // #18: Restored TOC width from localStorage + drag resize persists clamped value
-            const tocPanel = container.querySelector('[data-testid="prd-toc-panel"]') as HTMLElement;
-            expect(tocPanel.style.width).toBe('340px');
-            const splitter = container.querySelector('[data-testid="prd-toc-splitter"]') as HTMLElement;
+            // #18: Restored TOC width from localStorage + keyboard/pointer resize persists clamped value
+            const splitter = container.querySelector('[data-testid="prd-shell-splitter"]') as HTMLElement;
+            expect(splitter).not.toBeNull();
+            expect(splitter.getAttribute('aria-valuenow')).toBe('340');
             await act(async () => {
-                splitter.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 340 }));
-                window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 460 }));
-                window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 460 }));
+                splitter.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
             });
-            expect(tocPanel.style.width).toBe('460px');
-            expect(window.localStorage.getItem('mf_prd_toc_width')).toBe('460');
+            expect(splitter.getAttribute('aria-valuenow')).toBe('348');
+            expect(window.localStorage.getItem('mf_prd_toc_width')).toBe('348');
 
             // #18: Hover overlay only exposes + and ···; clicking ··· reveals menu with 上移/下移/新增子节点/删除
             expect(container.querySelector('[data-testid="toc-more-menu-toc_root"]')).toBeNull();
@@ -316,7 +315,7 @@ describe('V1.2.6 Frontend Enhancements (Backlog #17 ~ #28)', () => {
             });
             expect(rootCheckbox.indeterminate).toBe(false);
             expect(rootCheckbox.checked).toBe(true);
-            expect(container.textContent).toContain('R6');
+            expect(rootCheckbox.getAttribute('data-tri-state')).toBe('checked');
         });
 
         it('filters TOC by title search (auto-expanding collapsed ancestors & restoring on clear) and status pills (#27)', async () => {
@@ -430,7 +429,12 @@ describe('V1.2.6 Frontend Enhancements (Backlog #17 ~ #28)', () => {
             });
             await flush();
 
-            // Open batch replace modal
+            // Open batch replace modal via 「更多」 dropdown in project bar
+            const moreTrigger = container.querySelector('[data-testid="prd-project-more-trigger"]') as HTMLButtonElement;
+            expect(moreTrigger).not.toBeNull();
+            await act(async () => {
+                moreTrigger.click();
+            });
             const openBtn = Array.from(container.querySelectorAll('button')).find((b) =>
                 b.textContent?.includes('批量替换'),
             ) as HTMLButtonElement;
@@ -548,7 +552,11 @@ describe('V1.2.6 Frontend Enhancements (Backlog #17 ~ #28)', () => {
             });
             expect(titleInput.value).toBe('未保存新标题');
 
-            // Open batch replace and preview
+            // Open batch replace and preview via 「更多」 dropdown
+            const moreTrigger = container.querySelector('[data-testid="prd-project-more-trigger"]') as HTMLButtonElement;
+            await act(async () => {
+                moreTrigger.click();
+            });
             const openBtn = Array.from(container.querySelectorAll('button')).find((b) =>
                 b.textContent?.includes('批量替换'),
             ) as HTMLButtonElement;
@@ -567,7 +575,7 @@ describe('V1.2.6 Frontend Enhancements (Backlog #17 ~ #28)', () => {
             });
             await flush();
 
-            // Attempt apply while active item_1 is checked -> confirm dialog appears; cancel preserves unsaved title
+            // Attempt apply while active item_1 is checked -> 3-choice leave dialog appears; cancel preserves unsaved title
             const applyBtn = Array.from(container.querySelectorAll('button')).find((b) =>
                 b.textContent?.includes('应用替换'),
             ) as HTMLButtonElement;
@@ -575,11 +583,11 @@ describe('V1.2.6 Frontend Enhancements (Backlog #17 ~ #28)', () => {
                 applyBtn.click();
             });
             await flush();
-            expect(container.textContent).toContain('存在未保存修改');
-            const dialogs = Array.from(container.querySelectorAll('section[role="dialog"]'));
-            const confirmDialog = dialogs[dialogs.length - 1];
+            const confirmDialog = document.querySelector('[data-testid="prd-unsaved-leave-dialog"]') as HTMLElement;
+            expect(confirmDialog).not.toBeNull();
+            expect(confirmDialog.textContent).toContain('未保存修改');
             const cancelConfirmBtn = Array.from(confirmDialog.querySelectorAll('button')).find(
-                (b) => b.textContent === '取消',
+                (b) => b.textContent?.trim() === '取消',
             ) as HTMLButtonElement;
             await act(async () => {
                 cancelConfirmBtn.click();

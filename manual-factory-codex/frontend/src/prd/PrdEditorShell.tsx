@@ -166,6 +166,8 @@ export interface PrdEditorShellProps {
     wide?: boolean;
     defaultWide?: boolean;
     onWideChange?: (wide: boolean) => void;
+    tocCollapsed?: boolean;
+    onTocCollapsedChange?: (collapsed: boolean) => void;
     projectBar?: ReactNode;
     requirementBar?: ReactNode;
     toolbar?: ReactNode;
@@ -186,6 +188,8 @@ export default function PrdEditorShell({
     wide: controlledWide,
     defaultWide = false,
     onWideChange,
+    tocCollapsed: controlledTocCollapsed,
+    onTocCollapsedChange,
     projectBar,
     requirementBar,
     toolbar,
@@ -201,7 +205,17 @@ export default function PrdEditorShell({
     const [uncontrolledView, setUncontrolledView] = useState<PrdShellView>(defaultView);
     const [uncontrolledWide, setUncontrolledWide] = useState<boolean>(defaultWide);
     const [tocWidth, setTocWidth] = useState<number>(() => readStoredTocWidth());
-    const [userTocCollapsed, setUserTocCollapsed] = useState<boolean>(false);
+    const [uncontrolledTocCollapsed, setUncontrolledTocCollapsed] = useState<boolean>(false);
+    const userTocCollapsed = controlledTocCollapsed ?? uncontrolledTocCollapsed;
+    const setUserTocCollapsed = useCallback(
+        (next: boolean) => {
+            if (controlledTocCollapsed === undefined) {
+                setUncontrolledTocCollapsed(next);
+            }
+            onTocCollapsedChange?.(next);
+        },
+        [controlledTocCollapsed, onTocCollapsedChange],
+    );
     const [tocOverlayOpen, setTocOverlayOpen] = useState<boolean>(false);
     const [resizing, setResizing] = useState<boolean>(false);
     const [containerWidth, setContainerWidth] = useState<number>(() =>

@@ -1,11 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import {
     ArrowDown,
     ArrowLeft,
     ArrowUp,
     ArrowUpCircle,
+    BookOpen,
     CheckSquare,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
+    Columns2,
     FilePlus2,
     FolderPlus,
     GitCompare,
@@ -14,23 +19,32 @@ import {
     Minimize2,
     MoreHorizontal,
     PanelLeftClose,
-    PanelLeftOpen,
     Plus,
+    RefreshCw,
     Replace,
     Save,
     Search,
+    Settings,
     ShieldCheck,
     Sparkles,
     Trash2,
     X,
 } from 'lucide-react';
-import { Api, ApiError } from '../api';
+import { Api } from '../api';
 import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, Toast, useDialog } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdDeliveryPanel from './PrdDeliveryPanel';
+import PrdDocumentEditor, { type PrdDocumentSection } from './PrdDocumentEditor';
+import PrdEditorShell, { type PrdShellView } from './PrdEditorShell';
+import { usePrdAuthoringLayout } from './PrdLayoutContext';
 import PrdRequirementTreeSelect from './PrdRequirementTreeSelect';
 import PrdRichEditor from './PrdRichEditor';
 import PrdSharedToolbar from './PrdSharedToolbar';
+import {
+    normalizeRichDoc,
+    useCtrlSaveShortcut,
+    usePrdEditorSession,
+} from './usePrdEditorSession';
 import './prd.css';
 import type {
     ImplementationStatus,
@@ -45,23 +59,6 @@ import type {
     RichDoc,
 } from './types';
 import { AI_SECTION_LABELS, EMPTY_RICH_DOC } from './types';
-
-const TOC_WIDTH_STORAGE_KEY = 'mf_prd_toc_width';
-const TOC_MIN_WIDTH = 240;
-const TOC_MAX_WIDTH = 520;
-const TOC_DEFAULT_WIDTH = 300;
-
-function readSavedTocWidth(): number {
-    try {
-        const raw = window.localStorage.getItem(TOC_WIDTH_STORAGE_KEY);
-        if (!raw) return TOC_DEFAULT_WIDTH;
-        const parsed = Number(raw);
-        if (!Number.isFinite(parsed)) return TOC_DEFAULT_WIDTH;
-        return Math.min(TOC_MAX_WIDTH, Math.max(TOC_MIN_WIDTH, Math.round(parsed)));
-    } catch {
-        return TOC_DEFAULT_WIDTH;
-    }
-}
 
 type TocTriState = 'checked' | 'unchecked' | 'indeterminate';
 
@@ -113,16 +110,70 @@ type AdoptPreview = {
     pending_summary: Array<{ requirement_id: string; title: string; pending_items: string[] }>;
 };
 
+type ItemDraft = {
+    title: string;
+    implementation_status: ImplementationStatus;
+    pending_text: string;
+    preconditions: RichDoc;
+    description: RichDoc;
+    constraints: RichDoc;
+};
+
+type SectionDraft = {
+    title: string;
+    free_content: RichDoc;
+};
+
+const EMPTY_ITEM_DRAFT: ItemDraft = {
+    title: '',
+    implementation_status: 'implemented',
+    pending_text: '',
+    preconditions: EMPTY_RICH_DOC,
+    description: EMPTY_RICH_DOC,
+    constraints: EMPTY_RICH_DOC,
+};
+
+const EMPTY_SECTION_DRAFT: SectionDraft = {
+    title: '',
+    free_content: EMPTY_RICH_DOC,
+};
+
+function draftFromItem(item: PrdProjectItem): ItemDraft {
+    return {
+        title: item.title,
+        implementation_status: item.implementation_status,
+        pending_text: (item.pending_items || []).join('\n'),
+        preconditions: normalizeRichDoc(item.preconditions),
+        description: normalizeRichDoc(item.description),
+        constraints: normalizeRichDoc(item.constraints),
+    };
+}
+
+function draftFromSection(node: PrdTocNode): SectionDraft {
+    return {
+        title: node.title,
+        free_content: normalizeRichDoc(node.free_content),
+    };
+}
+
 export default function PrdWorkspace({
     api,
     projectId,
     onBack,
     embedded = false,
+    projectName,
+    manualWorkspaceEnabled,
+    memberCount,
+    onSwitchProjectTab,
 }: {
     api: Api;
     projectId: string;
     onBack: () => void;
     embedded?: boolean;
+    projectName?: string;
+    manualWorkspaceEnabled?: boolean;
+    memberCount?: number;
+    onSwitchProjectTab?: (tab: 'manual' | 'settings') => void;
 }) {
     const dialog = useDialog();
     const [tab, setTab] = useState<'author' | 'delivery'>('author');
@@ -134,33 +185,24 @@ export default function PrdWorkspace({
 
     const [activeTocId, setActiveTocId] = useState('');
     const [itemDetail, setItemDetail] = useState<ItemDetailResponse | null>(null);
+    const [detailLoading, setDetailLoading] = useState(false);
 
-    // Immersive layout states (FE-4)
+    // Shell layout & view states
+    const [shellView, setShellView] = useState<PrdShellView>('normal');
+    const [wide, setWide] = useState(false);
     const [tocCollapsed, setTocCollapsed] = useState(false);
-    const [showSourceDrawer, setShowSourceDrawer] = useState(false);
-    const [focusMode, setFocusMode] = useState(false);
-    const [showPendingEditor, setShowPendingEditor] = useState(false);
+    const [showPendingModal, setShowPendingModal] = useState(false);
+    const [showProjectTabMenu, setShowProjectTabMenu] = useState(false);
+    const [showProjectMoreMenu, setShowProjectMoreMenu] = useState(false);
     const [activeEditor, setActiveEditor] = useState<Editor | null>(null);
     const [activeSectionLabel, setActiveSectionLabel] = useState('');
-
-    // Editor state for requirement item
-    const [edTitle, setEdTitle] = useState('');
-    const [edImpl, setEdImpl] = useState<ImplementationStatus>('implemented');
-    const [edPending, setEdPending] = useState('');
-    const [edPre, setEdPre] = useState<RichDoc>(EMPTY_RICH_DOC);
-    const [edDesc, setEdDesc] = useState<RichDoc>(EMPTY_RICH_DOC);
-    const [edCons, setEdCons] = useState<RichDoc>(EMPTY_RICH_DOC);
-    const [conflictMsg, setConflictMsg] = useState('');
+    const [imageUploading, setImageUploading] = useState(false);
     const [showAiComplete, setShowAiComplete] = useState(false);
-
-    // Editor state for free section
-    const [secTitle, setSecTitle] = useState('');
-    const [secContent, setSecContent] = useState<RichDoc>(EMPTY_RICH_DOC);
 
     // Upgrade field strategies
     const [upgradeChoices, setUpgradeChoices] = useState<Record<string, 'keep_project' | 'take_standard'>>({});
 
-    // Adopt modal state (FE-2)
+    // Adopt modal state
     const [showAdopt, setShowAdopt] = useState(false);
     const [stdLines, setStdLines] = useState<PrdProductLine[]>([]);
     const [stdReqs, setStdReqs] = useState<PrdRequirementSummary[]>([]);
@@ -174,7 +216,7 @@ export default function PrdWorkspace({
     const [customTitle, setCustomTitle] = useState('');
     const [customImpl, setCustomImpl] = useState<ImplementationStatus>('implemented');
 
-    // Add TOC section & child node modal (V1.2.5 #11 & #12)
+    // Add TOC section & child node modal
     const [collapsedTocIds, setCollapsedTocIds] = useState<Set<string>>(() => new Set());
     const [newSecTitle, setNewSecTitle] = useState('');
     const [childModalParent, setChildModalParent] = useState<PrdTocNode | null>(null);
@@ -182,17 +224,13 @@ export default function PrdWorkspace({
     const [childSecTitle, setChildSecTitle] = useState('');
     const [childReqTitle, setChildReqTitle] = useState('');
     const [childReqImpl, setChildReqImpl] = useState<ImplementationStatus>('implemented');
-
-    // V1.2.6 #18: TOC width resizing & more popover menu
-    const [tocWidth, setTocWidth] = useState<number>(() => readSavedTocWidth());
-    const [resizingToc, setResizingToc] = useState(false);
     const [openTocMenuId, setOpenTocMenuId] = useState<string | null>(null);
 
-    // V1.2.6 #27: TOC search & status filter
+    // TOC search & status filter
     const [tocQuery, setTocQuery] = useState('');
     const [tocStatusFilter, setTocStatusFilter] = useState<'all' | 'pending' | 'upgrade'>('all');
 
-    // V1.2.6 #28: Cross-requirement batch find & replace modal
+    // Cross-requirement batch find & replace modal
     const [showBatchReplace, setShowBatchReplace] = useState(false);
     const [replaceFind, setReplaceFind] = useState('');
     const [replaceWith, setReplaceWith] = useState('');
@@ -201,45 +239,97 @@ export default function PrdWorkspace({
     const [replaceSelectedIds, setReplaceSelectedIds] = useState<string[]>([]);
     const [replaceError, setReplaceError] = useState('');
 
-    const reload = async () => {
+    const detailReqSeqRef = useRef(0);
+    const activeTocIdRef = useRef(activeTocId);
+    activeTocIdRef.current = activeTocId;
+
+    // Register immersive authoring layout only when workspace is loaded and in author tab
+    const authoringLayoutActive = !loading && Boolean(data) && tab === 'author';
+    usePrdAuthoringLayout(authoringLayoutActive, {
+        projectId,
+        projectName: projectName || data?.project.name,
+        hideGlobalChrome: true,
+    });
+
+    const activeToc: PrdTocNode | undefined = data?.toc.find((t) => t.id === activeTocId);
+
+    const itemEntityKey =
+        activeToc?.node_kind === 'requirement' && activeToc.item_id
+            ? `project:${projectId}:item:${activeToc.item_id}`
+            : `project:${projectId}:item:none`;
+
+    const sectionEntityKey =
+        activeToc?.node_kind === 'section'
+            ? `project:${projectId}:section:${activeToc.id}`
+            : `project:${projectId}:section:none`;
+
+    const currentEntityKey = activeToc?.node_kind === 'section' ? sectionEntityKey : itemEntityKey;
+    const currentEntityKeyRef = useRef(currentEntityKey);
+    currentEntityKeyRef.current = currentEntityKey;
+
+    const itemSession = usePrdEditorSession<ItemDraft>({
+        entityKey: itemEntityKey,
+        initialValue: EMPTY_ITEM_DRAFT,
+        initialRevision: 0,
+        enableBeforeUnload: tab === 'author' && activeToc?.node_kind === 'requirement',
+    });
+
+    const sectionSession = usePrdEditorSession<SectionDraft>({
+        entityKey: sectionEntityKey,
+        initialValue: EMPTY_SECTION_DRAFT,
+        enableBeforeUnload: tab === 'author' && activeToc?.node_kind === 'section',
+    });
+
+    const reload = useCallback(async () => {
         try {
             const ws = await api.get<PrdWorkspaceData>(`/prd/projects/${projectId}`);
             setData(ws);
-            if (!activeTocId && ws.toc.length) setActiveTocId(ws.toc[0].id);
+            if (!activeTocIdRef.current && ws.toc.length) {
+                setActiveTocId(ws.toc[0].id);
+            }
         } catch (e) {
             setError((e as Error).message);
         } finally {
             setLoading(false);
         }
-    };
-
-    useEffect(() => {
-        void reload();
     }, [api, projectId]);
 
-    // Exit fullscreen focus mode on Escape
-    useEffect(() => {
-        if (!focusMode) return;
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape' && !showAdopt && !showCustom && !childModalParent && !showAiComplete && !showSourceDrawer && !showBatchReplace) {
-                setFocusMode(false);
-            }
-        };
-        window.addEventListener('keydown', onKeyDown);
-        return () => window.removeEventListener('keydown', onKeyDown);
-    }, [focusMode, showAdopt, showCustom, childModalParent, showAiComplete, showSourceDrawer, showBatchReplace]);
+    const refreshWorkspaceLight = useCallback(async () => {
+        try {
+            const ws = await api.get<PrdWorkspaceData>(`/prd/projects/${projectId}`);
+            setData(ws);
+        } catch {
+            // Silent light refresh; keep editor state intact
+        }
+    }, [api, projectId]);
 
-    // Close TOC more menu on outside click or Escape
     useEffect(() => {
-        if (!openTocMenuId) return;
+        setLoading(true);
+        setError('');
+        void reload();
+    }, [reload]);
+
+    // Close popovers on outside click or Escape
+    useEffect(() => {
+        if (!openTocMenuId && !showProjectTabMenu && !showProjectMoreMenu) return;
         const onDocMouseDown = (e: MouseEvent) => {
             const target = e.target as HTMLElement | null;
-            if (!target?.closest?.('.prd-toc-more-wrap')) {
+            if (openTocMenuId && !target?.closest?.('.prd-toc-more-wrap')) {
                 setOpenTocMenuId(null);
+            }
+            if (showProjectTabMenu && !target?.closest?.('.prd-bar-dropdown-tabs')) {
+                setShowProjectTabMenu(false);
+            }
+            if (showProjectMoreMenu && !target?.closest?.('.prd-bar-dropdown-more')) {
+                setShowProjectMoreMenu(false);
             }
         };
         const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') setOpenTocMenuId(null);
+            if (e.key === 'Escape') {
+                setOpenTocMenuId(null);
+                setShowProjectTabMenu(false);
+                setShowProjectMoreMenu(false);
+            }
         };
         document.addEventListener('mousedown', onDocMouseDown);
         window.addEventListener('keydown', onKeyDown);
@@ -247,113 +337,232 @@ export default function PrdWorkspace({
             document.removeEventListener('mousedown', onDocMouseDown);
             window.removeEventListener('keydown', onKeyDown);
         };
-    }, [openTocMenuId]);
+    }, [openTocMenuId, showProjectTabMenu, showProjectMoreMenu]);
 
-    const activeToc: PrdTocNode | undefined = data?.toc.find((t) => t.id === activeTocId);
+    const loadItemDetail = useCallback(
+        async (itemId: string) => {
+            const seq = ++detailReqSeqRef.current;
+            setDetailLoading(true);
+            try {
+                const d = await api.get<ItemDetailResponse>(`/prd/projects/${projectId}/items/${itemId}`);
+                if (seq !== detailReqSeqRef.current) return;
+                setItemDetail(d);
+                itemSession.resetBaseline(draftFromItem(d.item), {
+                    revision: d.item.revision,
+                    clearLastSaved: true,
+                });
+                const initChoices: Record<string, 'keep_project' | 'take_standard'> = {};
+                if (d.upgrade_diff) {
+                    for (const [k, f] of Object.entries(d.upgrade_diff.fields)) {
+                        initChoices[k] = f.customized_in_project ? 'keep_project' : 'take_standard';
+                    }
+                }
+                setUpgradeChoices(initChoices);
+            } catch (e) {
+                if (seq !== detailReqSeqRef.current) return;
+                setError((e as Error).message);
+            } finally {
+                if (seq === detailReqSeqRef.current) {
+                    setDetailLoading(false);
+                }
+            }
+        },
+        [api, projectId, itemSession.resetBaseline],
+    );
 
     useEffect(() => {
-        setConflictMsg('');
         setActiveEditor(null);
         setActiveSectionLabel('');
-        setShowPendingEditor(false);
+        setShowPendingModal(false);
+        setShowAiComplete(false);
         if (!activeToc) {
+            detailReqSeqRef.current += 1;
             setItemDetail(null);
+            setDetailLoading(false);
             return;
         }
         if (activeToc.node_kind === 'section') {
+            detailReqSeqRef.current += 1;
             setItemDetail(null);
-            setSecTitle(activeToc.title);
-            setSecContent(activeToc.free_content || EMPTY_RICH_DOC);
+            setDetailLoading(false);
+            sectionSession.resetBaseline(draftFromSection(activeToc), { clearLastSaved: true });
             return;
         }
         if (activeToc.item_id) {
-            void api
-                .get<ItemDetailResponse>(`/prd/projects/${projectId}/items/${activeToc.item_id}`)
-                .then((d) => {
-                    setItemDetail(d);
-                    setEdTitle(d.item.title);
-                    setEdImpl(d.item.implementation_status);
-                    setEdPending((d.item.pending_items || []).join('\n'));
-                    setEdPre(d.item.preconditions);
-                    setEdDesc(d.item.description);
-                    setEdCons(d.item.constraints);
-                    const initChoices: Record<string, 'keep_project' | 'take_standard'> = {};
-                    if (d.upgrade_diff) {
-                        for (const [k, f] of Object.entries(d.upgrade_diff.fields)) {
-                            initChoices[k] = f.customized_in_project ? 'keep_project' : 'take_standard';
-                        }
-                    }
-                    setUpgradeChoices(initChoices);
-                })
-                .catch((e) => setError((e as Error).message));
+            void loadItemDetail(activeToc.item_id);
         }
-    }, [activeToc?.id, activeToc?.item_id, projectId]);
+    }, [activeToc?.id, activeToc?.item_id, activeToc?.node_kind, projectId]);
 
-    async function saveRequirementItem() {
-        if (!itemDetail) return;
-        setBusy(true);
+    const saveRequirementItem = useCallback(async (): Promise<boolean> => {
+        if (!itemDetail || !data?.can_edit) return false;
         setError('');
-        setConflictMsg('');
-        try {
-            const res = await api.send<{ item: PrdProjectItem }>(`/prd/projects/${projectId}/items/${itemDetail.item.id}`, 'PUT', {
-                expected_revision: itemDetail.item.revision,
-                title: edTitle,
-                implementation_status: edImpl,
-                pending_items: edPending.split('\n').map((s) => s.trim()).filter(Boolean),
-                preconditions: edPre,
-                description: edDesc,
-                constraints: edCons,
+        const targetItemId = itemDetail.item.id;
+        const result = await itemSession.runSave<PrdProjectItem>(async ({ snapshot, revision }) => {
+            const res = await api.send<{ item: PrdProjectItem }>(
+                `/prd/projects/${projectId}/items/${targetItemId}`,
+                'PUT',
+                {
+                    expected_revision: revision,
+                    title: snapshot.title,
+                    implementation_status: snapshot.implementation_status,
+                    pending_items: snapshot.pending_text
+                        .split('\n')
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    preconditions: snapshot.preconditions,
+                    description: snapshot.description,
+                    constraints: snapshot.constraints,
+                },
+            );
+            return {
+                baseline: draftFromItem(res.item),
+                revision: res.item.revision,
+                result: res.item,
+            };
+        });
+
+        if (result.ok && result.result) {
+            const savedItem = result.result;
+            setItemDetail((prev) =>
+                prev && prev.item.id === savedItem.id
+                    ? { ...prev, item: savedItem }
+                    : prev,
+            );
+            setData((prev) => {
+                if (!prev) return prev;
+                return {
+                    ...prev,
+                    items: prev.items.map((it) => (it.id === savedItem.id ? savedItem : it)),
+                    toc: prev.toc.map((n) =>
+                        n.item_id === savedItem.id ? { ...n, title: savedItem.title } : n,
+                    ),
+                };
             });
-            setNotice(`已保存条目修改（修订 #${res.item.revision}）。`);
-            await reload();
-            const refreshed = await api.get<ItemDetailResponse>(`/prd/projects/${projectId}/items/${itemDetail.item.id}`);
-            setItemDetail(refreshed);
-        } catch (e) {
-            if (e instanceof ApiError && e.status === 409) {
-                setConflictMsg(e.message + '（你的未提交内容已保留在编辑区，请核对后重新保存）');
-            } else {
-                setError((e as Error).message);
-            }
-        } finally {
-            setBusy(false);
+            setNotice('已保存需求修改。');
+            // Light background refresh of workspace counts/toc without overwriting form state
+            void refreshWorkspaceLight();
+            return true;
         }
+        return false;
+    }, [api, data?.can_edit, itemDetail, itemSession, projectId, refreshWorkspaceLight]);
+
+    const saveFreeSection = useCallback(async (): Promise<boolean> => {
+        if (!activeToc || activeToc.node_kind !== 'section' || !data?.can_edit) return false;
+        setError('');
+        const targetTocId = activeToc.id;
+        const result = await sectionSession.runSave(async ({ snapshot }) => {
+            await api.send(`/prd/projects/${projectId}/toc/${targetTocId}`, 'PUT', {
+                title: snapshot.title,
+                free_content: snapshot.free_content,
+            });
+            return { baseline: snapshot };
+        });
+        if (result.ok) {
+            const snap = sectionSession.baseline;
+            setData((prev) =>
+                prev
+                    ? {
+                          ...prev,
+                          toc: prev.toc.map((n) =>
+                              n.id === targetTocId
+                                  ? { ...n, title: snap.title, free_content: snap.free_content }
+                                  : n,
+                          ),
+                      }
+                    : prev,
+            );
+            setNotice('章节正文已保存。');
+            void refreshWorkspaceLight();
+            return true;
+        }
+        return false;
+    }, [activeToc, api, data?.can_edit, projectId, refreshWorkspaceLight, sectionSession]);
+
+    const saveCurrentEntity = useCallback(async (): Promise<boolean> => {
+        if (activeToc?.node_kind === 'section') {
+            return saveFreeSection();
+        }
+        if (activeToc?.node_kind === 'requirement' && itemDetail) {
+            return saveRequirementItem();
+        }
+        return true;
+    }, [activeToc?.node_kind, itemDetail, saveFreeSection, saveRequirementItem]);
+
+    const confirmLeaveCurrent = useCallback(
+        async (message?: string): Promise<boolean> => {
+            if (activeToc?.node_kind === 'section') {
+                return sectionSession.confirmLeaveIfDirty(dialog, saveFreeSection, {
+                    message: message || '当前自由章节存在未保存修改，是否保存后再继续？',
+                });
+            }
+            if (activeToc?.node_kind === 'requirement' && itemDetail) {
+                return itemSession.confirmLeaveIfDirty(dialog, saveRequirementItem, {
+                    message: message || '当前需求条目存在未保存修改，是否保存后再继续？',
+                });
+            }
+            return true;
+        },
+        [activeToc?.node_kind, dialog, itemDetail, itemSession, saveFreeSection, saveRequirementItem, sectionSession],
+    );
+
+    const anyModalOpen =
+        showAdopt || showCustom || Boolean(childModalParent) || showBatchReplace || showPendingModal;
+
+    useCtrlSaveShortcut(
+        tab === 'author' &&
+            Boolean(data?.can_edit) &&
+            (Boolean(itemDetail) || activeToc?.node_kind === 'section') &&
+            !anyModalOpen,
+        () => {
+            void saveCurrentEntity();
+        },
+    );
+
+    async function requestSelectToc(nodeId: string) {
+        if (nodeId === activeTocId) return;
+        if (!(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再切换目录？'))) {
+            return;
+        }
+        setActiveTocId(nodeId);
+    }
+
+    async function requestBack() {
+        if (!(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再返回项目管理？'))) {
+            return;
+        }
+        onBack();
+    }
+
+    async function requestSwitchProjectTab(target: 'manual' | 'settings') {
+        setShowProjectTabMenu(false);
+        if (!(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再切换项目页签？'))) {
+            return;
+        }
+        onSwitchProjectTab?.(target);
+    }
+
+    async function requestSwitchToDelivery() {
+        if (!(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再前往评审交付？'))) {
+            return;
+        }
+        setTab('delivery');
     }
 
     async function applyUpgrade() {
         if (!itemDetail) return;
+        if (!(await confirmLeaveCurrent('升级标准版本前，当前条目存在未保存修改，是否先保存？'))) {
+            return;
+        }
         setBusy(true);
         setError('');
         try {
             await api.send(`/prd/projects/${projectId}/items/${itemDetail.item.id}/upgrade`, 'POST', {
-                expected_revision: itemDetail.item.revision,
+                expected_revision: itemSession.revision || itemDetail.item.revision,
                 field_strategies: upgradeChoices,
             });
             setNotice('已升级至最新标准版本。');
             await reload();
-            const refreshed = await api.get<ItemDetailResponse>(`/prd/projects/${projectId}/items/${itemDetail.item.id}`);
-            setItemDetail(refreshed);
-            setEdTitle(refreshed.item.title);
-            setEdPre(refreshed.item.preconditions);
-            setEdDesc(refreshed.item.description);
-            setEdCons(refreshed.item.constraints);
-        } catch (e) {
-            setError((e as Error).message);
-        } finally {
-            setBusy(false);
-        }
-    }
-
-    async function saveFreeSection() {
-        if (!activeToc) return;
-        setBusy(true);
-        setError('');
-        try {
-            await api.send(`/prd/projects/${projectId}/toc/${activeToc.id}`, 'PUT', {
-                title: secTitle,
-                free_content: secContent,
-            });
-            setNotice('章节正文已保存。');
-            await reload();
+            await loadItemDetail(itemDetail.item.id);
         } catch (e) {
             setError((e as Error).message);
         } finally {
@@ -385,7 +594,7 @@ export default function PrdWorkspace({
                         : prev,
                 );
             } else {
-                await reload();
+                await refreshWorkspaceLight();
             }
         } catch (e) {
             setError((e as Error).message);
@@ -394,31 +603,8 @@ export default function PrdWorkspace({
         }
     }
 
-    function startResizeToc(e: React.MouseEvent) {
-        e.preventDefault();
-        const startX = e.clientX;
-        const startWidth = tocWidth;
-        let latest = startWidth;
-        setResizingToc(true);
-        const onMove = (ev: MouseEvent) => {
-            latest = Math.min(TOC_MAX_WIDTH, Math.max(TOC_MIN_WIDTH, Math.round(startWidth + (ev.clientX - startX))));
-            setTocWidth(latest);
-        };
-        const onUp = () => {
-            setResizingToc(false);
-            try {
-                window.localStorage.setItem(TOC_WIDTH_STORAGE_KEY, String(latest));
-            } catch {
-                // Ignore storage quota / privacy errors
-            }
-            window.removeEventListener('mousemove', onMove);
-            window.removeEventListener('mouseup', onUp);
-        };
-        window.addEventListener('mousemove', onMove);
-        window.addEventListener('mouseup', onUp);
-    }
-
     function openBatchReplace() {
+        setShowProjectMoreMenu(false);
         setShowBatchReplace(true);
         setReplacePreview(null);
         setReplaceSelectedIds([]);
@@ -448,30 +634,18 @@ export default function PrdWorkspace({
         }
     }
 
-    const hasUnsavedItemEdits = useMemo(() => {
-        if (!itemDetail) return false;
-        const item = itemDetail.item;
-        return (
-            edTitle !== item.title ||
-            edImpl !== item.implementation_status ||
-            edPending !== (item.pending_items || []).join('\n') ||
-            JSON.stringify(edPre) !== JSON.stringify(item.preconditions) ||
-            JSON.stringify(edDesc) !== JSON.stringify(item.description) ||
-            JSON.stringify(edCons) !== JSON.stringify(item.constraints)
-        );
-    }, [itemDetail, edTitle, edImpl, edPending, edPre, edDesc, edCons]);
-
     async function applyBatchReplace() {
         if (!replacePreview || !replaceSelectedIds.length) return;
         const activeItemAffected = !!activeToc?.item_id && replaceSelectedIds.includes(activeToc.item_id);
-        if (activeItemAffected && hasUnsavedItemEdits) {
-            const confirmed = await dialog.confirm({
+        if (activeItemAffected && itemSession.isDirty) {
+            const canProceed = await itemSession.confirmLeaveIfDirty(dialog, saveRequirementItem, {
                 title: '存在未保存修改',
-                message: '当前正在编辑的需求条目包含未保存修改，应用批量替换将刷新该条目并放弃未保存内容。确认继续吗？',
-                confirmText: '放弃修改并替换',
-                tone: 'danger',
+                message: '当前正在编辑的需求条目包含未保存修改，应用批量替换将刷新该条目。是否保存后再替换？',
+                saveLabel: '保存后继续',
+                discardLabel: '放弃修改',
+                cancelLabel: '取消',
             });
-            if (!confirmed) return;
+            if (!canProceed) return;
         }
         setBusy(true);
         setReplaceError('');
@@ -493,18 +667,7 @@ export default function PrdWorkspace({
             setNotice(`已完成批量替换：更新 ${res.replaced_items} 条需求，共替换 ${res.total_replacements} 处。`);
             await reload();
             if (activeItemAffected && activeToc?.item_id) {
-                try {
-                    const refreshed = await api.get<ItemDetailResponse>(`/prd/projects/${projectId}/items/${activeToc.item_id}`);
-                    setItemDetail(refreshed);
-                    setEdTitle(refreshed.item.title);
-                    setEdImpl(refreshed.item.implementation_status);
-                    setEdPending((refreshed.item.pending_items || []).join('\n'));
-                    setEdPre(refreshed.item.preconditions);
-                    setEdDesc(refreshed.item.description);
-                    setEdCons(refreshed.item.constraints);
-                } catch {
-                    // Reload already refreshed workspace data
-                }
+                await loadItemDetail(activeToc.item_id);
             }
         } catch (e) {
             setReplaceError((e as Error).message);
@@ -743,7 +906,14 @@ export default function PrdWorkspace({
     }, [data?.items]);
 
     if (loading) return <Busy />;
-    if (!data) return <div className="page prd-full-page"><ErrorBox error={error} />{!embedded && <Button onClick={onBack}>返回项目列表</Button>}</div>;
+    if (!data) {
+        return (
+            <div className="page prd-full-page">
+                <ErrorBox error={error} />
+                {!embedded && <Button onClick={onBack}>返回项目列表</Button>}
+            </div>
+        );
+    }
 
     // Build TOC tree maps, tri-state export checkboxes (#17), and search/status filter (#27)
     const tocByParent = new Map<string | null, PrdTocNode[]>();
@@ -793,7 +963,6 @@ export default function PrdWorkspace({
     const isFilteringToc = Boolean(normalizedTocQuery) || tocStatusFilter !== 'all';
 
     const visibleTocIds = new Set<string>();
-    const directMatchTocIds = new Set<string>();
     if (isFilteringToc) {
         for (const node of data.toc) {
             const item = node.item_id ? itemById.get(node.item_id) : undefined;
@@ -807,7 +976,6 @@ export default function PrdWorkspace({
                 ? true
                 : `${node.title} ${item?.source_req_code || ''}`.toLowerCase().includes(normalizedTocQuery);
             if (statusOk && queryOk) {
-                directMatchTocIds.add(node.id);
                 let cur: PrdTocNode | undefined = node;
                 while (cur) {
                     visibleTocIds.add(cur.id);
@@ -834,7 +1002,6 @@ export default function PrdWorkspace({
             const children = tocByParent.get(n.id) || [];
             const visibleChildren = isFilteringToc ? children.filter((c) => visibleTocIds.has(c.id)) : children;
             const hasChildren = visibleChildren.length > 0;
-            // While filtering, auto-expand matching ancestor paths without mutating collapsedTocIds
             const isCollapsed = hasChildren && !isFilteringToc && collapsedTocIds.has(n.id);
             flatToc.push({
                 node: n,
@@ -853,637 +1020,955 @@ export default function PrdWorkspace({
     };
     walkToc(null, 0);
 
-    const pendingCount = edPending
+    // Navigable sequence for prev/next buttons (respects current visible TOC order)
+    const navigableNodes = flatToc.map((entry) => entry.node);
+    const currentNavIndex = activeToc ? navigableNodes.findIndex((n) => n.id === activeToc.id) : -1;
+    const prevTocNode = currentNavIndex > 0 ? navigableNodes[currentNavIndex - 1] : null;
+    const nextTocNode =
+        currentNavIndex >= 0 && currentNavIndex < navigableNodes.length - 1
+            ? navigableNodes[currentNavIndex + 1]
+            : null;
+
+    const activeSessionStatus =
+        activeToc?.node_kind === 'section'
+            ? sectionSession.status
+            : activeToc?.node_kind === 'requirement' && itemDetail
+              ? itemSession.status
+              : 'clean';
+    const activeSessionDirty =
+        activeToc?.node_kind === 'section'
+            ? sectionSession.isDirty
+            : activeToc?.node_kind === 'requirement' && itemDetail
+              ? itemSession.isDirty
+              : false;
+    const isCurrentSaving =
+        activeToc?.node_kind === 'section' ? sectionSession.isSaving : itemSession.isSaving;
+
+    const saveStatusLabel =
+        activeSessionStatus === 'saving'
+            ? '保存中…'
+            : activeSessionStatus === 'conflict'
+              ? '服务端已有更新'
+              : activeSessionStatus === 'error'
+                ? '保存失败'
+                : activeSessionDirty
+                  ? '未保存'
+                  : '已保存';
+
+    const pendingCount = itemSession.value.pending_text
         .split('\n')
         .map((s) => s.trim())
         .filter(Boolean).length;
 
-    const sourceBadgeText = itemDetail
+    const sourceStatusLabel = itemDetail
         ? itemDetail.item.source_version_no
             ? itemDetail.upgrade_diff
-                ? `标准 v${itemDetail.item.source_version_no} · 有新版可升级`
+                ? `标准 v${itemDetail.item.source_version_no} · 可升级`
                 : `标准 v${itemDetail.item.source_version_no}`
             : '项目专属'
-        : '来源与版本';
+        : '来源对照';
 
-    return (
-        <div
-            className={`page prd-full-page prd-workspace-page ${tab === 'author' && !focusMode ? 'prd-viewport-locked' : ''} ${embedded ? 'prd-embedded' : ''} ${focusMode ? 'prd-focus-mode' : ''} ${resizingToc ? 'prd-resizing' : ''}`}
-            data-testid="prd-workspace-root"
-        >
-            {!focusMode && (
-                <>
-                    <div className="page-heading prd-workspace-heading">
-                        <div>
-                            {!embedded && (
-                                <button className="link-button" onClick={onBack} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginBottom: 4 }}>
-                                    <ArrowLeft size={14} />返回项目列表
+    const displayProjectName = projectName || data.workspace.document_title || data.project.name;
+
+    const handleSectionChange = (section: PrdDocumentSection, doc: RichDoc) => {
+        itemSession.updateValue((prev) => ({ ...prev, [section]: doc }));
+    };
+
+    const viewToggleControls = (
+        <div className="prd-toolbar-view-controls">
+            <button
+                type="button"
+                className={`prd-view-toggle-btn ${shellView === 'focus' ? 'active' : ''}`}
+                aria-pressed={shellView === 'focus'}
+                title={shellView === 'focus' ? '退出专注模式 (Esc)' : '进入专注模式'}
+                onClick={() => setShellView((v) => (v === 'focus' ? 'normal' : 'focus'))}
+            >
+                {shellView === 'focus' ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                <span>{shellView === 'focus' ? '退出专注' : '专注'}</span>
+            </button>
+            <button
+                type="button"
+                className={`prd-view-toggle-btn ${wide ? 'active' : ''}`}
+                aria-pressed={wide}
+                title={wide ? '切换标准版宽' : '切换宽版正文'}
+                onClick={() => setWide((w) => !w)}
+            >
+                <Columns2 size={13} />
+                <span>宽版</span>
+            </button>
+        </div>
+    );
+
+    const projectBarNode = (
+        <>
+            <div className="prd-project-bar-left">
+                <button
+                    type="button"
+                    className="prd-bar-back-btn"
+                    onClick={() => void requestBack()}
+                >
+                    <ArrowLeft size={14} />
+                    <span>返回项目管理</span>
+                </button>
+                <span className="prd-bar-divider" aria-hidden="true" />
+                <span className="prd-project-bar-title" title={`${displayProjectName} · 需求规格`}>
+                    {displayProjectName} · 需求规格
+                </span>
+                {onSwitchProjectTab && (
+                    <div className="prd-bar-dropdown prd-bar-dropdown-tabs">
+                        <button
+                            type="button"
+                            className="prd-bar-menu-btn"
+                            aria-haspopup="menu"
+                            aria-expanded={showProjectTabMenu}
+                            data-testid="prd-project-tab-switcher"
+                            onClick={() => {
+                                setShowProjectMoreMenu(false);
+                                setShowProjectTabMenu((v) => !v);
+                            }}
+                        >
+                            <span>切换项目页签</span>
+                            <ChevronDown size={13} />
+                        </button>
+                        {showProjectTabMenu && (
+                            <div className="prd-bar-dropdown-menu" role="menu" data-testid="prd-project-tab-menu">
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => void requestSwitchProjectTab('manual')}
+                                >
+                                    <BookOpen size={13} />
+                                    <span>用户手册</span>
+                                    {manualWorkspaceEnabled === false && (
+                                        <small className="prd-bar-menu-hint">未开启</small>
+                                    )}
                                 </button>
-                            )}
-                            <h1>{data.workspace.document_title || data.project.name}</h1>
-                            <p>
-                                客户：{data.project.customer || '未填写'} · 当前修订 <b>R{data.workspace.draft_revision}</b> · 已纳入 {data.items.length} 条需求
-                            </p>
-                        </div>
-                        <div className="prd-inline-actions">
-                            {data.can_edit && (
-                                <>
-                                    <Button type="button" onClick={openBatchReplace}><Replace size={15} />批量替换</Button>
-                                    <Button onClick={() => void openAdoptModal()}><CheckSquare size={15} />跨产品线选配需求</Button>
-                                    <Button onClick={() => setShowCustom(true)}><FilePlus2 size={15} />新增项目专属需求</Button>
-                                </>
-                            )}
-                        </div>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => void requestSwitchProjectTab('settings')}
+                                >
+                                    <Settings size={13} />
+                                    <span>成员与设置</span>
+                                    {typeof memberCount === 'number' && (
+                                        <small className="prd-bar-menu-hint">{memberCount}</small>
+                                    )}
+                                </button>
+                            </div>
+                        )}
                     </div>
+                )}
+            </div>
 
-                    <div className="prd-tabs prd-workspace-tabs">
-                        <button className={tab === 'author' ? 'active' : ''} onClick={() => setTab('author')}>项目目录与编写</button>
-                        <button className={tab === 'delivery' ? 'active' : ''} onClick={() => setTab('delivery')}><ShieldCheck size={14} /> 评审、校验与交付</button>
-                    </div>
-                </>
-            )}
-
-            <ErrorBox error={error} onClose={() => setError('')} />
-            {notice && <Toast message={notice} tone="success" onClose={() => setNotice('')} />}
-
-            {tab === 'delivery' && !focusMode ? (
-                <PrdDeliveryPanel
-                    api={api}
-                    projectId={projectId}
-                    canEdit={data.can_edit}
-                    defaultTemplateId={data.workspace.word_template_id}
-                    onJumpToIssue={jumpToIssue}
-                    onRefreshWorkspace={() => void reload()}
-                />
-            ) : (
-                <div className={`prd-workspace-layout ${tocCollapsed || focusMode ? 'toc-collapsed' : ''}`}>
-                    {!focusMode && !tocCollapsed && (
-                        <>
-                            <aside
-                                className="prd-card prd-toc-panel"
-                                aria-label="客户 Word 目录"
-                                style={{ width: tocWidth }}
-                                data-testid="prd-toc-panel"
+            <div className="prd-project-bar-right">
+                {data.can_edit && (
+                    <>
+                        <Button type="button" onClick={() => void openAdoptModal()}>
+                            <CheckSquare size={14} />
+                            选配需求
+                        </Button>
+                        <div className="prd-bar-dropdown prd-bar-dropdown-more">
+                            <Button
+                                type="button"
+                                aria-haspopup="menu"
+                                aria-expanded={showProjectMoreMenu}
+                                data-testid="prd-project-more-trigger"
+                                onClick={() => {
+                                    setShowProjectTabMenu(false);
+                                    setShowProjectMoreMenu((v) => !v);
+                                }}
                             >
-                                <div className="prd-toc-panel-head">
-                                    <h3 style={{ margin: 0 }}>客户 Word 目录</h3>
+                                <MoreHorizontal size={14} />
+                                更多
+                            </Button>
+                            {showProjectMoreMenu && (
+                                <div className="prd-bar-dropdown-menu prd-bar-dropdown-menu-right" role="menu" data-testid="prd-project-more-menu">
                                     <button
                                         type="button"
-                                        className="prd-icon-btn"
-                                        title="收起目录"
-                                        aria-label="收起目录"
-                                        onClick={() => setTocCollapsed(true)}
+                                        role="menuitem"
+                                        onClick={() => {
+                                            setShowProjectMoreMenu(false);
+                                            setShowCustom(true);
+                                        }}
                                     >
-                                        <PanelLeftClose size={15} />
+                                        <FilePlus2 size={13} />
+                                        新增项目专属需求
                                     </button>
-                                </div>
-
-                                <div className="prd-toc-search-wrap">
-                                    <label className="prd-toc-search-box">
-                                        <Search size={13} />
-                                        <input
-                                            type="search"
-                                            aria-label="搜索目录标题"
-                                            placeholder="搜索章节或需求…"
-                                            value={tocQuery}
-                                            onChange={(e) => setTocQuery(e.target.value)}
-                                        />
-                                        {tocQuery && (
-                                            <button
-                                                type="button"
-                                                className="prd-toc-search-clear"
-                                                aria-label="清空目录搜索"
-                                                onClick={() => setTocQuery('')}
-                                            >
-                                                <X size={12} />
-                                            </button>
-                                        )}
-                                    </label>
-                                    <div className="prd-toc-filter-pills" role="group" aria-label="目录状态筛选">
-                                        <button
-                                            type="button"
-                                            className={`prd-toc-filter-pill ${tocStatusFilter === 'all' ? 'active' : ''}`}
-                                            onClick={() => setTocStatusFilter('all')}
-                                        >
-                                            全部
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className={`prd-toc-filter-pill ${tocStatusFilter === 'pending' ? 'active' : ''}`}
-                                            onClick={() => setTocStatusFilter('pending')}
-                                        >
-                                            含待确认 ({tocPendingCount})
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className={`prd-toc-filter-pill ${tocStatusFilter === 'upgrade' ? 'active' : ''}`}
-                                            onClick={() => setTocStatusFilter('upgrade')}
-                                        >
-                                            有新版可升级 ({tocUpgradeCount})
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <div className="prd-toc-list prd-thin-scroll">
-                                    {!flatToc.length ? (
-                                        <div className="prd-toc-empty">
-                                            <span>{isFilteringToc ? '没有匹配的目录节点' : '暂无目录节点'}</span>
-                                            {isFilteringToc && (
-                                                <button
-                                                    type="button"
-                                                    className="link-button"
-                                                    onClick={() => {
-                                                        setTocQuery('');
-                                                        setTocStatusFilter('all');
-                                                    }}
-                                                >
-                                                    重置筛选
-                                                </button>
-                                            )}
-                                        </div>
-                                    ) : (
-                                        flatToc.map(({ node, depth, siblings, siblingIndex, hasChildren, isCollapsed, triState, item }) => {
-                                            const clampedDepth = Math.min(depth, 6);
-                                            const isMenuOpen = openTocMenuId === node.id;
-                                            const itemHasPending = isItemPending(item);
-                                            const itemHasUpgrade = isItemUpgrade(item);
-                                            return (
-                                                <div key={node.id} className="prd-toc-row-wrap">
-                                                    <div
-                                                        className={`prd-toc-item ${activeTocId === node.id ? 'active' : ''} ${!node.enabled ? 'disabled' : ''} ${isMenuOpen ? 'menu-open' : ''}`}
-                                                        style={{ paddingLeft: 6 + clampedDepth * 12 }}
-                                                        onClick={() => setActiveTocId(node.id)}
-                                                        data-testid={`toc-node-${node.id}`}
-                                                        data-depth={depth}
-                                                    >
-                                                        {clampedDepth > 0 &&
-                                                            Array.from({ length: clampedDepth }).map((_, lvl) => (
-                                                                <span
-                                                                    key={lvl}
-                                                                    className="prd-toc-guide"
-                                                                    aria-hidden="true"
-                                                                    style={{ left: 10 + lvl * 12 }}
-                                                                />
-                                                            ))}
-                                                        {hasChildren ? (
-                                                            <button
-                                                                type="button"
-                                                                className="prd-toc-caret"
-                                                                aria-expanded={!isCollapsed}
-                                                                aria-label={isCollapsed ? `展开 ${node.title}` : `收起 ${node.title}`}
-                                                                title={isCollapsed ? '展开子节点' : '收起子节点'}
-                                                                data-testid={`toc-toggle-${node.id}`}
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    toggleTocCollapse(node.id);
-                                                                }}
-                                                            >
-                                                                {isCollapsed ? '▸' : '▾'}
-                                                            </button>
-                                                        ) : (
-                                                            <span className="prd-toc-caret-placeholder" aria-hidden="true" />
-                                                        )}
-                                                        {data.can_edit && (
-                                                            <TocCheckbox
-                                                                state={triState}
-                                                                ariaLabel={`是否纳入 Word 导出 ${node.title}`}
-                                                                onChange={() => void toggleTocEnabled(node, triState)}
-                                                            />
-                                                        )}
-                                                        <span className="prd-toc-title" title={node.title}>
-                                                            {node.node_kind === 'requirement' ? '▪ ' : ''}{node.title}
-                                                        </span>
-                                                        {(itemHasPending || itemHasUpgrade) && (
-                                                            <span className="prd-toc-status-dots" aria-hidden="true">
-                                                                {itemHasPending && <span className="prd-toc-dot amber" title="含待确认" />}
-                                                                {itemHasUpgrade && <span className="prd-toc-dot info" title="有新版可升级" />}
-                                                            </span>
-                                                        )}
-                                                        {data.can_edit && (
-                                                            <span className="prd-toc-actions" onClick={(e) => e.stopPropagation()}>
-                                                                {node.node_kind === 'section' && (
-                                                                    <button
-                                                                        type="button"
-                                                                        className="prd-toc-action-btn prd-toc-add-child"
-                                                                        title="新增子节点（章节或需求）"
-                                                                        aria-label={`在 ${node.title} 下新增子章节`}
-                                                                        disabled={busy}
-                                                                        onClick={() => {
-                                                                            setOpenTocMenuId(null);
-                                                                            openAddChildModal(node);
-                                                                        }}
-                                                                    >
-                                                                        <Plus size={12} />
-                                                                    </button>
-                                                                )}
-                                                                <span className="prd-toc-more-wrap">
-                                                                    <button
-                                                                        type="button"
-                                                                        className="prd-toc-action-btn"
-                                                                        title="更多操作"
-                                                                        aria-label={`更多操作 ${node.title}`}
-                                                                        aria-expanded={isMenuOpen}
-                                                                        data-testid={`toc-more-${node.id}`}
-                                                                        onClick={() => setOpenTocMenuId((cur) => (cur === node.id ? null : node.id))}
-                                                                    >
-                                                                        <MoreHorizontal size={13} />
-                                                                    </button>
-                                                                    {isMenuOpen && (
-                                                                        <div className="prd-toc-more-menu" role="menu" data-testid={`toc-more-menu-${node.id}`}>
-                                                                            <button
-                                                                                type="button"
-                                                                                role="menuitem"
-                                                                                aria-label={`上移 ${node.title}`}
-                                                                                disabled={busy || siblingIndex === 0}
-                                                                                onClick={() => {
-                                                                                    setOpenTocMenuId(null);
-                                                                                    void moveTocNode(node, siblings, -1);
-                                                                                }}
-                                                                            >
-                                                                                <ArrowUp size={12} />上移
-                                                                            </button>
-                                                                            <button
-                                                                                type="button"
-                                                                                role="menuitem"
-                                                                                aria-label={`下移 ${node.title}`}
-                                                                                disabled={busy || siblingIndex === siblings.length - 1}
-                                                                                onClick={() => {
-                                                                                    setOpenTocMenuId(null);
-                                                                                    void moveTocNode(node, siblings, 1);
-                                                                                }}
-                                                                            >
-                                                                                <ArrowDown size={12} />下移
-                                                                            </button>
-                                                                            {node.node_kind === 'section' && (
-                                                                                <button
-                                                                                    type="button"
-                                                                                    role="menuitem"
-                                                                                    disabled={busy}
-                                                                                    onClick={() => {
-                                                                                        setOpenTocMenuId(null);
-                                                                                        openAddChildModal(node);
-                                                                                    }}
-                                                                                >
-                                                                                    <Plus size={12} />新增子节点
-                                                                                </button>
-                                                                            )}
-                                                                            {!node.preset_key && (
-                                                                                <button
-                                                                                    type="button"
-                                                                                    role="menuitem"
-                                                                                    className="danger"
-                                                                                    aria-label={`移除 ${node.title}`}
-                                                                                    disabled={busy}
-                                                                                    onClick={() => {
-                                                                                        setOpenTocMenuId(null);
-                                                                                        void removeTocNode(node);
-                                                                                    }}
-                                                                                >
-                                                                                    <Trash2 size={12} />删除
-                                                                                </button>
-                                                                            )}
-                                                                        </div>
-                                                                    )}
-                                                                </span>
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            );
-                                        })
-                                    )}
-                                </div>
-                                {data.can_edit && (
-                                    <div className="prd-toc-add-top">
-                                        <input
-                                            placeholder="新增顶层自由章节…"
-                                            value={newSecTitle}
-                                            onChange={(e) => setNewSecTitle(e.target.value)}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Enter' && newSecTitle.trim()) {
-                                                    e.preventDefault();
-                                                    void addTocSection(null);
-                                                }
-                                            }}
-                                            style={{ flex: 1, minWidth: 0 }}
-                                        />
-                                        <Button disabled={busy || !newSecTitle.trim()} title="新增顶层章节" onClick={() => void addTocSection(null)}>
-                                            <FolderPlus size={14} />
-                                        </Button>
-                                    </div>
-                                )}
-                            </aside>
-                            <div
-                                className={`prd-toc-splitter ${resizingToc ? 'active' : ''}`}
-                                role="separator"
-                                aria-orientation="vertical"
-                                aria-label="调整目录栏宽度"
-                                aria-valuemin={TOC_MIN_WIDTH}
-                                aria-valuemax={TOC_MAX_WIDTH}
-                                aria-valuenow={tocWidth}
-                                title="拖拽调整目录栏宽度"
-                                data-testid="prd-toc-splitter"
-                                onMouseDown={startResizeToc}
-                            />
-                        </>
-                    )}
-
-                    <div className="prd-card prd-editor-canvas prd-thin-scroll">
-                        {!focusMode && tocCollapsed && (
-                            <div style={{ marginBottom: 8 }}>
-                                <Button type="button" onClick={() => setTocCollapsed(false)}>
-                                    <PanelLeftOpen size={14} />展开目录
-                                </Button>
-                            </div>
-                        )}
-
-                        {!activeToc ? (
-                            <Empty title="请在左侧选择章节或需求条目">选中预设章节可编写项目概述/架构正文，选中需求条目可编辑三节结构与项目定制内容。</Empty>
-                        ) : activeToc.node_kind === 'section' ? (
-                            <div className="prd-doc-sheet">
-                                <div className="prd-doc-sticky-top">
-                                    <div className="prd-doc-header">
-                                        <input
-                                            className="prd-doc-title-input"
-                                            aria-label="章节标题"
-                                            value={secTitle}
-                                            onChange={(e) => setSecTitle(e.target.value)}
-                                            disabled={!data.can_edit}
-                                            placeholder="输入章节标题"
-                                        />
-                                        <div className="prd-compact-bar">
-                                            <Badge tone="neutral">自由章节</Badge>
-                                            <div className="prd-inline-actions" style={{ marginLeft: 'auto' }}>
-                                                <Button
-                                                    type="button"
-                                                    onClick={() => setFocusMode((v) => !v)}
-                                                    title={focusMode ? '退出专注模式 (Esc)' : '进入全屏专注模式'}
-                                                >
-                                                    {focusMode ? <><Minimize2 size={14} />退出专注</> : <><Maximize2 size={14} />全屏专注</>}
-                                                </Button>
-                                                {data.can_edit && (
-                                                    <Button kind="primary" disabled={busy} onClick={() => void saveFreeSection()}>
-                                                        <Save size={14} />保存章节
-                                                    </Button>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {data.can_edit && (
-                                        <PrdSharedToolbar
-                                            editor={activeEditor}
-                                            uploadScope={{ kind: 'project', id: projectId }}
-                                            activeSectionLabel={activeSectionLabel || '章节正文'}
-                                            disabled={!data.can_edit}
-                                        />
-                                    )}
-                                </div>
-
-                                <div className="prd-doc-flow">
-                                    <section className="prd-doc-section">
-                                        <h4 className="prd-doc-section-title">章节正文</h4>
-                                        <PrdRichEditor
-                                            key={`sec-${activeToc.id}`}
-                                            identity={`sec-${activeToc.id}`}
-                                            value={secContent}
-                                            onChange={setSecContent}
-                                            editable={data.can_edit}
-                                            uploadScope={{ kind: 'project', id: projectId }}
-                                            label="章节正文"
-                                            hideToolbar
-                                            autoGrow
-                                            onFocusEditor={(ed) => {
-                                                setActiveEditor(ed);
-                                                setActiveSectionLabel('章节正文');
-                                            }}
-                                        />
-                                    </section>
-                                </div>
-                            </div>
-                        ) : itemDetail ? (
-                            <div className="prd-doc-sheet">
-                                <div className="prd-doc-sticky-top">
-                                    <div className="prd-doc-header">
-                                        <input
-                                            className="prd-doc-title-input"
-                                            aria-label="子功能名称"
-                                            value={edTitle}
-                                            onChange={(e) => setEdTitle(e.target.value)}
-                                            disabled={!data.can_edit}
-                                            placeholder="输入子功能名称"
-                                        />
-                                        <div className="prd-compact-bar">
-                                            <select
-                                                aria-label="实现状态"
-                                                value={edImpl}
-                                                onChange={(e) => setEdImpl(e.target.value as ImplementationStatus)}
-                                                disabled={!data.can_edit}
-                                            >
-                                                <option value="implemented">已实现</option>
-                                                <option value="pending_confirmation">待确认</option>
-                                                <option value="not_developed">未开发</option>
-                                            </select>
-
-                                            <button
-                                                type="button"
-                                                className={`prd-status-pill ${pendingCount > 0 ? 'amber' : ''}`}
-                                                onClick={() => setShowPendingEditor((v) => !v)}
-                                            >
-                                                <ListChecks size={13} />
-                                                待确认事项 ({pendingCount})
-                                            </button>
-
-                                            <button
-                                                type="button"
-                                                className={`prd-status-pill ${itemDetail.upgrade_diff ? 'info' : ''}`}
-                                                onClick={() => setShowSourceDrawer(true)}
-                                                data-testid="prd-source-drawer-trigger"
-                                            >
-                                                <GitCompare size={13} />
-                                                {sourceBadgeText}
-                                            </button>
-
-                                            <span className="muted" style={{ fontSize: 12 }}>修订 #{itemDetail.item.revision}</span>
-
-                                            <div className="prd-inline-actions" style={{ marginLeft: 'auto' }}>
-                                                {data.can_edit && (
-                                                    <Button type="button" disabled={busy} onClick={() => setShowAiComplete(true)}>
-                                                        <Sparkles size={14} />AI 补写
-                                                    </Button>
-                                                )}
-                                                <Button
-                                                    type="button"
-                                                    onClick={() => setFocusMode((v) => !v)}
-                                                    title={focusMode ? '退出专注模式 (Esc)' : '进入全屏专注模式'}
-                                                >
-                                                    {focusMode ? <><Minimize2 size={14} />退出专注</> : <><Maximize2 size={14} />全屏专注</>}
-                                                </Button>
-                                                {data.can_edit && (
-                                                    <Button kind="primary" disabled={busy} onClick={() => void saveRequirementItem()}>
-                                                        <Save size={14} />保存修改
-                                                    </Button>
-                                                )}
-                                            </div>
-                                        </div>
-
-                                        {showPendingEditor && (
-                                            <div className="prd-pending-expand">
-                                                <Field label="待确认事项（每行一条，正式交付前须清空）">
-                                                    <textarea
-                                                        rows={3}
-                                                        value={edPending}
-                                                        onChange={(e) => setEdPending(e.target.value)}
-                                                        disabled={!data.can_edit}
-                                                        placeholder="每行输入一条待确认问题…"
-                                                    />
-                                                </Field>
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    {conflictMsg && <ErrorBox error={conflictMsg} onClose={() => setConflictMsg('')} />}
-
-                                    {data.can_edit && (
-                                        <PrdSharedToolbar
-                                            editor={activeEditor}
-                                            uploadScope={{ kind: 'project', id: projectId }}
-                                            activeSectionLabel={activeSectionLabel}
-                                            disabled={!data.can_edit}
-                                        />
-                                    )}
-                                </div>
-
-                                <div className="prd-doc-flow" data-testid="prd-unified-doc-flow">
-                                    <section className="prd-doc-section">
-                                        <h4 className="prd-doc-section-title">一、前提条件（无请明确填写「无」）</h4>
-                                        <PrdRichEditor
-                                            identity={`item-${itemDetail.item.id}-pre`}
-                                            value={edPre}
-                                            onChange={setEdPre}
-                                            editable={data.can_edit}
-                                            uploadScope={{ kind: 'project', id: projectId }}
-                                            label="前提条件"
-                                            hideToolbar
-                                            autoGrow
-                                            onFocusEditor={(ed) => {
-                                                setActiveEditor(ed);
-                                                setActiveSectionLabel('前提条件');
-                                            }}
-                                        />
-                                    </section>
-                                    <section className="prd-doc-section">
-                                        <h4 className="prd-doc-section-title">二、需求说明</h4>
-                                        <PrdRichEditor
-                                            identity={`item-${itemDetail.item.id}-desc`}
-                                            value={edDesc}
-                                            onChange={setEdDesc}
-                                            editable={data.can_edit}
-                                            uploadScope={{ kind: 'project', id: projectId }}
-                                            label="需求说明"
-                                            hideToolbar
-                                            autoGrow
-                                            onFocusEditor={(ed) => {
-                                                setActiveEditor(ed);
-                                                setActiveSectionLabel('需求说明');
-                                            }}
-                                        />
-                                    </section>
-                                    <section className="prd-doc-section">
-                                        <h4 className="prd-doc-section-title">三、约束及异常管理（无请明确填写「无」）</h4>
-                                        <PrdRichEditor
-                                            key={`item-${itemDetail.item.id}-cons`}
-                                            identity={`item-${itemDetail.item.id}-cons`}
-                                            value={edCons}
-                                            onChange={setEdCons}
-                                            editable={data.can_edit}
-                                            uploadScope={{ kind: 'project', id: projectId }}
-                                            label="约束及异常管理"
-                                            hideToolbar
-                                            autoGrow
-                                            onFocusEditor={(ed) => {
-                                                setActiveEditor(ed);
-                                                setActiveSectionLabel('约束及异常管理');
-                                            }}
-                                        />
-                                    </section>
-                                </div>
-                            </div>
-                        ) : (
-                            <Busy />
-                        )}
-                    </div>
-                </div>
-            )}
-
-            {showSourceDrawer && (
-                <div
-                    className="prd-ai-drawer-backdrop"
-                    data-testid="prd-source-drawer"
-                    onMouseDown={(e) => {
-                        if (e.target === e.currentTarget) setShowSourceDrawer(false);
-                    }}
-                >
-                    <section className="prd-ai-drawer prd-source-drawer" role="dialog" aria-modal="true" aria-label="来源、版本与差异">
-                        <header className="prd-ai-drawer-header">
-                            <h2><GitCompare size={16} /> 来源、版本与差异</h2>
-                            <button type="button" aria-label="关闭来源抽屉" onClick={() => setShowSourceDrawer(false)}>
-                                <X size={18} />
-                            </button>
-                        </header>
-                        <div className="prd-ai-drawer-body">
-                            {!itemDetail ? (
-                                <p className="muted" style={{ fontSize: 13 }}>选择一条项目需求后，可在此查看标准来源、项目定制差异，并按需升级至标准库新版。</p>
-                            ) : (
-                                <div style={{ fontSize: 13, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                                    <div>
-                                        <b>采用版本：</b>
-                                        {itemDetail.item.source_version_no
-                                            ? `标准库 ${itemDetail.item.source_req_code} v${itemDetail.item.source_version_no}`
-                                            : '项目专属（无标准版本）'}
-                                    </div>
-                                    {itemDetail.pinned_standard?.source_filename && (
-                                        <div className="muted">
-                                            原始文档：{itemDetail.pinned_standard.source_filename} ({itemDetail.pinned_standard.source_path})
-                                        </div>
-                                    )}
-                                    <div>
-                                        <b>已定制字段：</b>
-                                        {itemDetail.item.customized_fields.length ? itemDetail.item.customized_fields.join('、') : '与标准版一致'}
-                                    </div>
-
-                                    {itemDetail.upgrade_diff && (
-                                        <div style={{ border: '1px solid #93c5fd', background: '#eff6ff', borderRadius: 8, padding: 12 }}>
-                                            <b><ArrowUpCircle size={14} /> 发现标准库新版本 v{itemDetail.upgrade_diff.to_version_no}</b>
-                                            <p className="muted" style={{ margin: '4px 0 8px 0', fontSize: 12 }}>确认各字段合并策略后升级：</p>
-                                            {Object.entries(itemDetail.upgrade_diff.fields).map(([field, info]) => (
-                                                <div key={field} style={{ marginBottom: 8 }}>
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                        <span>{field} {info.customized_in_project && <Badge tone="neutral">已定制</Badge>}</span>
-                                                        <select
-                                                            value={upgradeChoices[field] || 'take_standard'}
-                                                            onChange={(e) => setUpgradeChoices((p) => ({ ...p, [field]: e.target.value as 'keep_project' | 'take_standard' }))}
-                                                            disabled={!data.can_edit}
-                                                        >
-                                                            <option value="take_standard">采用标准新版</option>
-                                                            <option value="keep_project">保留项目定制</option>
-                                                        </select>
-                                                    </div>
-                                                    {info.differs_from_latest && (
-                                                        <div className="prd-diff-box">标准新版：{info.latest_text.slice(0, 140)}</div>
-                                                    )}
-                                                </div>
-                                            ))}
-                                            {data.can_edit && (
-                                                <Button kind="primary" disabled={busy} onClick={() => void applyUpgrade()}>应用标准版本升级</Button>
-                                            )}
-                                        </div>
-                                    )}
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={openBatchReplace}
+                                    >
+                                        <Replace size={13} />
+                                        批量替换
+                                    </button>
                                 </div>
                             )}
                         </div>
-                    </section>
+                    </>
+                )}
+                <Button type="button" onClick={() => void requestSwitchToDelivery()}>
+                    <ShieldCheck size={14} />
+                    评审交付
+                </Button>
+            </div>
+        </>
+    );
+
+    const requirementBarNode = !activeToc ? (
+        <div className="prd-req-bar-inner">
+            <span className="muted" style={{ fontSize: 13 }}>未选择条目</span>
+            <div className="prd-req-bar-actions">{viewToggleControls}</div>
+        </div>
+    ) : activeToc.node_kind === 'section' ? (
+        <div className="prd-req-bar-inner">
+            <input
+                className="prd-req-title-input"
+                aria-label="章节标题"
+                value={sectionSession.value.title}
+                onChange={(e) =>
+                    sectionSession.updateValue((prev) => ({ ...prev, title: e.target.value }))
+                }
+                disabled={!data.can_edit}
+                placeholder="输入章节标题"
+            />
+            <Badge tone="neutral">自由章节</Badge>
+            <div className="prd-req-bar-actions">
+                {!data.can_edit && viewToggleControls}
+                {data.can_edit && (
+                    <Button
+                        type="button"
+                        kind="primary"
+                        disabled={busy || sectionSession.isSaving || imageUploading || !sectionSession.isDirty}
+                        onClick={() => void saveFreeSection()}
+                    >
+                        <Save size={14} />
+                        {sectionSession.isSaving ? '保存中…' : '保存章节'}
+                    </Button>
+                )}
+            </div>
+        </div>
+    ) : itemDetail ? (
+        <div className="prd-req-bar-inner">
+            <input
+                className="prd-req-title-input"
+                aria-label="子功能名称"
+                value={itemSession.value.title}
+                onChange={(e) =>
+                    itemSession.updateValue((prev) => ({ ...prev, title: e.target.value }))
+                }
+                disabled={!data.can_edit}
+                placeholder="输入子功能名称"
+            />
+            <select
+                className="prd-req-impl-select"
+                aria-label="实现状态"
+                value={itemSession.value.implementation_status}
+                onChange={(e) =>
+                    itemSession.updateValue((prev) => ({
+                        ...prev,
+                        implementation_status: e.target.value as ImplementationStatus,
+                    }))
+                }
+                disabled={!data.can_edit}
+            >
+                <option value="implemented">已实现</option>
+                <option value="pending_confirmation">待确认</option>
+                <option value="not_developed">未开发</option>
+            </select>
+            <div className="prd-req-bar-actions">
+                {data.can_edit && (
+                    <Button
+                        type="button"
+                        disabled={busy || itemSession.isSaving}
+                        onClick={() => setShowAiComplete(true)}
+                    >
+                        <Sparkles size={14} />
+                        AI 补写
+                    </Button>
+                )}
+                <Button
+                    type="button"
+                    className={shellView === 'compare' ? 'prd-bar-btn-active' : ''}
+                    data-testid="prd-compare-toggle"
+                    aria-pressed={shellView === 'compare'}
+                    onClick={() => setShellView((v) => (v === 'compare' ? 'normal' : 'compare'))}
+                >
+                    <GitCompare size={14} />
+                    对照
+                </Button>
+                {!data.can_edit && viewToggleControls}
+                {data.can_edit && (
+                    <Button
+                        type="button"
+                        kind="primary"
+                        disabled={busy || itemSession.isSaving || imageUploading || !itemSession.isDirty}
+                        onClick={() => void saveRequirementItem()}
+                    >
+                        <Save size={14} />
+                        {itemSession.isSaving ? '保存中…' : '保存'}
+                    </Button>
+                )}
+            </div>
+        </div>
+    ) : (
+        <div className="prd-req-bar-inner">
+            <span className="muted" style={{ fontSize: 13 }}>正在加载条目…</span>
+        </div>
+    );
+
+    const toolbarNode =
+        data.can_edit && (Boolean(itemDetail) || activeToc?.node_kind === 'section') ? (
+            <PrdSharedToolbar
+                editor={activeEditor}
+                entityKey={currentEntityKey}
+                uploadScope={{ kind: 'project', id: projectId }}
+                activeSectionLabel={
+                    activeSectionLabel || (activeToc?.node_kind === 'section' ? '章节正文' : '')
+                }
+                disabled={!data.can_edit || isCurrentSaving}
+                onUploadingChange={setImageUploading}
+                rightSlot={viewToggleControls}
+            />
+        ) : undefined;
+
+    const tocNode = (
+        <div className="prd-shell-toc-inner" aria-label="客户 Word 目录" data-testid="prd-toc-panel">
+            <div className="prd-toc-panel-head">
+                <h3 style={{ margin: 0 }}>客户 Word 目录</h3>
+                <button
+                    type="button"
+                    className="prd-icon-btn"
+                    title="收起目录"
+                    aria-label="收起目录"
+                    onClick={() => setTocCollapsed(true)}
+                >
+                    <PanelLeftClose size={15} />
+                </button>
+            </div>
+
+            <div className="prd-toc-search-wrap">
+                <label className="prd-toc-search-box">
+                    <Search size={13} />
+                    <input
+                        type="search"
+                        aria-label="搜索目录标题"
+                        placeholder="搜索章节或需求…"
+                        value={tocQuery}
+                        onChange={(e) => setTocQuery(e.target.value)}
+                    />
+                    {tocQuery && (
+                        <button
+                            type="button"
+                            className="prd-toc-search-clear"
+                            aria-label="清空目录搜索"
+                            onClick={() => setTocQuery('')}
+                        >
+                            <X size={12} />
+                        </button>
+                    )}
+                </label>
+                <div className="prd-toc-filter-pills" role="group" aria-label="目录状态筛选">
+                    <button
+                        type="button"
+                        className={`prd-toc-filter-pill ${tocStatusFilter === 'all' ? 'active' : ''}`}
+                        onClick={() => setTocStatusFilter('all')}
+                    >
+                        全部
+                    </button>
+                    <button
+                        type="button"
+                        className={`prd-toc-filter-pill ${tocStatusFilter === 'pending' ? 'active' : ''}`}
+                        onClick={() => setTocStatusFilter('pending')}
+                    >
+                        含待确认 ({tocPendingCount})
+                    </button>
+                    <button
+                        type="button"
+                        className={`prd-toc-filter-pill ${tocStatusFilter === 'upgrade' ? 'active' : ''}`}
+                        onClick={() => setTocStatusFilter('upgrade')}
+                    >
+                        有新版可升级 ({tocUpgradeCount})
+                    </button>
                 </div>
+            </div>
+
+            <div className="prd-toc-list prd-thin-scroll">
+                {!flatToc.length ? (
+                    <div className="prd-toc-empty">
+                        <span>{isFilteringToc ? '没有匹配的目录节点' : '暂无目录节点'}</span>
+                        {isFilteringToc && (
+                            <button
+                                type="button"
+                                className="link-button"
+                                onClick={() => {
+                                    setTocQuery('');
+                                    setTocStatusFilter('all');
+                                }}
+                            >
+                                重置筛选
+                            </button>
+                        )}
+                    </div>
+                ) : (
+                    flatToc.map(({ node, depth, siblings, siblingIndex, hasChildren, isCollapsed, triState, item }) => {
+                        const clampedDepth = Math.min(depth, 6);
+                        const isMenuOpen = openTocMenuId === node.id;
+                        const itemHasPending = isItemPending(item);
+                        const itemHasUpgrade = isItemUpgrade(item);
+                        return (
+                            <div key={node.id} className="prd-toc-row-wrap">
+                                <div
+                                    className={`prd-toc-item ${activeTocId === node.id ? 'active' : ''} ${!node.enabled ? 'disabled' : ''} ${isMenuOpen ? 'menu-open' : ''}`}
+                                    style={{ paddingLeft: 6 + clampedDepth * 12 }}
+                                    onClick={() => void requestSelectToc(node.id)}
+                                    data-testid={`toc-node-${node.id}`}
+                                    data-depth={depth}
+                                >
+                                    {clampedDepth > 0 &&
+                                        Array.from({ length: clampedDepth }).map((_, lvl) => (
+                                            <span
+                                                key={lvl}
+                                                className="prd-toc-guide"
+                                                aria-hidden="true"
+                                                style={{ left: 10 + lvl * 12 }}
+                                            />
+                                        ))}
+                                    {hasChildren ? (
+                                        <button
+                                            type="button"
+                                            className="prd-toc-caret"
+                                            aria-expanded={!isCollapsed}
+                                            aria-label={isCollapsed ? `展开 ${node.title}` : `收起 ${node.title}`}
+                                            title={isCollapsed ? '展开子节点' : '收起子节点'}
+                                            data-testid={`toc-toggle-${node.id}`}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                toggleTocCollapse(node.id);
+                                            }}
+                                        >
+                                            {isCollapsed ? '▸' : '▾'}
+                                        </button>
+                                    ) : (
+                                        <span className="prd-toc-caret-placeholder" aria-hidden="true" />
+                                    )}
+                                    {data.can_edit && (
+                                        <TocCheckbox
+                                            state={triState}
+                                            ariaLabel={`是否纳入 Word 导出 ${node.title}`}
+                                            onChange={() => void toggleTocEnabled(node, triState)}
+                                        />
+                                    )}
+                                    <span className="prd-toc-title prd-toc-title-clamp" title={node.title}>
+                                        {node.node_kind === 'requirement' ? '▪ ' : ''}
+                                        {node.title}
+                                    </span>
+                                    {(itemHasPending || itemHasUpgrade) && (
+                                        <span className="prd-toc-status-dots" aria-hidden="true">
+                                            {itemHasPending && <span className="prd-toc-dot amber" title="含待确认" />}
+                                            {itemHasUpgrade && <span className="prd-toc-dot info" title="有新版可升级" />}
+                                        </span>
+                                    )}
+                                    {data.can_edit && (
+                                        <span className="prd-toc-actions" onClick={(e) => e.stopPropagation()}>
+                                            {node.node_kind === 'section' && (
+                                                <button
+                                                    type="button"
+                                                    className="prd-toc-action-btn prd-toc-add-child"
+                                                    title="新增子节点（章节或需求）"
+                                                    aria-label={`在 ${node.title} 下新增子章节`}
+                                                    disabled={busy}
+                                                    onClick={() => {
+                                                        setOpenTocMenuId(null);
+                                                        openAddChildModal(node);
+                                                    }}
+                                                >
+                                                    <Plus size={12} />
+                                                </button>
+                                            )}
+                                            <span className="prd-toc-more-wrap">
+                                                <button
+                                                    type="button"
+                                                    className="prd-toc-action-btn"
+                                                    title="更多操作"
+                                                    aria-label={`更多操作 ${node.title}`}
+                                                    aria-expanded={isMenuOpen}
+                                                    data-testid={`toc-more-${node.id}`}
+                                                    onClick={() =>
+                                                        setOpenTocMenuId((cur) => (cur === node.id ? null : node.id))
+                                                    }
+                                                >
+                                                    <MoreHorizontal size={13} />
+                                                </button>
+                                                {isMenuOpen && (
+                                                    <div
+                                                        className="prd-toc-more-menu"
+                                                        role="menu"
+                                                        data-testid={`toc-more-menu-${node.id}`}
+                                                    >
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            aria-label={`上移 ${node.title}`}
+                                                            disabled={busy || siblingIndex === 0}
+                                                            onClick={() => {
+                                                                setOpenTocMenuId(null);
+                                                                void moveTocNode(node, siblings, -1);
+                                                            }}
+                                                        >
+                                                            <ArrowUp size={12} />上移
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            aria-label={`下移 ${node.title}`}
+                                                            disabled={busy || siblingIndex === siblings.length - 1}
+                                                            onClick={() => {
+                                                                setOpenTocMenuId(null);
+                                                                void moveTocNode(node, siblings, 1);
+                                                            }}
+                                                        >
+                                                            <ArrowDown size={12} />下移
+                                                        </button>
+                                                        {node.node_kind === 'section' && (
+                                                            <button
+                                                                type="button"
+                                                                role="menuitem"
+                                                                disabled={busy}
+                                                                onClick={() => {
+                                                                    setOpenTocMenuId(null);
+                                                                    openAddChildModal(node);
+                                                                }}
+                                                            >
+                                                                <Plus size={12} />新增子节点
+                                                            </button>
+                                                        )}
+                                                        {!node.preset_key && (
+                                                            <button
+                                                                type="button"
+                                                                role="menuitem"
+                                                                className="danger"
+                                                                aria-label={`移除 ${node.title}`}
+                                                                disabled={busy}
+                                                                onClick={() => {
+                                                                    setOpenTocMenuId(null);
+                                                                    void removeTocNode(node);
+                                                                }}
+                                                            >
+                                                                <Trash2 size={12} />删除
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </span>
+                                        </span>
+                                    )}
+                                </div>
+                            </div>
+                        );
+                    })
+                )}
+            </div>
+
+            {data.can_edit && (
+                <div className="prd-toc-add-top">
+                    <input
+                        placeholder="新增顶层自由章节…"
+                        value={newSecTitle}
+                        onChange={(e) => setNewSecTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' && newSecTitle.trim()) {
+                                e.preventDefault();
+                                void addTocSection(null);
+                            }
+                        }}
+                        style={{ flex: 1, minWidth: 0 }}
+                    />
+                    <Button
+                        disabled={busy || !newSecTitle.trim()}
+                        title="新增顶层章节"
+                        onClick={() => void addTocSection(null)}
+                    >
+                        <FolderPlus size={14} />
+                    </Button>
+                </div>
+            )}
+        </div>
+    );
+
+    const changedDiffEntries = itemDetail?.diff_vs_pinned
+        ? Object.entries(itemDetail.diff_vs_pinned).filter(([, v]) => v.changed)
+        : [];
+
+    const referencePanelNode = (
+        <div className="prd-compare-panel" data-testid="prd-compare-panel">
+            <div className="prd-compare-panel-head">
+                <strong>
+                    <GitCompare size={14} /> 来源、版本与差异
+                </strong>
+                <button
+                    type="button"
+                    className="prd-icon-btn"
+                    aria-label="关闭对照面板"
+                    onClick={() => setShellView('normal')}
+                >
+                    <X size={15} />
+                </button>
+            </div>
+            <div className="prd-compare-panel-body prd-thin-scroll">
+                {!itemDetail ? (
+                    <p className="muted" style={{ fontSize: 13 }}>
+                        选择一条项目需求后，可在此查看标准来源、项目定制差异，并按需升级至标准库新版。
+                    </p>
+                ) : (
+                    <div className="prd-compare-stack">
+                        <div className="prd-compare-meta-card">
+                            <div>
+                                <b>采用版本：</b>
+                                {itemDetail.item.source_version_no
+                                    ? `标准库 ${itemDetail.item.source_req_code} v${itemDetail.item.source_version_no}`
+                                    : '项目专属（无标准版本）'}
+                            </div>
+                            {itemDetail.pinned_standard?.source_filename && (
+                                <div className="muted">
+                                    原始文档：{itemDetail.pinned_standard.source_filename}
+                                    {itemDetail.pinned_standard.source_path
+                                        ? ` (${itemDetail.pinned_standard.source_path})`
+                                        : ''}
+                                </div>
+                            )}
+                            <div>
+                                <b>已定制字段：</b>
+                                {itemDetail.item.customized_fields.length
+                                    ? itemDetail.item.customized_fields.join('、')
+                                    : '与标准版一致'}
+                            </div>
+                        </div>
+
+                        {changedDiffEntries.length > 0 && (
+                            <div className="prd-compare-diff-block">
+                                <b>与采用标准版本差异</b>
+                                {changedDiffEntries.map(([field, diff]) => (
+                                    <div key={field} className="prd-diff-box">
+                                        <div>
+                                            <b>{AI_SECTION_LABELS[field as keyof typeof AI_SECTION_LABELS] || field}</b>
+                                        </div>
+                                        <div className="muted">标准版：{diff.standard_text || '（空）'}</div>
+                                        <div>项目版：{diff.project_text || '（空）'}</div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        {itemDetail.upgrade_diff && (
+                            <div className="prd-compare-upgrade-box">
+                                <b>
+                                    <ArrowUpCircle size={14} /> 发现标准库新版本 v{itemDetail.upgrade_diff.to_version_no}
+                                </b>
+                                <p className="muted" style={{ margin: '4px 0 8px 0', fontSize: 12 }}>
+                                    确认各字段合并策略后升级：
+                                </p>
+                                {Object.entries(itemDetail.upgrade_diff.fields).map(([field, info]) => (
+                                    <div key={field} style={{ marginBottom: 8 }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                                            <span>
+                                                {AI_SECTION_LABELS[field as keyof typeof AI_SECTION_LABELS] || field}{' '}
+                                                {info.customized_in_project && <Badge tone="neutral">已定制</Badge>}
+                                            </span>
+                                            <select
+                                                value={upgradeChoices[field] || 'take_standard'}
+                                                onChange={(e) =>
+                                                    setUpgradeChoices((p) => ({
+                                                        ...p,
+                                                        [field]: e.target.value as 'keep_project' | 'take_standard',
+                                                    }))
+                                                }
+                                                disabled={!data.can_edit}
+                                            >
+                                                <option value="take_standard">采用标准新版</option>
+                                                <option value="keep_project">保留项目定制</option>
+                                            </select>
+                                        </div>
+                                        {info.differs_from_latest && (
+                                            <div className="prd-diff-box">
+                                                标准新版：{info.latest_text.slice(0, 140)}
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                                {data.can_edit && (
+                                    <Button kind="primary" disabled={busy} onClick={() => void applyUpgrade()}>
+                                        应用标准版本升级
+                                    </Button>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+
+    const statusBarNode = (
+        <>
+            <div className="prd-status-bar-left">
+                <span>共 {data.items.length} 条</span>
+                {currentNavIndex >= 0 && <span>第 {currentNavIndex + 1} 条</span>}
+                <span
+                    className={`prd-save-state-tag state-${activeSessionStatus}`}
+                    data-testid="prd-save-status"
+                >
+                    {saveStatusLabel}
+                </span>
+            </div>
+            <div className="prd-status-bar-right">
+                {itemDetail && (
+                    <>
+                        <button
+                            type="button"
+                            className={`prd-status-pill ${pendingCount > 0 ? 'amber' : ''}`}
+                            data-testid="prd-pending-trigger"
+                            onClick={() => setShowPendingModal(true)}
+                        >
+                            <ListChecks size={12} />
+                            待确认 {pendingCount}
+                        </button>
+                        <button
+                            type="button"
+                            className={`prd-status-pill ${itemDetail.upgrade_diff ? 'info' : ''}`}
+                            data-testid="prd-source-drawer-trigger"
+                            onClick={() => setShellView((v) => (v === 'compare' ? 'normal' : 'compare'))}
+                        >
+                            <GitCompare size={12} />
+                            {sourceStatusLabel}
+                        </button>
+                    </>
+                )}
+                <button
+                    type="button"
+                    className="prd-status-nav-btn"
+                    disabled={busy || isCurrentSaving || !prevTocNode}
+                    onClick={() => prevTocNode && void requestSelectToc(prevTocNode.id)}
+                >
+                    <ChevronLeft size={13} />
+                    上一条
+                </button>
+                <button
+                    type="button"
+                    className="prd-status-nav-btn"
+                    disabled={busy || isCurrentSaving || !nextTocNode}
+                    onClick={() => nextTocNode && void requestSelectToc(nextTocNode.id)}
+                >
+                    下一条
+                    <ChevronRight size={13} />
+                </button>
+            </div>
+        </>
+    );
+
+    const capturedEntityKeyForAi = currentEntityKey;
+
+    return (
+        <div className="prd-workspace-root-wrap" data-testid="prd-workspace-root">
+            {notice && <Toast message={notice} tone="success" onClose={() => setNotice('')} />}
+
+            {tab === 'delivery' ? (
+                <div className="page prd-full-page prd-delivery-page">
+                    <div className="page-heading prd-workspace-heading">
+                        <div>
+                            <div className="prd-inline-actions" style={{ marginBottom: 6 }}>
+                                <Button type="button" onClick={() => setTab('author')}>
+                                    <ArrowLeft size={14} />
+                                    返回编写
+                                </Button>
+                                {!embedded && (
+                                    <Button type="button" onClick={onBack}>
+                                        返回项目管理
+                                    </Button>
+                                )}
+                            </div>
+                            <h1>{displayProjectName} · 评审、校验与交付</h1>
+                        </div>
+                    </div>
+                    <ErrorBox error={error} onClose={() => setError('')} />
+                    <PrdDeliveryPanel
+                        api={api}
+                        projectId={projectId}
+                        canEdit={data.can_edit}
+                        defaultTemplateId={data.workspace.word_template_id}
+                        onJumpToIssue={jumpToIssue}
+                        onRefreshWorkspace={() => void reload()}
+                    />
+                </div>
+            ) : (
+                <PrdEditorShell
+                    view={shellView}
+                    onViewChange={setShellView}
+                    wide={wide}
+                    onWideChange={setWide}
+                    tocCollapsed={tocCollapsed}
+                    onTocCollapsedChange={setTocCollapsed}
+                    projectBar={projectBarNode}
+                    requirementBar={requirementBarNode}
+                    toolbar={toolbarNode}
+                    toc={tocNode}
+                    referencePanel={referencePanelNode}
+                    statusBar={statusBarNode}
+                    onEscapeOverlay={() => {
+                        if (openTocMenuId) {
+                            setOpenTocMenuId(null);
+                            return true;
+                        }
+                        if (showProjectTabMenu) {
+                            setShowProjectTabMenu(false);
+                            return true;
+                        }
+                        if (showProjectMoreMenu) {
+                            setShowProjectMoreMenu(false);
+                            return true;
+                        }
+                        return false;
+                    }}
+                >
+                    <div className="prd-shell-doc-alerts">
+                        <ErrorBox error={error} onClose={() => setError('')} />
+                        {itemSession.status === 'conflict' && itemDetail && (
+                            <div className="prd-version-conflict-banner" role="alert" data-testid="prd-item-conflict-banner">
+                                <div>
+                                    <strong>服务端已有更新</strong>
+                                    <span style={{ marginLeft: 8 }}>
+                                        {itemSession.errorMessage || '该条目已被其他会话修改，你的本地输入已保留。'}
+                                    </span>
+                                </div>
+                                <div className="prd-inline-actions">
+                                    <Button
+                                        type="button"
+                                        onClick={() => setShellView('compare')}
+                                    >
+                                        <GitCompare size={13} />
+                                        对照查看
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        kind="primary"
+                                        onClick={() => void loadItemDetail(itemDetail.item.id)}
+                                    >
+                                        <RefreshCw size={13} />
+                                        重新加载最新内容
+                                    </Button>
+                                </div>
+                            </div>
+                        )}
+                        {itemSession.status === 'error' && itemSession.errorMessage && (
+                            <ErrorBox error={itemSession.errorMessage} onClose={() => itemSession.clearError()} />
+                        )}
+                        {sectionSession.status === 'error' && sectionSession.errorMessage && (
+                            <ErrorBox error={sectionSession.errorMessage} onClose={() => sectionSession.clearError()} />
+                        )}
+                    </div>
+
+                    {!activeToc ? (
+                        <div className="prd-shell-empty-state">
+                            <Empty title="请在左侧选择章节或需求条目">
+                                选中预设章节可编写项目概述/架构正文，选中需求条目可编辑三节结构与项目定制内容。
+                            </Empty>
+                            {data.can_edit && (
+                                <div className="prd-inline-actions" style={{ justifyContent: 'center', marginTop: 12 }}>
+                                    <Button type="button" kind="primary" onClick={() => void openAdoptModal()}>
+                                        <CheckSquare size={14} />
+                                        选配标准需求
+                                    </Button>
+                                    <Button type="button" onClick={() => setShowCustom(true)}>
+                                        <FilePlus2 size={14} />
+                                        新增项目专属需求
+                                    </Button>
+                                </div>
+                            )}
+                        </div>
+                    ) : activeToc.node_kind === 'section' ? (
+                        <div className={`prd-doc-editor-root ${wide ? 'prd-doc-wide' : ''} ${data.can_edit ? 'is-editable' : 'is-readonly'}`}>
+                            <div className="prd-doc-flow" data-testid="prd-free-section-flow">
+                                <section className="prd-doc-section">
+                                    <h4 className="prd-doc-section-title" contentEditable={false}>
+                                        章节正文
+                                    </h4>
+                                    <PrdRichEditor
+                                        key={`sec-${activeToc.id}`}
+                                        identity={`sec-${activeToc.id}`}
+                                        entityKey={currentEntityKey}
+                                        value={sectionSession.value.free_content}
+                                        onChange={(doc) =>
+                                            sectionSession.updateValue((prev) => ({ ...prev, free_content: doc }))
+                                        }
+                                        editable={data.can_edit && !sectionSession.isSaving}
+                                        uploadScope={{ kind: 'project', id: projectId }}
+                                        label="章节正文"
+                                        placeholder={data.can_edit ? '输入自由章节正文内容……' : undefined}
+                                        hideToolbar
+                                        autoGrow
+                                        onFocusEditor={(ed) => {
+                                            setActiveEditor(ed);
+                                            setActiveSectionLabel('章节正文');
+                                        }}
+                                        onDestroyEditor={(ed) => {
+                                            setActiveEditor((prev) => (prev === ed ? null : prev));
+                                        }}
+                                        onUploadingChange={setImageUploading}
+                                    />
+                                </section>
+                            </div>
+                        </div>
+                    ) : detailLoading && !itemDetail ? (
+                        <Busy />
+                    ) : itemDetail ? (
+                        <PrdDocumentEditor
+                            entityKey={currentEntityKey}
+                            values={{
+                                preconditions: itemSession.value.preconditions,
+                                description: itemSession.value.description,
+                                constraints: itemSession.value.constraints,
+                            }}
+                            editable={data.can_edit}
+                            uploadScope={{ kind: 'project', id: projectId }}
+                            disabled={itemSession.isSaving}
+                            wide={wide}
+                            showToolbar={false}
+                            onSectionChange={handleSectionChange}
+                            onActiveEditorChange={(ed, label) => {
+                                setActiveEditor(ed);
+                                setActiveSectionLabel(label);
+                            }}
+                            onUploadingChange={setImageUploading}
+                            flowTestId="prd-unified-doc-flow"
+                        />
+                    ) : (
+                        <Busy />
+                    )}
+                </PrdEditorShell>
+            )}
+
+            {showPendingModal && itemDetail && (
+                <Modal title="待确认事项" onClose={() => setShowPendingModal(false)}>
+                    <div data-testid="prd-pending-modal">
+                        <Field label="待确认事项（每行一条，正式交付前须清空）">
+                            <textarea
+                                rows={5}
+                                aria-label="待确认事项"
+                                value={itemSession.value.pending_text}
+                                onChange={(e) =>
+                                    itemSession.updateValue((prev) => ({ ...prev, pending_text: e.target.value }))
+                                }
+                                disabled={!data.can_edit}
+                                placeholder="每行输入一条待确认问题…"
+                            />
+                        </Field>
+                        <div className="form-footer">
+                            <Button type="button" kind="primary" onClick={() => setShowPendingModal(false)}>
+                                完成
+                            </Button>
+                        </div>
+                    </div>
+                </Modal>
             )}
 
             {showAdopt && (
@@ -1510,8 +1995,16 @@ export default function PrdWorkspace({
                     </div>
                     {adoptPreview && (
                         <div className="prd-diff-box">
-                            <div><b>拟纳入 ({adoptPreview.to_adopt.length})：</b>{adoptPreview.to_adopt.map((x) => `${x.title}(v${x.version_no})`).join('、') || '无'}</div>
-                            {!!adoptPreview.duplicates.length && <div><b>自动去重 ({adoptPreview.duplicates.length})：</b>{adoptPreview.duplicates.map((x) => x.title).join('、')}</div>}
+                            <div>
+                                <b>拟纳入 ({adoptPreview.to_adopt.length})：</b>
+                                {adoptPreview.to_adopt.map((x) => `${x.title}(v${x.version_no})`).join('、') || '无'}
+                            </div>
+                            {!!adoptPreview.duplicates.length && (
+                                <div>
+                                    <b>自动去重 ({adoptPreview.duplicates.length})：</b>
+                                    {adoptPreview.duplicates.map((x) => x.title).join('、')}
+                                </div>
+                            )}
                             {!!adoptPreview.suggested_dependencies.length && (
                                 <div style={{ marginTop: 6 }}>
                                     <b>建议一并纳入的依赖项（请勾选确认）：</b>
@@ -1520,7 +2013,13 @@ export default function PrdWorkspace({
                                             <input
                                                 type="checkbox"
                                                 checked={confirmedDeps.includes(d.requirement_id)}
-                                                onChange={(e) => setConfirmedDeps((p) => (e.target.checked ? [...p, d.requirement_id] : p.filter((x) => x !== d.requirement_id)))}
+                                                onChange={(e) =>
+                                                    setConfirmedDeps((p) =>
+                                                        e.target.checked
+                                                            ? [...p, d.requirement_id]
+                                                            : p.filter((x) => x !== d.requirement_id),
+                                                    )
+                                                }
                                             />{' '}
                                             {d.req_code} · {d.title} ({d.product_line_name} v{d.version_no})
                                         </label>
@@ -1530,8 +2029,12 @@ export default function PrdWorkspace({
                         </div>
                     )}
                     <div className="form-footer" style={{ marginTop: 12 }}>
-                        <Button type="button" onClick={() => setShowAdopt(false)}>取消</Button>
-                        <Button kind="primary" disabled={busy || !pickedReqIds.length} onClick={() => void commitAdopt()}>确认纳入项目</Button>
+                        <Button type="button" onClick={() => setShowAdopt(false)}>
+                            取消
+                        </Button>
+                        <Button kind="primary" disabled={busy || !pickedReqIds.length} onClick={() => void commitAdopt()}>
+                            确认纳入项目
+                        </Button>
                     </div>
                 </Modal>
             )}
@@ -1603,7 +2106,9 @@ export default function PrdWorkspace({
                             </>
                         )}
                         <div className="form-footer">
-                            <Button type="button" disabled={busy} onClick={() => setChildModalParent(null)}>取消</Button>
+                            <Button type="button" disabled={busy} onClick={() => setChildModalParent(null)}>
+                                取消
+                            </Button>
                             <Button
                                 type="submit"
                                 kind="primary"
@@ -1622,17 +2127,31 @@ export default function PrdWorkspace({
             {showCustom && (
                 <Modal title="新增项目专属需求" onClose={() => !busy && setShowCustom(false)}>
                     <form onSubmit={createCustomItem}>
-                        <Field label="子功能名称"><input required value={customTitle} onChange={(e) => setCustomTitle(e.target.value)} placeholder="如：客户专属审批单导出" /></Field>
+                        <Field label="子功能名称">
+                            <input
+                                required
+                                value={customTitle}
+                                onChange={(e) => setCustomTitle(e.target.value)}
+                                placeholder="如：客户专属审批单导出"
+                            />
+                        </Field>
                         <Field label="实现状态">
-                            <select value={customImpl} onChange={(e) => setCustomImpl(e.target.value as ImplementationStatus)}>
+                            <select
+                                value={customImpl}
+                                onChange={(e) => setCustomImpl(e.target.value as ImplementationStatus)}
+                            >
                                 <option value="implemented">已实现</option>
                                 <option value="pending_confirmation">待确认</option>
                                 <option value="not_developed">未开发</option>
                             </select>
                         </Field>
                         <div className="form-footer">
-                            <Button type="button" onClick={() => setShowCustom(false)}>取消</Button>
-                            <Button type="submit" kind="primary" disabled={busy}>创建并编辑</Button>
+                            <Button type="button" onClick={() => setShowCustom(false)}>
+                                取消
+                            </Button>
+                            <Button type="submit" kind="primary" disabled={busy}>
+                                创建并编辑
+                            </Button>
                         </div>
                     </form>
                 </Modal>
@@ -1705,7 +2224,8 @@ export default function PrdWorkspace({
                             <div className="prd-replace-preview" data-testid="prd-replace-preview">
                                 <div className="prd-replace-summary">
                                     <span>
-                                        共命中 <b>{replacePreview.total_matches}</b> 处，涉及 <b>{replacePreview.matched_items.length}</b> 条需求
+                                        共命中 <b>{replacePreview.total_matches}</b> 处，涉及{' '}
+                                        <b>{replacePreview.matched_items.length}</b> 条需求
                                     </span>
                                     {replacePreview.matched_items.length > 0 && (
                                         <label className="check-line">
@@ -1725,7 +2245,9 @@ export default function PrdWorkspace({
                                     )}
                                 </div>
                                 {!replacePreview.matched_items.length ? (
-                                    <p className="muted" style={{ margin: '10px 0' }}>未在项目需求正文中找到匹配内容。</p>
+                                    <p className="muted" style={{ margin: '10px 0' }}>
+                                        未在项目需求正文中找到匹配内容。
+                                    </p>
                                 ) : (
                                     <div className="prd-replace-list prd-thin-scroll">
                                         {replacePreview.matched_items.map((m) => (
@@ -1751,7 +2273,8 @@ export default function PrdWorkspace({
                                                         {m.samples.map((s, idx) => (
                                                             <div key={idx} className="prd-replace-sample">
                                                                 <span className="prd-replace-section-tag">
-                                                                    {AI_SECTION_LABELS[s.section as keyof typeof AI_SECTION_LABELS] || s.section}
+                                                                    {AI_SECTION_LABELS[s.section as keyof typeof AI_SECTION_LABELS] ||
+                                                                        s.section}
                                                                 </span>
                                                                 <div className="prd-replace-before">前：{s.before}</div>
                                                                 <div className="prd-replace-after">后：{s.after}</div>
@@ -1767,7 +2290,9 @@ export default function PrdWorkspace({
                         )}
 
                         <div className="form-footer">
-                            <Button type="button" disabled={busy} onClick={() => setShowBatchReplace(false)}>取消</Button>
+                            <Button type="button" disabled={busy} onClick={() => setShowBatchReplace(false)}>
+                                取消
+                            </Button>
                             <Button
                                 type="button"
                                 kind="primary"
@@ -1787,22 +2312,27 @@ export default function PrdWorkspace({
                     scopeKind="project_item"
                     scopeId={itemDetail.item.id}
                     projectId={projectId}
-                    targetTitle={edTitle || itemDetail.item.title}
+                    targetTitle={itemSession.value.title || itemDetail.item.title}
                     draftOverrides={{
-                        title: edTitle,
-                        preconditions: edPre,
-                        description: edDesc,
-                        constraints: edCons,
+                        title: itemSession.value.title,
+                        preconditions: itemSession.value.preconditions,
+                        description: itemSession.value.description,
+                        constraints: itemSession.value.constraints,
                     }}
                     onClose={() => setShowAiComplete(false)}
                     onAdopt={(payload) => {
-                        if (payload.sections.preconditions) setEdPre(payload.sections.preconditions);
-                        if (payload.sections.description) setEdDesc(payload.sections.description);
-                        if (payload.sections.constraints) setEdCons(payload.sections.constraints);
-                        if (payload.pendingItems.length) {
-                            setEdPending((prev) => mergePendingLines(prev, payload.pendingItems));
-                        }
-                        setNotice('已将 AI 补写建议写入编辑区，请核对后点击「保存修改」提交。');
+                        // Guard against stale AI response after switching entity
+                        if (currentEntityKeyRef.current !== capturedEntityKeyForAi) return;
+                        itemSession.updateValue((prev) => ({
+                            ...prev,
+                            preconditions: payload.sections.preconditions ?? prev.preconditions,
+                            description: payload.sections.description ?? prev.description,
+                            constraints: payload.sections.constraints ?? prev.constraints,
+                            pending_text: payload.pendingItems.length
+                                ? mergePendingLines(prev.pending_text, payload.pendingItems)
+                                : prev.pending_text,
+                        }));
+                        setNotice('已将 AI 补写建议写入编辑区，请核对后点击「保存」提交。');
                     }}
                 />
             )}

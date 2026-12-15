@@ -405,7 +405,7 @@ describe('V1.2.2 PrdImportReview UX Upgrade (Backlog #8 & #9)', () => {
             findDrawerBtn('下一条', true).click();
         });
         await flush();
-        let confirmDialog = document.querySelector('[role="dialog"][aria-label="放弃未保存修改"]') as HTMLElement | null;
+        let confirmDialog = document.querySelector('[data-testid="prd-unsaved-leave-dialog"]') as HTMLElement | null;
         expect(confirmDialog).not.toBeNull();
         expect(confirmDialog!.textContent).toContain('未保存修改');
         const cancelSwitchBtn = Array.from(confirmDialog!.querySelectorAll('button')).find((b) => b.textContent?.trim() === '取消') as HTMLButtonElement;
@@ -420,7 +420,7 @@ describe('V1.2.2 PrdImportReview UX Upgrade (Backlog #8 & #9)', () => {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
         });
         await flush();
-        confirmDialog = document.querySelector('[role="dialog"][aria-label="放弃未保存修改"]') as HTMLElement | null;
+        confirmDialog = document.querySelector('[data-testid="prd-unsaved-leave-dialog"]') as HTMLElement | null;
         expect(confirmDialog).not.toBeNull();
         expect(confirmDialog!.textContent).toContain('关闭编辑抽屉');
         const cancelCloseBtn = Array.from(confirmDialog!.querySelectorAll('button')).find((b) => b.textContent?.trim() === '取消') as HTMLButtonElement;
@@ -466,7 +466,7 @@ describe('V1.2.2 PrdImportReview UX Upgrade (Backlog #8 & #9)', () => {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
         });
         await flush();
-        expect(document.querySelector('[role="dialog"][aria-label="放弃未保存修改"]')).toBeNull();
+        expect(document.querySelector('[data-testid="prd-unsaved-leave-dialog"]')).toBeNull();
         expect(container.querySelector('[data-testid="prd-import-edit-drawer"]')).toBeNull();
     });
 });

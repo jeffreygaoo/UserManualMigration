@@ -6,6 +6,7 @@ import { Badge, Button, Busy, ErrorBox, Field, Modal, useDialog } from './ui';
 import { ROLE_LABELS } from './roles';
 import Editor from './Editor';
 import PrdWorkspace from './prd/PrdWorkspace';
+import { usePrdLayoutState } from './prd/PrdLayoutContext';
 import PrdRequirementTreeSelect from './prd/PrdRequirementTreeSelect';
 import type { PrdProductLine, PrdRequirementSummary } from './prd/types';
 
@@ -83,6 +84,7 @@ export default function ProjectHub({
     onDeleted?: () => void;
 }) {
     const dialog = useDialog();
+    const { isAuthoringActive } = usePrdLayoutState();
     const [overview, setOverview] = useState<UnifiedProjectOverview | null>(null);
     const [tab, setTab] = useState<ProjectHubTab>(initialTab && (initialTab !== 'prd' || prdEnabled) ? initialTab : 'manual');
     const tabInitialized = useRef(false);
@@ -487,6 +489,7 @@ export default function ProjectHub({
     }
 
     const writable = overview.can_write && overview.status !== 'archived';
+    const prdImmersiveActive = tab === 'prd' && prdEnabled && overview.workspaces.prd.enabled && isAuthoringActive;
     const nonOwnerMembers = members.filter((m) => m.actor !== overview.owner);
     const candidateUsers = directory.filter(
         (u) =>
@@ -497,8 +500,13 @@ export default function ProjectHub({
     );
 
     return (
-        <div className="project-hub" data-testid="project-hub">
-            <header className="hub-header">
+        <div
+            className={`project-hub ${prdImmersiveActive ? 'prd-authoring-immersive' : ''}`.trim()}
+            data-testid="project-hub"
+            data-prd-authoring={prdImmersiveActive ? 'true' : 'false'}
+        >
+            {!prdImmersiveActive && (
+                <header className="hub-header">
                 <div className="hub-header-main">
                     <button type="button" className="back-link" onClick={handleBack}>
                         <ArrowLeft size={14} />返回项目管理
@@ -554,19 +562,31 @@ export default function ProjectHub({
                     </button>
                 </div>
             </header>
+            )}
 
-            <div className="hub-feedback">
-                <ErrorBox error={error} onClose={() => setError('')} />
-                {notice && (
-                    <p className="notice" role="status" style={{ marginBottom: 12 }}>
-                        {notice}
-                    </p>
-                )}
-            </div>
+            {(!prdImmersiveActive || Boolean(error) || Boolean(notice)) && (
+                <div className="hub-feedback">
+                    <ErrorBox error={error} onClose={() => setError('')} />
+                    {notice && (
+                        <p className="notice" role="status" style={{ marginBottom: 12 }}>
+                            {notice}
+                        </p>
+                    )}
+                </div>
+            )}
 
             {tab === 'prd' && prdEnabled && (
                 overview.workspaces.prd.enabled ? (
-                    <PrdWorkspace api={api} projectId={projectId} onBack={handleBack} embedded />
+                    <PrdWorkspace
+                        api={api}
+                        projectId={projectId}
+                        onBack={handleBack}
+                        embedded
+                        projectName={overview.name}
+                        manualWorkspaceEnabled={overview.workspaces.manual.enabled}
+                        memberCount={overview.member_count}
+                        onSwitchProjectTab={(next) => void switchTab(next)}
+                    />
                 ) : (
                     <section className="page hub-onboarding" aria-label="开启需求规格工作区">
                         <div className="hub-card">
