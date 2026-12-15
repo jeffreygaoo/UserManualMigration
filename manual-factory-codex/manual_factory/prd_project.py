@@ -824,6 +824,66 @@ class PrdProjectService:
             ]
         return {'toc': toc, 'draft_revision': rev}
 
+    def move_toc_node(self, project_id: str, node_id: str, target_parent_id: str | None,
+                      target_position: int, *, actor) -> dict[str, Any]:
+        with self.db.transaction() as con:
+            self.lib.require_project_edit(con, actor, project_id)
+            rows = con.execute(
+                'SELECT * FROM prd_project_toc WHERE project_id=? ORDER BY position, id',
+                (project_id,),
+            ).fetchall()
+            nodes = {row['id']: row for row in rows}
+            if node_id not in nodes:
+                raise FactoryError('NOT_FOUND', '目录节点不存在')
+
+            ancestor_id = target_parent_id
+            visited = {node_id}
+            while ancestor_id is not None:
+                if ancestor_id in visited:
+                    raise FactoryError('INPUT_INVALID', '目录节点移动会形成环')
+                ancestor = nodes.get(ancestor_id)
+                if ancestor is None:
+                    raise FactoryError('NOT_FOUND', '父目录节点不存在')
+                if ancestor_id == target_parent_id and ancestor['node_kind'] != 'section':
+                    raise FactoryError('INPUT_INVALID', '只能将目录节点移到章节下')
+                visited.add(ancestor_id)
+                ancestor_id = ancestor['parent_id']
+
+            old_parent_id = nodes[node_id]['parent_id']
+            source_siblings = [row['id'] for row in rows if row['parent_id'] == old_parent_id]
+            old_position = source_siblings.index(node_id)
+            source_siblings.pop(old_position)
+            same_parent = old_parent_id == target_parent_id
+            target_siblings = source_siblings if same_parent else [
+                row['id'] for row in rows if row['parent_id'] == target_parent_id
+            ]
+            clamped_pos = max(0, min(int(target_position), len(target_siblings)))
+            if same_parent and clamped_pos == old_position:
+                rev = con.execute(
+                    'SELECT draft_revision FROM prd_projects WHERE project_id=?', (project_id,),
+                ).fetchone()[0]
+                return {'toc': [self._public_toc(row) for row in rows], 'draft_revision': rev}
+
+            target_siblings.insert(clamped_pos, node_id)
+            ts = now()
+            con.execute(
+                'UPDATE prd_project_toc SET parent_id=? WHERE project_id=? AND id=?',
+                (target_parent_id, project_id, node_id),
+            )
+            sibling_groups = (target_siblings,) if same_parent else (source_siblings, target_siblings)
+            con.executemany(
+                'UPDATE prd_project_toc SET position=?, updated_at=? WHERE project_id=? AND id=?',
+                ((position, ts, project_id, sibling_id)
+                 for siblings in sibling_groups for position, sibling_id in enumerate(siblings)),
+            )
+            rev = self._bump_revision(con, project_id, actor.id)
+            audit(con, actor.id, project_id, 'prd.toc.move', node_id)
+            toc = [
+                self._public_toc(row)
+                for row in con.execute('SELECT * FROM prd_project_toc WHERE project_id=? ORDER BY position, id', (project_id,))
+            ]
+        return {'toc': toc, 'draft_revision': rev}
+
     def update_toc_node(self, actor, project_id: str, node_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self.db.transaction() as con:
             self.lib.require_project_edit(con, actor, project_id)
