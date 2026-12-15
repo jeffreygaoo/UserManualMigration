@@ -64,6 +64,13 @@ type LibraryFormState = {
     constraints: RichDoc;
 };
 
+function generateCreateUploadScopeId(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return `staging_${crypto.randomUUID().replace(/-/g, '')}`;
+    }
+    return `staging_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function makeEmptyFormState(productLineId: string): LibraryFormState {
     return {
         product_line_id: productLineId,
@@ -127,6 +134,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
     const [showMoreProps, setShowMoreProps] = useState(false);
     const [titleScrolledOut, setTitleScrolledOut] = useState(false);
     const [createSessionSeq, setCreateSessionSeq] = useState(0);
+    const [createUploadScopeId, setCreateUploadScopeId] = useState<string>(() => generateCreateUploadScopeId());
 
     // Active requirement detail
     const [detail, setDetail] = useState<PrdRequirementDetail | null>(null);
@@ -344,9 +352,12 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
         return outcome.ok;
     }
 
-    async function submitCreateRequirement(): Promise<boolean> {
-        if (drawerMode !== 'create') return false;
-        if (!validateRequiredFields()) return false;
+    async function submitCreateRequirement(publish = false): Promise<boolean> {
+        if (drawerMode !== 'create' || uploadingImage) return false;
+        if (!validateRequiredFields()) {
+            drawerBodyRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' });
+            return false;
+        }
         setError('');
         const outcome = await session.runSave(async ({ snapshot }) => {
             const created = await api.send<PrdRequirementDetail>('/prd/requirements', 'POST', {
@@ -358,40 +369,45 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                 preconditions: snapshot.preconditions,
                 description: snapshot.description,
                 constraints: snapshot.constraints,
-                publish: false,
+                publish,
             });
             return { baseline: snapshot, result: created };
         });
         if (outcome.ok && outcome.result) {
             const created = outcome.result;
-            setNotice(`已新建标准需求草稿 ${created.req_code}「${created.title}」。`);
+            setNotice(
+                publish
+                    ? `已新建并发布标准需求 ${created.req_code}「${created.title}」（v${created.latest_version_no || 1}）。`
+                    : `已新建标准需求草稿 ${created.req_code}「${created.title}」。`,
+            );
             await reload();
             await openDetail(created.id, { skipDirtyCheck: true });
             return true;
         }
         if (!outcome.ok && outcome.error) {
             setError((outcome.error as Error).message);
+            drawerBodyRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' });
         }
         return false;
     }
 
     async function createRequirement(e: React.FormEvent) {
         e.preventDefault();
-        await submitCreateRequirement();
+        await submitCreateRequirement(true);
     }
 
     async function confirmLeaveCurrent(message: string): Promise<boolean> {
         if (!isEditableSession || !session.isDirty) return true;
         const saveBeforeLeave =
             drawerMode === 'create'
-                ? () => submitCreateRequirement()
+                ? () => submitCreateRequirement(false)
                 : editing && canMaintain
                   ? () => saveTempDraft()
                   : undefined;
         return session.confirmLeaveIfDirty(dialog, saveBeforeLeave, {
             title: '存在未保存修改',
             message,
-            saveLabel: drawerMode === 'create' ? '创建草稿并继续' : '保存后继续',
+            saveLabel: drawerMode === 'create' ? '暂存草稿并继续' : '保存后继续',
             discardLabel: '放弃修改',
             cancelLabel: '取消',
         });
@@ -428,6 +444,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
         setShowAiComplete(false);
         setShowMoreProps(false);
         setTitleScrolledOut(false);
+        setCreateUploadScopeId(generateCreateUploadScopeId());
         setCreateSessionSeq((s) => s + 1);
         setDrawerMode('create');
     }
@@ -484,7 +501,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
         Boolean(drawerMode && isEditableSession && !isBusy && !showAiComplete && !latestPreviewVer),
         () => {
             if (drawerMode === 'create') {
-                void submitCreateRequirement();
+                void submitCreateRequirement(false);
             } else if (drawerMode === 'detail' && editing && canMaintain) {
                 void saveTempDraft();
             }
@@ -806,8 +823,21 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                                 {drawerFullscreen ? <><Minimize2 size={14} />退出全屏</> : <><Maximize2 size={14} />全屏</>}
                                             </Button>
                                             <Button type="button" disabled={isBusy} onClick={() => void requestCloseDrawer()}>取消</Button>
-                                            <Button type="submit" kind="primary" disabled={isBusy}>
-                                                <Save size={14} />{isBusy ? '保存中…' : '创建草稿'}
+                                            <Button
+                                                type="button"
+                                                disabled={isBusy || uploadingImage}
+                                                data-testid="prd-lib-create-draft-btn"
+                                                onClick={() => void submitCreateRequirement(false)}
+                                            >
+                                                <Save size={14} />{isBusy ? '保存中…' : '暂存草稿'}
+                                            </Button>
+                                            <Button
+                                                type="submit"
+                                                kind="primary"
+                                                disabled={isBusy || uploadingImage}
+                                                data-testid="prd-lib-create-publish-btn"
+                                            >
+                                                <CheckCircle2 size={14} />{isBusy ? '发布中…' : '保存并发布 v1'}
                                             </Button>
                                             <button
                                                 type="button"
@@ -902,7 +932,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
 
                                         <div className="prd-lib-more-props" hidden={!showMoreProps} data-testid="prd-lib-more-props">
                                             <small className="muted">
-                                                提示：新建草稿创建完成后，可在编辑态上传图片或使用 AI 补写。快捷键 Ctrl/Cmd + S 可直接创建草稿。
+                                                提示：新建时支持在正文中直接点击「插图」或 Ctrl+V 粘贴截图；点击「保存并发布 v1」将直接发布为正式首版，快捷键 Ctrl/Cmd + S 可暂存草稿。
                                             </small>
                                         </div>
                                     </div>
@@ -915,8 +945,10 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                             constraints: form.constraints,
                                         }}
                                         editable
+                                        uploadScope={{ kind: 'standard', id: createUploadScopeId }}
                                         disabled={isBusy}
                                         onSectionChange={handleSectionChange}
+                                        onUploadingChange={setUploadingImage}
                                         flowTestId="prd-lib-create-doc-flow"
                                     />
                                 </div>

@@ -40,11 +40,35 @@ import type {
     PrdImportCandidate,
     PrdImportReadinessState,
     PrdImportRuleTemplate,
+    PrdMissingSection,
     PrdOutlineItem,
     PrdProductLine,
+    PrdSimilarMatch,
     RichDoc,
 } from './types';
 import { BATCH_STATE_LABELS, DIAGNOSTIC_CODE_LABELS, EMPTY_RICH_DOC, IMPL_LABELS } from './types';
+
+const MISSING_SECTION_LABELS: Record<PrdMissingSection, string> = {
+    title: '子功能名称',
+    preconditions: '前提条件',
+    description: '需求说明',
+    constraints: '约束及异常管理',
+};
+
+function formatCandidatePath(moduleName?: string | null, submoduleName?: string | null): string {
+    const parts = [moduleName?.trim(), submoduleName?.trim()].filter(Boolean);
+    return parts.length ? parts.join(' / ') : '未指定模块';
+}
+
+export function resolveMissingSections(cand: PrdImportCandidate): PrdMissingSection[] {
+    if (Array.isArray(cand.missing_sections)) {
+        return cand.missing_sections;
+    }
+    const fallback: PrdMissingSection[] = [];
+    if (!cand.title?.trim()) fallback.push('title');
+    if (!hasSubstantiveRichContent(cand.description)) fallback.push('description');
+    return fallback;
+}
 
 function blockLabel(block: Record<string, unknown>): string {
     if (typeof block.text === 'string') return block.text;
@@ -156,6 +180,12 @@ function isCandidateNeedsAction(cand: PrdImportCandidate): boolean {
     return readinessState === 'conflict' || readinessState === 'blocked';
 }
 
+function isCandidateImportSelectable(cand: PrdImportCandidate): boolean {
+    if (cand.status === 'published') return false;
+    const { readinessState } = resolveCandidateReadiness(cand);
+    return readinessState !== 'published' && readinessState !== 'blocked' && readinessState !== 'conflict';
+}
+
 type CandidateDraft = {
     title: string;
     module_name: string;
@@ -219,6 +249,8 @@ export default function PrdImportReview({
     const [activeCandId, setActiveCandId] = useState('');
     const [candFilter, setCandFilter] = useState<CandidateFilter>('all');
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
+    const [mergeMode, setMergeMode] = useState(false);
+    const [mergeSelectedIds, setMergeSelectedIds] = useState<string[]>([]);
     const [lineForUpload, setLineForUpload] = useState(selectedLine || productLines[0]?.id || 'ai_compute');
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
@@ -271,13 +303,19 @@ export default function PrdImportReview({
             const cands = detail.candidates || [];
             if (initializedBatchIdRef.current !== detail.id && !['queued', 'running'].includes(detail.state)) {
                 const defaultIds = cands
-                    .filter((c) => c.status !== 'published' && resolveCandidateReadiness(c).defaultSelected)
+                    .filter((c) => isCandidateImportSelectable(c) && resolveCandidateReadiness(c).defaultSelected)
                     .map((c) => c.id);
                 setSelectedIds(defaultIds);
                 initializedBatchIdRef.current = detail.id;
             } else if (initializedBatchIdRef.current === detail.id) {
-                const validIds = new Set(cands.filter((c) => c.status !== 'published').map((c) => c.id));
-                setSelectedIds((prev) => prev.filter((id) => validIds.has(id)));
+                const validImportIds = new Set(cands.filter((c) => isCandidateImportSelectable(c)).map((c) => c.id));
+                setSelectedIds((prev) => prev.filter((id) => validImportIds.has(id)));
+                const validMergeIds = new Set(
+                    cands
+                        .filter((c) => c.status !== 'published' && resolveCandidateReadiness(c).readinessState !== 'published')
+                        .map((c) => c.id),
+                );
+                setMergeSelectedIds((prev) => prev.filter((id) => validMergeIds.has(id)));
             }
             if (cands.length && !cands.some((c) => c.id === activeCandId)) {
                 setActiveCandId(cands[0].id);
@@ -324,6 +362,8 @@ export default function PrdImportReview({
             setActiveCandId('');
             setDrawerOpen(false);
             setSelectedIds([]);
+            setMergeMode(false);
+            setMergeSelectedIds([]);
             return;
         }
         if (!activeBatchId || !filteredBatches.some((b) => b.id === activeBatchId)) {
@@ -338,6 +378,8 @@ export default function PrdImportReview({
             setActiveCandId('');
             setDrawerOpen(false);
             setSelectedIds([]);
+            setMergeMode(false);
+            setMergeSelectedIds([]);
             setDiagExpanded(false);
             setOutlineQuery('');
             setExpandedOutlineIndexes(new Set());
@@ -348,6 +390,8 @@ export default function PrdImportReview({
         setIssueHighlights({});
         setDrawerOpen(false);
         setSelectedIds([]);
+        setMergeMode(false);
+        setMergeSelectedIds([]);
         setDiagExpanded(false);
         setOutlineQuery('');
         setExpandedOutlineIndexes(new Set());
@@ -373,7 +417,12 @@ export default function PrdImportReview({
             if (candFilter === 'pending') return c.status === 'pending';
             if (candFilter === 'published') return c.status === 'published';
             if (candFilter === 'ignored') return c.status === 'ignored';
-            if (candFilter === 'duplicate') return c.status !== 'published' && Boolean(c.matched_requirement || c.target_req_id);
+            if (candFilter === 'duplicate') {
+                return (
+                    c.status !== 'published' &&
+                    Boolean(c.matched_requirement || c.target_req_id || (c.similar_matches && c.similar_matches.length > 0))
+                );
+            }
             return true;
         });
     }, [allCandidates, candFilter]);
@@ -677,30 +726,45 @@ export default function PrdImportReview({
     }
 
     const selectedCandidatesForMerge = useMemo(() => {
-        const idSet = new Set(selectedIds);
+        const idSet = new Set(mergeSelectedIds);
         return allCandidates.filter((c) => idSet.has(c.id));
-    }, [allCandidates, selectedIds]);
+    }, [allCandidates, mergeSelectedIds]);
+
+    function enterMergeMode() {
+        setMergeMode(true);
+        setMergeSelectedIds([]);
+    }
+
+    function exitMergeMode() {
+        setMergeMode(false);
+        setMergeSelectedIds([]);
+        setShowMergeModal(false);
+    }
 
     function openMergeModal() {
-        if (!batch || selectedIds.length < 2) return;
-        const primary = selectedCandidatesForMerge[0] || allCandidates.find((c) => c.id === selectedIds[0]);
+        if (!batch || mergeSelectedIds.length < 2) return;
+        const primary = selectedCandidatesForMerge[0] || allCandidates.find((c) => c.id === mergeSelectedIds[0]);
         setMergeTitle(primary?.title || '');
         setShowMergeModal(true);
     }
 
     async function confirmMergeSelected() {
-        if (!batch || selectedIds.length < 2) return;
+        if (!batch || mergeSelectedIds.length < 2) return;
         const trimmedTitle = mergeTitle.trim();
-        const removedCount = selectedIds.length - 1;
+        const idsToMerge = [...mergeSelectedIds];
+        const removedCount = idsToMerge.length - 1;
         setBusy(true);
         setError('');
         try {
-            const payload: { candidate_ids: string[]; merged_title?: string } = { candidate_ids: selectedIds };
+            const payload: { candidate_ids: string[]; merged_title?: string } = { candidate_ids: idsToMerge };
             if (trimmedTitle) payload.merged_title = trimmedTitle;
             const merged = await api.send<PrdImportCandidate>(`/prd/imports/${batch.id}/candidates/merge`, 'POST', payload);
+            const removedIdSet = new Set(idsToMerge.filter((id) => id !== merged.id));
             setShowMergeModal(false);
-            setSelectedIds([]);
-            setNotice(`已合并为「${merged.title}」（已移除 ${removedCount} 条碎片候选）。`);
+            setMergeMode(false);
+            setMergeSelectedIds([]);
+            setSelectedIds((prev) => prev.filter((id) => !removedIdSet.has(id)));
+            setNotice(`已合并为「${merged.title}」（已移除 ${removedCount} 条碎片候选），请复核合并后的主候选并确认是否纳入导入。`);
             await reloadDetail(batch.id);
             setCandFilter('all');
             setActiveCandId(merged.id);
@@ -743,7 +807,8 @@ export default function PrdImportReview({
                     existingById.get(targetReqId) ||
                     (cand.matched_requirement && cand.matched_requirement.id === targetReqId
                         ? cand.matched_requirement
-                        : undefined);
+                        : undefined) ||
+                    (cand.similar_matches || []).find((m) => m.id === targetReqId);
                 expectedVersionNo =
                     typeof matched?.latest_version_no === 'number' ? matched.latest_version_no : null;
             }
@@ -853,6 +918,8 @@ export default function PrdImportReview({
             const res = await api.send<PrdDeleteImportBatchResult>(`/prd/imports/${targetId}`, 'DELETE', {});
             setDrawerOpen(false);
             setSelectedIds([]);
+            setMergeMode(false);
+            setMergeSelectedIds([]);
             setActiveCandId('');
             setBatch(null);
             const updatedList = await reloadBatches();
@@ -956,13 +1023,48 @@ export default function PrdImportReview({
         [activeCand],
     );
 
+    const activeMissingSections = useMemo(
+        () => (activeCand ? resolveMissingSections(activeCand) : []),
+        [activeCand],
+    );
+
+    const activeEditorIssues = useMemo(() => {
+        if (!activeCand || activeCand.status === 'published' || !activeMissingSections.length) return undefined;
+        const issues: Partial<Record<PrdDocumentSection, string[]>> = {};
+        if (activeMissingSections.includes('preconditions')) {
+            issues.preconditions = ['缺少：前提条件（可带待确认入库；若无要求可填写「无」）'];
+        }
+        if (activeMissingSections.includes('description')) {
+            issues.description = ['缺少：需求说明（阻断入库，请补齐正文后保存）'];
+        }
+        if (activeMissingSections.includes('constraints')) {
+            issues.constraints = ['缺少：约束及异常管理（可带待确认入库；若无要求可填写「无」）'];
+        }
+        return Object.keys(issues).length ? issues : undefined;
+    }, [activeCand, activeMissingSections]);
+
     const targetRequirementOptions = useMemo(() => {
-        const list = [...(batch?.existing_requirements || [])];
-        if (activeCand?.matched_requirement && !list.some((item) => item.id === activeCand.matched_requirement!.id)) {
+        const list: Array<{
+            id: string;
+            req_code: string;
+            title: string;
+            module_name: string;
+            submodule_name: string;
+            latest_version_no: number;
+        }> = [...(batch?.existing_requirements || [])];
+        const seen = new Set(list.map((item) => item.id));
+        if (activeCand?.matched_requirement && !seen.has(activeCand.matched_requirement.id)) {
             list.unshift(activeCand.matched_requirement);
+            seen.add(activeCand.matched_requirement.id);
+        }
+        for (const sim of activeCand?.similar_matches || []) {
+            if (!seen.has(sim.id)) {
+                list.unshift(sim);
+                seen.add(sim.id);
+            }
         }
         return list;
-    }, [batch?.existing_requirements, activeCand?.matched_requirement]);
+    }, [batch?.existing_requirements, activeCand?.matched_requirement, activeCand?.similar_matches]);
 
     function toggleSelectAllImportable() {
         if (!importableVisibleIds.length) return;
@@ -988,7 +1090,11 @@ export default function PrdImportReview({
         pending: allCandidates.filter((c) => c.status === 'pending').length,
         published: allCandidates.filter((c) => c.status === 'published').length,
         ignored: allCandidates.filter((c) => c.status === 'ignored').length,
-        duplicate: allCandidates.filter((c) => c.status !== 'published' && Boolean(c.matched_requirement || c.target_req_id)).length,
+        duplicate: allCandidates.filter(
+            (c) =>
+                c.status !== 'published' &&
+                Boolean(c.matched_requirement || c.target_req_id || (c.similar_matches && c.similar_matches.length > 0)),
+        ).length,
     };
 
     const currentLineName =
@@ -1237,27 +1343,70 @@ export default function PrdImportReview({
                             <div className="prd-inline-actions">
                                 <Button
                                     type="button"
-                                    disabled={busy || !importableVisibleIds.length}
+                                    disabled={busy || mergeMode || !importableVisibleIds.length}
                                     onClick={toggleSelectAllImportable}
                                 >
                                     <CheckSquare size={14} />{allImportableSelected ? '取消全选可导入' : '全选可导入'}
                                 </Button>
-                                <Button disabled={busy || selectedIds.length < 2} onClick={openMergeModal}>
-                                    <GitMerge size={14} />合并所选 ({selectedIds.length})
-                                </Button>
+                                {canEdit && !mergeMode && (
+                                    <Button
+                                        type="button"
+                                        data-testid="prd-import-enter-merge-btn"
+                                        disabled={busy || isBatchParsing}
+                                        onClick={enterMergeMode}
+                                    >
+                                        <GitMerge size={14} />合并碎片
+                                    </Button>
+                                )}
                                 <span className="prd-import-summary-count" data-testid="prd-import-summary-count">
                                     新建 {publishSummary.createCount} · 更新 {publishSummary.updateCount} · 跳过 {publishSummary.skipCount}
                                 </span>
                                 <Button
                                     kind="primary"
                                     data-testid="prd-import-publish-btn"
-                                    disabled={busy || !selectedIds.length}
+                                    disabled={busy || mergeMode || !selectedIds.length}
+                                    title={mergeMode ? '合并模式下已暂停导入发布，请先完成合并或退出合并模式' : undefined}
                                     onClick={() => void publishSelected(selectedIds)}
                                 >
                                     <CheckCircle2 size={14} />确认导入并发布
                                 </Button>
                             </div>
                         </div>
+
+                        {mergeMode && (
+                            <div
+                                className="prd-merge-mode-bar"
+                                data-testid="prd-import-merge-mode-bar"
+                                role="region"
+                                aria-label="合并碎片模式"
+                            >
+                                <div className="prd-merge-mode-info">
+                                    <GitMerge size={15} />
+                                    <span>
+                                        <b>合并碎片模式</b>：请勾选 2 条及以上待合并的未发布候选（含正文不完整碎片），原导入勾选（{selectedIds.length} 条）已在后台保留。
+                                    </span>
+                                </div>
+                                <div className="prd-inline-actions">
+                                    <Button
+                                        type="button"
+                                        data-testid="prd-import-exit-merge-btn"
+                                        disabled={busy}
+                                        onClick={exitMergeMode}
+                                    >
+                                        退出合并模式
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        kind="primary"
+                                        data-testid="prd-import-merge-btn"
+                                        disabled={busy || mergeSelectedIds.length < 2}
+                                        onClick={openMergeModal}
+                                    >
+                                        <GitMerge size={14} />合并所选 ({mergeSelectedIds.length})
+                                    </Button>
+                                </div>
+                            </div>
+                        )}
 
                         <div className="prd-filter-bar" role="group" aria-label="候选状态筛选">
                             {(
@@ -1299,6 +1448,23 @@ export default function PrdImportReview({
                                         const isConflict = readiness.readinessState === 'conflict';
                                         const issueMsg = issueHighlights[c.id];
                                         const canAiSplit = c.status === 'pending' && (c.description.content?.length ?? 0) >= 2;
+                                        const missingSections = !isPublished ? resolveMissingSections(c) : [];
+                                        const similarMatches: PrdSimilarMatch[] = c.similar_matches || [];
+                                        const rowChecked = mergeMode ? mergeSelectedIds.includes(c.id) : selectedIds.includes(c.id);
+                                        const rowCheckboxDisabled = mergeMode
+                                            ? isPublished
+                                            : isPublished || isBlocked || isConflict;
+                                        const rowCheckboxTitle = mergeMode
+                                            ? isPublished
+                                                ? '已发布条目不可参与合并'
+                                                : '勾选参与合并'
+                                            : isPublished
+                                              ? '已发布到标准需求库，无需重复勾选'
+                                              : isBlocked
+                                                ? '正文或标题缺失，暂不可勾选导入；请点击「编辑」补齐'
+                                                : isConflict
+                                                  ? '存在重名冲突，暂不可勾选导入；请点击「编辑」确认更新目标或补全模块路径'
+                                                  : '勾选纳入本次导入发布';
                                         return (
                                             <div
                                                 key={c.id}
@@ -1306,7 +1472,7 @@ export default function PrdImportReview({
                                                     if (el) candRowRefs.current.set(c.id, el);
                                                     else candRowRefs.current.delete(c.id);
                                                 }}
-                                                className={`prd-row prd-import-cand-row ${c.id === activeCandId ? 'selected' : ''} ${issueMsg ? 'prd-row-issue' : ''} ${c.id === justMergedId ? 'prd-row-merged' : ''}`}
+                                                className={`prd-row prd-import-cand-row ${c.id === activeCandId ? 'selected' : ''} ${issueMsg ? 'prd-row-issue' : ''} ${c.id === justMergedId ? 'prd-row-merged' : ''} ${mergeMode && rowChecked ? 'prd-row-merge-picked' : ''}`}
                                                 data-testid={`candidate-row-${c.id}`}
                                                 data-readiness={readiness.readinessState}
                                                 data-issue={issueMsg ? 'true' : 'false'}
@@ -1316,12 +1482,27 @@ export default function PrdImportReview({
                                             >
                                                 <input
                                                     type="checkbox"
-                                                    checked={selectedIds.includes(c.id)}
-                                                    disabled={isPublished}
+                                                    checked={rowChecked}
+                                                    disabled={rowCheckboxDisabled}
+                                                    title={rowCheckboxTitle}
+                                                    data-selection-mode={mergeMode ? 'merge' : 'import'}
                                                     aria-label={`选择候选 ${c.title}`}
                                                     onClick={(e) => e.stopPropagation()}
                                                     onChange={(e) => {
-                                                        setSelectedIds((prev) => (e.target.checked ? [...prev, c.id] : prev.filter((x) => x !== c.id)));
+                                                        if (rowCheckboxDisabled) return;
+                                                        if (mergeMode) {
+                                                            setMergeSelectedIds((prev) =>
+                                                                e.target.checked
+                                                                    ? Array.from(new Set([...prev, c.id]))
+                                                                    : prev.filter((x) => x !== c.id),
+                                                            );
+                                                        } else {
+                                                            setSelectedIds((prev) =>
+                                                                e.target.checked
+                                                                    ? Array.from(new Set([...prev, c.id]))
+                                                                    : prev.filter((x) => x !== c.id),
+                                                            );
+                                                        }
                                                     }}
                                                 />
                                                 <div className="prd-row-main">
@@ -1357,11 +1538,56 @@ export default function PrdImportReview({
                                                         )}
                                                         {!c.target_req_id && c.matched_requirement && !isPublished && (
                                                             <span style={{ color: '#b45309', fontWeight: 600 }}>
-                                                                疑似已存在：{c.matched_requirement.req_code} (v{c.matched_requirement.latest_version_no || 0})
+                                                                疑似已存在：{c.matched_requirement.req_code} · {formatCandidatePath(c.matched_requirement.module_name, c.matched_requirement.submodule_name)} (v{c.matched_requirement.latest_version_no || 0})
                                                             </span>
                                                         )}
                                                         {!!c.pending_items.length && <Badge tone="amber">待确认 {c.pending_items.length} 项</Badge>}
+                                                        {missingSections.map((sec) => {
+                                                            const blockingSec = sec === 'title' || sec === 'description';
+                                                            return (
+                                                                <Badge
+                                                                    key={sec}
+                                                                    tone={blockingSec ? 'red' : 'amber'}
+                                                                    data-testid={`candidate-missing-${c.id}-${sec}`}
+                                                                    title={
+                                                                        blockingSec
+                                                                            ? '阻断入库，请点击「编辑」补齐'
+                                                                            : '可带待确认标记入库，若无明确要求可填「无」'
+                                                                    }
+                                                                >
+                                                                    缺少：{MISSING_SECTION_LABELS[sec]}
+                                                                </Badge>
+                                                            );
+                                                        })}
                                                     </div>
+                                                    {!isPublished && !c.target_req_id && similarMatches.length > 0 && (
+                                                        <div
+                                                            className={isConflict ? 'prd-row-conflict-similar' : 'prd-row-similar-info'}
+                                                            data-testid={`candidate-similar-${c.id}`}
+                                                        >
+                                                            {isConflict ? (
+                                                                <>
+                                                                    存在 {similarMatches.length} 条同名需求且模块路径缺失，请点击「编辑」选择更新目标或补全模块路径：
+                                                                    {similarMatches
+                                                                        .map(
+                                                                            (m) =>
+                                                                                `${m.req_code}（${formatCandidatePath(m.module_name, m.submodule_name)} · v${m.latest_version_no || 0}）`,
+                                                                        )
+                                                                        .join('；')}
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    跨模块同名（可直接作为新需求入库）：
+                                                                    {similarMatches
+                                                                        .map(
+                                                                            (m) =>
+                                                                                `${m.req_code}（${formatCandidatePath(m.module_name, m.submodule_name)} · v${m.latest_version_no || 0}）`,
+                                                                        )
+                                                                        .join('；')}
+                                                                </>
+                                                            )}
+                                                        </div>
+                                                    )}
                                                     {isBlocked && (
                                                         <div className="prd-row-blocked-reason">
                                                             {readiness.blockingReasons.join('；')}
@@ -1524,6 +1750,36 @@ export default function PrdImportReview({
                         <div className="prd-import-drawer-body prd-thin-scroll">
                             <ErrorBox error={error} onClose={() => setError('')} />
 
+                            {activeCand.status !== 'published' && activeMissingSections.length > 0 && (() => {
+                                const blockingMissing = activeMissingSections.filter(
+                                    (sec) => sec === 'title' || sec === 'description',
+                                );
+                                const pendingMissing = activeMissingSections.filter(
+                                    (sec) => sec === 'preconditions' || sec === 'constraints',
+                                );
+                                return (
+                                    <div className="prd-drawer-missing-box" data-testid="prd-drawer-missing-sections">
+                                        {blockingMissing.length > 0 && (
+                                            <div className="prd-missing-blocking">
+                                                <strong>
+                                                    <AlertTriangle size={14} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
+                                                    阻断缺失：{blockingMissing.map((s) => `缺少：${MISSING_SECTION_LABELS[s]}`).join('、')}
+                                                </strong>
+                                                <span>请补齐并保存后再勾选纳入发布。</span>
+                                            </div>
+                                        )}
+                                        {pendingMissing.length > 0 && (
+                                            <div className="prd-missing-pending">
+                                                <strong>
+                                                    三段式缺失提示：{pendingMissing.map((s) => `缺少：${MISSING_SECTION_LABELS[s]}`).join('、')}
+                                                </strong>
+                                                <span>可带待确认标记入库；若无明确要求，可在对应小节填写「无」后保存以消除提示。</span>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })()}
+
                             {activeReadiness?.readinessState === 'blocked' && (
                                 <div className="prd-drawer-blocked-alert" data-testid="prd-drawer-blocked-alert">
                                     <strong>
@@ -1564,62 +1820,132 @@ export default function PrdImportReview({
                             </div>
 
                             {activeCand.status !== 'published' &&
-                                Boolean(activeCand.matched_requirement || activeCand.target_req_id || candSession.value.target_req_id) && (
-                                    <div
-                                        className="prd-diff-box"
-                                        data-testid="prd-drawer-target-box"
-                                        style={{
-                                            marginBottom: 4,
-                                            borderColor: activeCand.matched_requirement ? '#f59e0b' : '#cbd5e1',
-                                            background: activeCand.matched_requirement ? '#fffbeb' : '#f8fafc',
-                                        }}
-                                    >
-                                        {activeCand.matched_requirement && (
-                                            <div style={{ marginBottom: 8 }}>
-                                                <b style={{ color: '#92400e' }}>
-                                                    检测到重名冲突：{activeCand.matched_requirement.req_code} · {activeCand.matched_requirement.title}（当前 v{activeCand.matched_requirement.latest_version_no || 0}）
-                                                </b>
-                                                <div className="prd-inline-actions" style={{ marginTop: 6 }}>
-                                                    <Button
-                                                        type="button"
-                                                        kind="primary"
-                                                        disabled={busy || candSession.isSaving}
-                                                        onClick={() => {
-                                                            candSession.updateValue((prev) => ({
-                                                                ...prev,
-                                                                target_req_id: activeCand.matched_requirement!.id,
-                                                            }));
-                                                        }}
-                                                    >
-                                                        推荐：更新为新版本（{activeCand.matched_requirement.req_code} v{activeCand.matched_requirement.latest_version_no || 0}）
-                                                    </Button>
+                                Boolean(
+                                    activeCand.matched_requirement ||
+                                        activeCand.target_req_id ||
+                                        candSession.value.target_req_id ||
+                                        (activeCand.similar_matches && activeCand.similar_matches.length > 0),
+                                ) && (() => {
+                                    const activeSimilar = activeCand.similar_matches || [];
+                                    const isActiveConflict = activeReadiness?.readinessState === 'conflict';
+                                    return (
+                                        <div
+                                            className="prd-diff-box"
+                                            data-testid="prd-drawer-target-box"
+                                            style={{
+                                                marginBottom: 4,
+                                                borderColor:
+                                                    activeCand.matched_requirement || isActiveConflict ? '#f59e0b' : '#cbd5e1',
+                                                background:
+                                                    activeCand.matched_requirement || isActiveConflict ? '#fffbeb' : '#f8fafc',
+                                            }}
+                                        >
+                                            {activeCand.matched_requirement && (
+                                                <div style={{ marginBottom: 8 }}>
+                                                    <b style={{ color: '#92400e' }}>
+                                                        检测到重名冲突：{activeCand.matched_requirement.req_code} · {activeCand.matched_requirement.title}（{formatCandidatePath(activeCand.matched_requirement.module_name, activeCand.matched_requirement.submodule_name)} · 当前 v{activeCand.matched_requirement.latest_version_no || 0}）
+                                                    </b>
+                                                    <div className="prd-inline-actions" style={{ marginTop: 6 }}>
+                                                        <Button
+                                                            type="button"
+                                                            kind="primary"
+                                                            disabled={busy || candSession.isSaving}
+                                                            onClick={() => {
+                                                                candSession.updateValue((prev) => ({
+                                                                    ...prev,
+                                                                    target_req_id: activeCand.matched_requirement!.id,
+                                                                }));
+                                                            }}
+                                                        >
+                                                            推荐：更新为新版本（{activeCand.matched_requirement.req_code} v{activeCand.matched_requirement.latest_version_no || 0}）
+                                                        </Button>
+                                                    </div>
+                                                    <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>
+                                                        确认更新目标并保存后可勾选纳入发布；也可直接修改下方「子功能名称」或模块路径并选择「新建标准需求条目」作为新需求入库。
+                                                    </p>
                                                 </div>
-                                                <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>
-                                                    确认更新目标并保存后可勾选纳入发布；也可直接修改下方「子功能名称」并选择「新建标准需求条目」作为新需求入库。
-                                                </p>
-                                            </div>
-                                        )}
-                                        <Field label="入库去向（更新已有标准需求）">
-                                            <select
-                                                value={candSession.value.target_req_id}
-                                                disabled={!canEdit || candSession.isSaving}
-                                                onChange={(e) =>
-                                                    candSession.updateValue((prev) => ({
-                                                        ...prev,
-                                                        target_req_id: e.target.value,
-                                                    }))
-                                                }
-                                            >
-                                                <option value="">新建标准需求条目</option>
-                                                {targetRequirementOptions.map((er) => (
-                                                    <option key={er.id} value={er.id}>
-                                                        更新 {er.req_code} · {er.title} (v{er.latest_version_no || 0})
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        </Field>
-                                    </div>
-                                )}
+                                            )}
+                                            {!activeCand.matched_requirement && isActiveConflict && activeSimilar.length > 0 && (
+                                                <div style={{ marginBottom: 8 }} data-testid="prd-drawer-similar-conflict">
+                                                    <b style={{ color: '#92400e' }}>
+                                                        模块路径缺失且存在 {activeSimilar.length} 条同名标准需求，系统未自动指定更新目标
+                                                    </b>
+                                                    <p className="muted" style={{ margin: '4px 0 8px', fontSize: 12 }}>
+                                                        请从下方明确选择要更新的目标需求，或在下方补全「所属模块」路径后保存以作为新需求入库。
+                                                    </p>
+                                                    <div className="prd-drawer-similar-list">
+                                                        {activeSimilar.map((sim) => (
+                                                            <div key={sim.id} className="prd-drawer-similar-item">
+                                                                <span>
+                                                                    <b>{sim.req_code}</b> · {sim.title} · {formatCandidatePath(sim.module_name, sim.submodule_name)} · v{sim.latest_version_no || 0}
+                                                                </span>
+                                                                <Button
+                                                                    type="button"
+                                                                    disabled={busy || candSession.isSaving}
+                                                                    onClick={() =>
+                                                                        candSession.updateValue((prev) => ({
+                                                                            ...prev,
+                                                                            target_req_id: sim.id,
+                                                                        }))
+                                                                    }
+                                                                >
+                                                                    {candSession.value.target_req_id === sim.id ? '已选为更新目标' : '设为更新目标'}
+                                                                </Button>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            )}
+                                            {!isActiveConflict && activeSimilar.length > 0 && (
+                                                <div style={{ marginBottom: 8 }} data-testid="prd-drawer-similar-matches">
+                                                    <b style={{ color: '#0369a1' }}>
+                                                        跨模块同名参考（非冲突，可直接作为新需求入库）：
+                                                    </b>
+                                                    <div className="prd-drawer-similar-list">
+                                                        {activeSimilar.map((sim) => (
+                                                            <div key={sim.id} className="prd-drawer-similar-item">
+                                                                <span>
+                                                                    <b>{sim.req_code}</b> · {sim.title} · {formatCandidatePath(sim.module_name, sim.submodule_name)} · v{sim.latest_version_no || 0}
+                                                                </span>
+                                                                <Button
+                                                                    type="button"
+                                                                    disabled={busy || candSession.isSaving}
+                                                                    onClick={() =>
+                                                                        candSession.updateValue((prev) => ({
+                                                                            ...prev,
+                                                                            target_req_id: sim.id,
+                                                                        }))
+                                                                    }
+                                                                >
+                                                                    {candSession.value.target_req_id === sim.id ? '已选为更新目标' : '改为更新此需求'}
+                                                                </Button>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            )}
+                                            <Field label="入库去向（更新已有标准需求）">
+                                                <select
+                                                    value={candSession.value.target_req_id}
+                                                    disabled={!canEdit || candSession.isSaving}
+                                                    onChange={(e) =>
+                                                        candSession.updateValue((prev) => ({
+                                                            ...prev,
+                                                            target_req_id: e.target.value,
+                                                        }))
+                                                    }
+                                                >
+                                                    <option value="">新建标准需求条目</option>
+                                                    {targetRequirementOptions.map((er) => (
+                                                        <option key={er.id} value={er.id}>
+                                                            更新 {er.req_code} · {er.title} [{formatCandidatePath(er.module_name, er.submodule_name)}] (v{er.latest_version_no || 0})
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </Field>
+                                        </div>
+                                    );
+                                })()}
 
                             <div className="prd-import-drawer-meta-card">
                                 <div className="form-columns">
@@ -1701,6 +2027,7 @@ export default function PrdImportReview({
                                     constraints: candSession.value.constraints,
                                 }}
                                 editable={activeCand.status !== 'published' && canEdit}
+                                issues={activeEditorIssues}
                                 disabled={busy || candSession.isSaving}
                                 onSectionChange={(section: PrdDocumentSection, doc: RichDoc) => {
                                     candSession.updateValue((prev) => ({ ...prev, [section]: doc }));
@@ -1793,7 +2120,7 @@ export default function PrdImportReview({
                         }}
                     >
                         <p className="muted" style={{ marginTop: 0, marginBottom: 12 }}>
-                            将把选中的 <b>{selectedIds.length}</b> 条候选合并为 1 条主候选；前提条件与约束会自动去重，其余 <b>{Math.max(0, selectedIds.length - 1)}</b> 条碎片候选将被物理移除。
+                            将把选中的 <b>{mergeSelectedIds.length}</b> 条候选合并为 1 条主候选；前提条件与约束会自动去重，其余 <b>{Math.max(0, mergeSelectedIds.length - 1)}</b> 条碎片候选将被物理移除。
                         </p>
                         <Field label="合并后的主标题">
                             <input

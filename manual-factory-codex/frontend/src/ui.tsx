@@ -1,6 +1,7 @@
 import {
     type ReactNode,
     type ReactElement,
+    type HTMLAttributes,
     type InputHTMLAttributes,
     cloneElement,
     createContext,
@@ -107,12 +108,14 @@ export function Modal({
     onClose,
     closeDisabled = false,
     active = true,
+    className,
     children,
 }: {
     title: string;
     onClose: () => void;
     closeDisabled?: boolean;
     active?: boolean;
+    className?: string;
     children: ReactNode;
 }) {
     const dialogRef = useRef<HTMLElement | null>(null);
@@ -200,7 +203,7 @@ export function Modal({
                 aria-modal="true"
                 aria-label={title}
                 tabIndex={-1}
-                className="modal"
+                className={className ? `modal ${className}` : 'modal'}
             >
                 <header>
                     <h2>{title}</h2>
@@ -283,11 +286,17 @@ export function Field({
 export function Badge({
     children,
     tone = 'neutral',
-}: {
+    className = '',
+    ...props
+}: HTMLAttributes<HTMLSpanElement> & {
     children: ReactNode;
     tone?: string;
 }) {
-    return <span className={`badge ${tone}`}>{children}</span>;
+    return (
+        <span {...props} className={`badge ${tone} ${className}`.trim()}>
+            {children}
+        </span>
+    );
 }
 
 export type ConfirmOptions = {

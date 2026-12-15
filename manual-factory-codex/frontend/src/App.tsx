@@ -6,6 +6,7 @@ import {
     BookOpen,
     Check,
     CircleHelp,
+    ClipboardList,
     FolderKanban,
     GitBranch,
     Layers,
@@ -436,7 +437,7 @@ function AppContent() {
                                 aria-label="标准需求库"
                                 onClick={() => void navigate('prd-library')}
                             >
-                                <Layers size={19} />
+                                <ClipboardList size={19} />
                                 <span className="nav-label">标准需求库</span>
                             </button>
                         )}

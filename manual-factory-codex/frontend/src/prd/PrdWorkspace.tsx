@@ -2160,64 +2160,67 @@ export default function PrdWorkspace({
             {showBatchReplace && (
                 <Modal
                     title="跨需求批量替换"
+                    className="prd-replace-modal"
                     closeDisabled={busy}
                     onClose={() => !busy && setShowBatchReplace(false)}
                 >
                     <div className="prd-batch-replace-modal" data-testid="prd-batch-replace-modal">
-                        <p className="muted" style={{ marginTop: 0, marginBottom: 12 }}>
-                            仅安全替换各项目需求三节正文（前提条件、需求说明、约束及异常管理）中的纯文本内容，不会改动图片地址或表格结构。
-                        </p>
-                        <ErrorBox error={replaceError} onClose={() => setReplaceError('')} />
-                        <div className="form-columns">
-                            <Field label="查找内容">
-                                <input
-                                    autoFocus
-                                    aria-label="查找内容"
-                                    placeholder="输入要查找的词句…"
-                                    value={replaceFind}
-                                    disabled={busy}
-                                    onChange={(e) => {
-                                        setReplaceFind(e.target.value);
-                                        setReplacePreview(null);
-                                        setReplaceSelectedIds([]);
-                                    }}
-                                />
-                            </Field>
-                            <Field label="替换为">
-                                <input
-                                    aria-label="替换为"
-                                    placeholder="留空则删除匹配内容"
-                                    value={replaceWith}
-                                    disabled={busy}
-                                    onChange={(e) => {
-                                        setReplaceWith(e.target.value);
-                                        setReplacePreview(null);
-                                        setReplaceSelectedIds([]);
-                                    }}
-                                />
-                            </Field>
-                        </div>
-                        <div className="prd-inline-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
-                            <label className="check-line">
-                                <input
-                                    type="checkbox"
-                                    checked={replaceCaseSensitive}
-                                    disabled={busy}
-                                    onChange={(e) => {
-                                        setReplaceCaseSensitive(e.target.checked);
-                                        setReplacePreview(null);
-                                        setReplaceSelectedIds([]);
-                                    }}
-                                />
-                                区分大小写
-                            </label>
-                            <Button
-                                type="button"
-                                disabled={busy || !replaceFind}
-                                onClick={() => void previewBatchReplace()}
-                            >
-                                预览替换
-                            </Button>
+                        <div className="prd-replace-controls">
+                            <p className="muted" style={{ marginTop: 0, marginBottom: 12 }}>
+                                仅安全替换各项目需求三节正文（前提条件、需求说明、约束及异常管理）中的纯文本内容，不会改动图片地址或表格结构。
+                            </p>
+                            <ErrorBox error={replaceError} onClose={() => setReplaceError('')} />
+                            <div className="form-columns">
+                                <Field label="查找内容">
+                                    <input
+                                        autoFocus
+                                        aria-label="查找内容"
+                                        placeholder="输入要查找的词句…"
+                                        value={replaceFind}
+                                        disabled={busy}
+                                        onChange={(e) => {
+                                            setReplaceFind(e.target.value);
+                                            setReplacePreview(null);
+                                            setReplaceSelectedIds([]);
+                                        }}
+                                    />
+                                </Field>
+                                <Field label="替换为">
+                                    <input
+                                        aria-label="替换为"
+                                        placeholder="留空则删除匹配内容"
+                                        value={replaceWith}
+                                        disabled={busy}
+                                        onChange={(e) => {
+                                            setReplaceWith(e.target.value);
+                                            setReplacePreview(null);
+                                            setReplaceSelectedIds([]);
+                                        }}
+                                    />
+                                </Field>
+                            </div>
+                            <div className="prd-inline-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+                                <label className="check-line">
+                                    <input
+                                        type="checkbox"
+                                        checked={replaceCaseSensitive}
+                                        disabled={busy}
+                                        onChange={(e) => {
+                                            setReplaceCaseSensitive(e.target.checked);
+                                            setReplacePreview(null);
+                                            setReplaceSelectedIds([]);
+                                        }}
+                                    />
+                                    区分大小写
+                                </label>
+                                <Button
+                                    type="button"
+                                    disabled={busy || !replaceFind}
+                                    onClick={() => void previewBatchReplace()}
+                                >
+                                    预览替换
+                                </Button>
+                            </div>
                         </div>
 
                         {replacePreview && (
@@ -2249,7 +2252,7 @@ export default function PrdWorkspace({
                                         未在项目需求正文中找到匹配内容。
                                     </p>
                                 ) : (
-                                    <div className="prd-replace-list prd-thin-scroll">
+                                    <div className="prd-replace-preview-list prd-replace-list prd-thin-scroll" data-testid="prd-replace-preview-list">
                                         {replacePreview.matched_items.map((m) => (
                                             <div key={m.item_id} className="prd-replace-item" data-testid={`replace-item-${m.item_id}`}>
                                                 <label className="prd-replace-item-head">

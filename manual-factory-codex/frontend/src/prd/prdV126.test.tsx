@@ -1009,7 +1009,15 @@ describe('V1.2.6 Frontend Enhancements (Backlog #17 ~ #28)', () => {
             expect(conflictCb.checked).toBe(false);
             expect(blockedCb.checked).toBe(false);
 
-            // #24: Click 合并所选 -> opens confirmation modal -> edit merged title -> confirm
+            // #24 & #35: Enter 合并碎片 mode -> select 2 candidates -> click 合并所选 -> opens confirmation modal -> edit merged title -> confirm
+            const enterMergeBtn = container.querySelector('[data-testid="prd-import-enter-merge-btn"]') as HTMLButtonElement;
+            await act(async () => {
+                enterMergeBtn.click();
+            });
+            await act(async () => {
+                (container.querySelector('[data-testid="candidate-row-c_ready"] input[type="checkbox"]') as HTMLInputElement).click();
+                (container.querySelector('[data-testid="candidate-row-c_pend"] input[type="checkbox"]') as HTMLInputElement).click();
+            });
             const mergeBtn = Array.from(container.querySelectorAll('button')).find((b) =>
                 b.textContent?.includes('合并所选 (2)'),
             ) as HTMLButtonElement;

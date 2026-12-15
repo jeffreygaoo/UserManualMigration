@@ -341,10 +341,16 @@
 .prd-toc-filter-pill.active { border-color: #0284c7; background: #e0f2fe; color: #0369a1; font-weight: 600; }
 .prd-toc-empty { padding: 16px 8px; text-align: center; font-size: 12px; color: #64748b; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 
-/* #28: Cross-requirement batch find & replace modal */
-.prd-replace-preview { border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; background: #f8fafc; margin-top: 8px; }
-.prd-replace-summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 8px; flex-wrap: wrap; }
-.prd-replace-list { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
+/* #28 & #32: Cross-requirement batch find & replace modal (single scroll container) */
+.modal.prd-replace-modal { display: flex; flex-direction: column; max-height: 85vh; overflow: hidden; }
+.modal.prd-replace-modal > header { flex-shrink: 0; margin-bottom: 16px; }
+.prd-batch-replace-modal { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+.prd-replace-controls { flex-shrink: 0; }
+.prd-replace-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; background: #f8fafc; margin-top: 8px; }
+.prd-replace-summary { flex-shrink: 0; display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 8px; flex-wrap: wrap; }
+.prd-replace-preview-list,
+.prd-replace-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
+.prd-batch-replace-modal > .form-footer { flex-shrink: 0; margin-top: 12px; }
 .prd-replace-item { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
 .prd-replace-item-head { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
 .prd-replace-samples { display: flex; flex-direction: column; gap: 6px; padding-left: 24px; font-size: 12px; }
@@ -685,6 +691,18 @@
 .prd-drawer-source-ref-title { font-weight: 600; color: #0369a1; margin-bottom: 4px; }
 .prd-import-drawer-body .prd-shared-toolbar { position: sticky; top: -16px; z-index: 20; border-radius: 8px; }
 .prd-import-drawer-body .prd-doc-editor-root .prd-doc-flow { padding: 16px 4px 24px; }
+
+/* #35, #37, #39: Merge mode bar, cross-module similar matches & missing section hints */
+.prd-merge-mode-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 10px; border-radius: 8px; border: 1px solid #7dd3fc; background: #f0f9ff; color: #0c4a6e; font-size: 12px; }
+.prd-merge-mode-info { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 200px; }
+.prd-row-merge-picked { border-color: #0284c7 !important; background: #f0f9ff !important; }
+.prd-row-similar-info { margin-top: 4px; font-size: 12px; color: #0369a1; background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 6px; padding: 4px 8px; }
+.prd-row-conflict-similar { margin-top: 4px; font-size: 12px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 4px 8px; }
+.prd-drawer-similar-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.prd-drawer-similar-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 8px; background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 12px; }
+.prd-drawer-missing-box { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
+.prd-missing-blocking { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 8px; border: 1px solid #fca5a5; background: #fef2f2; color: #991b1b; font-size: 12px; }
+.prd-missing-pending { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 8px; border: 1px solid #fcd34d; background: #fffbeb; color: #92400e; font-size: 12px; }
 
 @media (max-width: 960px) {
     .prd-workspace-page.prd-viewport-locked,

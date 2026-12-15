@@ -149,6 +149,17 @@ export type PrdExistingRequirementRef = {
 
 export type PrdImportReadinessState = 'ready' | 'ready_with_pending' | 'conflict' | 'blocked' | 'published';
 
+export type PrdMissingSection = 'title' | 'preconditions' | 'description' | 'constraints';
+
+export type PrdSimilarMatch = {
+    id: string;
+    req_code: string;
+    title: string;
+    module_name: string;
+    submodule_name: string;
+    latest_version_no: number;
+};
+
 export type PrdExpectedTargetEntry = {
     target_req_id: string | null;
     expected_version_no: number | null;
@@ -167,6 +178,8 @@ export type PrdImportCandidate = {
     implementation_status: ImplementationStatus;
     target_req_id: string | null;
     matched_requirement?: PrdExistingRequirementRef | null;
+    similar_matches?: PrdSimilarMatch[];
+    missing_sections?: PrdMissingSection[];
     preconditions: RichDoc;
     description: RichDoc;
     constraints: RichDoc;
