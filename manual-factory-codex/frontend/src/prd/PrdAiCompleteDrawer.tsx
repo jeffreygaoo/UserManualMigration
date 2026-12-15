@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Sparkles, Trash2, X } from 'lucide-react';
 import { Api } from '../api';
 import { Badge, Busy, Button, ErrorBox, Field } from '../ui';
@@ -185,6 +185,17 @@ export default function PrdAiCompleteDrawer({
             setSubmittingFeedback(false);
         }
     }
+
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape' || busy) return;
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+        };
+        window.addEventListener('keydown', onKeyDown, true);
+        return () => window.removeEventListener('keydown', onKeyDown, true);
+    }, [busy, onClose]);
 
     const returnedSections = result
         ? ALL_SECTIONS.filter((sec) => Boolean(result.sections[sec]))

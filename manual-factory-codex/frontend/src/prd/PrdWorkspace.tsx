@@ -243,8 +243,8 @@ export default function PrdWorkspace({
     const activeTocIdRef = useRef(activeTocId);
     activeTocIdRef.current = activeTocId;
 
-    // Register immersive authoring layout only when workspace is loaded and in author tab
-    const authoringLayoutActive = !loading && Boolean(data) && tab === 'author';
+    // Register immersive authoring layout only when workspace is loaded, editable, and in author tab
+    const authoringLayoutActive = !loading && Boolean(data?.can_edit) && tab === 'author';
     usePrdAuthoringLayout(authoringLayoutActive, {
         projectId,
         projectName: projectName || data?.project.name,

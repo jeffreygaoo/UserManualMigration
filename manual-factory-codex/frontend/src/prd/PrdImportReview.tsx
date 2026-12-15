@@ -423,6 +423,8 @@ export default function PrdImportReview({
         initialValue: activeCand ? draftFromCandidate(activeCand) : EMPTY_CANDIDATE_DRAFT,
         enableBeforeUnload: drawerOpen,
     });
+    const candChangeSeqRef = useRef(candSession.changeSeq);
+    candChangeSeqRef.current = candSession.changeSeq;
 
     const loadCandidateDraft = (cand: PrdImportCandidate) => {
         candSession.resetBaseline(draftFromCandidate(cand), { clearLastSaved: true });
@@ -472,18 +474,24 @@ export default function PrdImportReview({
             return next;
         });
 
+        const seqBeforeReload = candChangeSeqRef.current;
         const refreshed = await reloadDetail(targetBatchId);
+        const hasNewEdits = res.stillDirty || candChangeSeqRef.current !== seqBeforeReload;
         if (options?.advanceToNext && nextTargetId) {
-            setActiveCandId(nextTargetId);
-            setNotice('候选需求修改已保存，已切换至下一条候选。');
+            if (hasNewEdits) {
+                setNotice('候选需求修改已保存，但检测到新输入，已停留在当前条目。');
+            } else {
+                setActiveCandId(nextTargetId);
+                setNotice('候选需求修改已保存，已切换至下一条候选。');
+            }
         } else {
-            if (refreshed) {
+            if (refreshed && !hasNewEdits) {
                 const updatedCand = refreshed.candidates?.find((c) => c.id === targetCandId);
-                if (updatedCand && !res.stillDirty) {
+                if (updatedCand) {
                     candSession.resetBaseline(draftFromCandidate(updatedCand));
                 }
             }
-            setNotice('候选需求修改已保存。');
+            setNotice(hasNewEdits ? '候选需求修改已保存（保留您的后续新输入）。' : '候选需求修改已保存。');
         }
         return true;
     }
