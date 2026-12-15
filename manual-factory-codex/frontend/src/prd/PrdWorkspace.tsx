@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import {
+    AlertTriangle,
     ArrowDown,
     ArrowLeft,
     ArrowUp,
@@ -138,6 +139,19 @@ const EMPTY_SECTION_DRAFT: SectionDraft = {
     free_content: EMPTY_RICH_DOC,
 };
 
+const CUSTOMIZED_FIELD_LABELS: Record<string, string> = {
+    title: '子功能名称',
+    preconditions: '前提条件',
+    description: '需求说明',
+    constraints: '约束及异常管理',
+    implementation_status: '实现状态',
+    pending_items: '待确认事项',
+};
+
+function formatFieldLabel(field: string): string {
+    return CUSTOMIZED_FIELD_LABELS[field] || AI_SECTION_LABELS[field as keyof typeof AI_SECTION_LABELS] || field;
+}
+
 function draftFromItem(item: PrdProjectItem): ItemDraft {
     return {
         title: item.title,
@@ -186,6 +200,7 @@ export default function PrdWorkspace({
     const [activeTocId, setActiveTocId] = useState('');
     const [itemDetail, setItemDetail] = useState<ItemDetailResponse | null>(null);
     const [detailLoading, setDetailLoading] = useState(false);
+    const [returnFromDeliveryIssue, setReturnFromDeliveryIssue] = useState<PrdValidationIssue | null>(null);
 
     // Shell layout & view states
     const [shellView, setShellView] = useState<PrdShellView>('normal');
@@ -545,6 +560,15 @@ export default function PrdWorkspace({
         if (!(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再前往评审交付？'))) {
             return;
         }
+        setReturnFromDeliveryIssue(null);
+        setTab('delivery');
+    }
+
+    async function returnToDeliveryFromIssue() {
+        if (!(await confirmLeaveCurrent('当前存在未保存修改，是否保存后再返回评审交付？'))) {
+            return;
+        }
+        setReturnFromDeliveryIssue(null);
         setTab('delivery');
     }
 
@@ -885,15 +909,24 @@ export default function PrdWorkspace({
     function jumpToIssue(issue: PrdValidationIssue) {
         if (issue.toc_node_id) {
             setActiveTocId(issue.toc_node_id);
+            setReturnFromDeliveryIssue(issue);
             setTab('author');
         } else if (issue.item_id && data) {
             const node = data.toc.find((t) => t.item_id === issue.item_id);
             if (node) {
                 setActiveTocId(node.id);
+                setReturnFromDeliveryIssue(issue);
                 setTab('author');
             }
         }
     }
+
+    const alreadyAdoptedReqIds = useMemo(() => {
+        if (!data?.items) return [];
+        return data.items
+            .map((item) => item.source_requirement_id)
+            .filter((id): id is string => Boolean(id));
+    }, [data?.items]);
 
     const itemById = useMemo(() => {
         const map = new Map<string, PrdProjectItem>();
@@ -1640,7 +1673,7 @@ export default function PrdWorkspace({
                             <div>
                                 <b>已定制字段：</b>
                                 {itemDetail.item.customized_fields.length
-                                    ? itemDetail.item.customized_fields.join('、')
+                                    ? itemDetail.item.customized_fields.map(formatFieldLabel).join('、')
                                     : '与标准版一致'}
                             </div>
                         </div>
@@ -1651,7 +1684,7 @@ export default function PrdWorkspace({
                                 {changedDiffEntries.map(([field, diff]) => (
                                     <div key={field} className="prd-diff-box">
                                         <div>
-                                            <b>{AI_SECTION_LABELS[field as keyof typeof AI_SECTION_LABELS] || field}</b>
+                                            <b>{formatFieldLabel(field)}</b>
                                         </div>
                                         <div className="muted">标准版：{diff.standard_text || '（空）'}</div>
                                         <div>项目版：{diff.project_text || '（空）'}</div>
@@ -1672,7 +1705,7 @@ export default function PrdWorkspace({
                                     <div key={field} style={{ marginBottom: 8 }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                                             <span>
-                                                {AI_SECTION_LABELS[field as keyof typeof AI_SECTION_LABELS] || field}{' '}
+                                                {formatFieldLabel(field)}{' '}
                                                 {info.customized_in_project && <Badge tone="neutral">已定制</Badge>}
                                             </span>
                                             <select
@@ -1831,6 +1864,35 @@ export default function PrdWorkspace({
                     }}
                 >
                     <div className="prd-shell-doc-alerts">
+                        {returnFromDeliveryIssue && (
+                            <div className="prd-delivery-return-banner" data-testid="prd-delivery-return-banner" role="status">
+                                <div className="prd-delivery-return-info">
+                                    <AlertTriangle size={14} />
+                                    <span>
+                                        正在处理交付阻断项：<b>[{returnFromDeliveryIssue.code}]</b> {returnFromDeliveryIssue.message}
+                                    </span>
+                                </div>
+                                <div className="prd-inline-actions">
+                                    <Button
+                                        type="button"
+                                        kind="primary"
+                                        data-testid="prd-return-to-delivery-btn"
+                                        onClick={() => void returnToDeliveryFromIssue()}
+                                    >
+                                        <ArrowLeft size={13} />
+                                        返回评审交付
+                                    </Button>
+                                    <button
+                                        type="button"
+                                        className="prd-banner-dismiss-btn"
+                                        aria-label="关闭返回提示"
+                                        onClick={() => setReturnFromDeliveryIssue(null)}
+                                    >
+                                        <X size={14} />
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                         <ErrorBox error={error} onClose={() => setError('')} />
                         {itemSession.status === 'conflict' && itemDetail && (
                             <div className="prd-version-conflict-banner" role="alert" data-testid="prd-item-conflict-banner">
@@ -1977,6 +2039,7 @@ export default function PrdWorkspace({
                         requirements={stdReqs}
                         productLines={stdLines}
                         selectedIds={pickedReqIds}
+                        alreadyAdoptedIds={alreadyAdoptedReqIds}
                         onChange={(next) => {
                             setPickedReqIds(next);
                             setAdoptPreview(null);

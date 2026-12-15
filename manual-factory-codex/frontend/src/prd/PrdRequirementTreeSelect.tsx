@@ -133,6 +133,7 @@ export default function PrdRequirementTreeSelect({
     productLines,
     selectedIds,
     onChange,
+    alreadyAdoptedIds,
     versionOverrides,
     onVersionOverridesChange,
     disabled = false,
@@ -143,6 +144,7 @@ export default function PrdRequirementTreeSelect({
     productLines?: PrdProductLine[];
     selectedIds: string[];
     onChange: (nextIds: string[]) => void;
+    alreadyAdoptedIds?: string[];
     versionOverrides?: Record<string, string>;
     onVersionOverridesChange?: (next: Record<string, string>) => void;
     disabled?: boolean;
@@ -151,7 +153,10 @@ export default function PrdRequirementTreeSelect({
 }) {
     const [lineFilter, setLineFilter] = useState('');
     const [query, setQuery] = useState('');
+    const [hideAdopted, setHideAdopted] = useState(false);
     const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
+
+    const adoptedSet = useMemo(() => new Set(alreadyAdoptedIds || []), [alreadyAdoptedIds]);
 
     const lineOptions = useMemo(() => {
         if (productLines && productLines.length) {
@@ -170,11 +175,12 @@ export default function PrdRequirementTreeSelect({
         const q = query.trim().toLowerCase();
         return requirements.filter((r) => {
             if (lineFilter && r.product_line_id !== lineFilter) return false;
+            if (hideAdopted && adoptedSet.has(r.id)) return false;
             if (!q) return true;
             const haystack = `${r.req_code} ${r.title} ${r.module_name} ${r.submodule_name} ${r.product_line_name}`.toLowerCase();
             return haystack.includes(q);
         });
-    }, [requirements, lineFilter, query]);
+    }, [requirements, lineFilter, query, hideAdopted, adoptedSet]);
 
     const tree = useMemo(() => buildRequirementTree(filteredReqs), [filteredReqs]);
     const allBranchKeys = useMemo(() => collectBranchKeys(tree), [tree]);
@@ -190,11 +196,15 @@ export default function PrdRequirementTreeSelect({
 
     const isSearching = query.trim().length > 0;
     const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-    const visibleIds = useMemo(() => filteredReqs.map((r) => r.id), [filteredReqs]);
+    const visibleIds = useMemo(
+        () => filteredReqs.filter((r) => !adoptedSet.has(r.id)).map((r) => r.id),
+        [filteredReqs, adoptedSet],
+    );
 
     function toggleIds(ids: string[], checked: boolean) {
         const next = new Set(selectedIds);
         for (const id of ids) {
+            if (checked && adoptedSet.has(id)) continue;
             if (checked) next.add(id);
             else next.delete(id);
         }
@@ -252,7 +262,8 @@ export default function PrdRequirementTreeSelect({
     }
 
     function renderLeaf(r: PrdRequirementSummary, depth: number) {
-        const checked = selectedSet.has(r.id);
+        const isAdopted = adoptedSet.has(r.id);
+        const checked = !isAdopted && selectedSet.has(r.id);
         const publishedVersions = (r.published_versions || [])
             .slice()
             .sort((a, b) => b.version_no - a.version_no);
@@ -266,14 +277,19 @@ export default function PrdRequirementTreeSelect({
         return (
             <div
                 key={r.id}
-                className={`prd-tree-leaf ${checked ? 'selected' : ''}`}
+                className={`prd-tree-leaf ${checked ? 'selected' : ''} ${isAdopted ? 'prd-tree-leaf-adopted' : ''}`}
+                data-adopted={isAdopted ? 'true' : undefined}
                 style={{ paddingLeft: 10 + depth * 18 }}
             >
-                <label className="prd-tree-leaf-check" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, cursor: 'pointer' }}>
+                <label
+                    className="prd-tree-leaf-check"
+                    title={isAdopted ? '当前项目已纳入此标准需求' : undefined}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, cursor: isAdopted ? 'not-allowed' : 'pointer' }}
+                >
                     <input
                         type="checkbox"
-                        checked={checked}
-                        disabled={disabled}
+                        checked={isAdopted || checked}
+                        disabled={disabled || isAdopted}
                         aria-label={`选择 ${r.req_code} ${r.title}`}
                         onChange={(e) => toggleIds([r.id], e.target.checked)}
                     />
@@ -282,6 +298,11 @@ export default function PrdRequirementTreeSelect({
                     </span>
                 </label>
                 <span className="prd-tree-leaf-meta">
+                    {isAdopted && (
+                        <Badge tone="neutral" data-testid={`adopted-badge-${r.id}`}>
+                            已纳入
+                        </Badge>
+                    )}
                     {canPickVersion ? (
                         <span className="prd-tree-version-wrap">
                             <select
@@ -317,8 +338,10 @@ export default function PrdRequirementTreeSelect({
     }
 
     function renderBranch(node: TreeBranchNode, depth: number) {
-        const total = node.leafIds.length;
-        const selectedCount = node.leafIds.reduce((acc, id) => acc + (selectedSet.has(id) ? 1 : 0), 0);
+        const selectableLeafIds = node.leafIds.filter((id) => !adoptedSet.has(id));
+        const adoptedCount = node.leafIds.length - selectableLeafIds.length;
+        const total = selectableLeafIds.length;
+        const selectedCount = selectableLeafIds.reduce((acc, id) => acc + (selectedSet.has(id) ? 1 : 0), 0);
         const allChecked = total > 0 && selectedCount === total;
         const indeterminate = selectedCount > 0 && selectedCount < total;
         const open = isSearching || expandedKeys.has(node.key);
@@ -344,13 +367,16 @@ export default function PrdRequirementTreeSelect({
                     <TriStateCheckbox
                         checked={allChecked}
                         indeterminate={indeterminate}
-                        disabled={disabled}
+                        disabled={disabled || total === 0}
                         ariaLabel={`勾选 ${node.label}`}
-                        onChange={(checked) => toggleIds(node.leafIds, checked)}
+                        onChange={(checked) => toggleIds(selectableLeafIds, checked)}
                     />
                     <span className="prd-tree-label">{node.label}</span>
                     <span className="prd-tree-count" data-testid={`tree-count-${node.key}`}>
-                        {selectedCount}/{total}
+                        {total > 0 ? `${selectedCount}/${total}` : '已全纳入'}
+                        {adoptedCount > 0 && total > 0 && (
+                            <span className="prd-tree-adopted-hint">· 已纳{adoptedCount}</span>
+                        )}
                     </span>
                 </div>
                 {open && (
@@ -387,6 +413,17 @@ export default function PrdRequirementTreeSelect({
                     />
                 </label>
                 <div className="prd-inline-actions" style={{ gap: 6 }}>
+                    {adoptedSet.size > 0 && (
+                        <label className="prd-tree-hide-adopted">
+                            <input
+                                type="checkbox"
+                                checked={hideAdopted}
+                                disabled={disabled}
+                                onChange={(e) => setHideAdopted(e.target.checked)}
+                            />
+                            <span>隐藏已纳入</span>
+                        </label>
+                    )}
                     <Button type="button" disabled={disabled || !visibleIds.length} onClick={selectAllVisible}>
                         全选当前结果
                     </Button>

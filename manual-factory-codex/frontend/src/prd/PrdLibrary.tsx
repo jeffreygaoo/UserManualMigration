@@ -870,64 +870,69 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                         />
 
                                         <div className="prd-lib-meta-summary" data-testid="prd-lib-meta-summary">
-                                            <select
-                                                ref={productLineSelectRef}
-                                                className="prd-lib-meta-select"
-                                                aria-label="产品线"
-                                                value={form.product_line_id}
-                                                onChange={(e) => session.updateValue((prev) => ({ ...prev, product_line_id: e.target.value }))}
-                                            >
-                                                {!lines.some((l) => l.id === form.product_line_id) && (
-                                                    <option value="">请选择产品线</option>
-                                                )}
-                                                {lines.map((l) => (
-                                                    <option key={l.id} value={l.id}>{l.name}</option>
-                                                ))}
-                                            </select>
-                                            <span className="prd-lib-meta-sep" aria-hidden="true">/</span>
-                                            <input
-                                                ref={moduleInputRef}
-                                                className="prd-lib-meta-input"
-                                                aria-label="模块名称"
-                                                required
-                                                value={form.module_name}
-                                                onChange={(e) => session.updateValue((prev) => ({ ...prev, module_name: e.target.value }))}
-                                                placeholder="模块名称（必填）"
-                                            />
-                                            <span className="prd-lib-meta-sep" aria-hidden="true">/</span>
-                                            <input
-                                                className="prd-lib-meta-input"
-                                                aria-label="子模块名称"
-                                                value={form.submodule_name}
-                                                onChange={(e) => session.updateValue((prev) => ({ ...prev, submodule_name: e.target.value }))}
-                                                placeholder="子模块（可选）"
-                                            />
-                                            <span className="prd-lib-meta-dot" aria-hidden="true">·</span>
-                                            <select
-                                                className="prd-lib-meta-select"
-                                                aria-label="实现状态"
-                                                value={form.implementation_status}
-                                                onChange={(e) =>
-                                                    session.updateValue((prev) => ({
-                                                        ...prev,
-                                                        implementation_status: e.target.value as ImplementationStatus,
-                                                    }))
-                                                }
-                                            >
-                                                <option value="implemented">已实现</option>
-                                                <option value="pending_confirmation">待确认</option>
-                                                <option value="not_developed">未开发</option>
-                                            </select>
-                                            <button
-                                                type="button"
-                                                className="prd-lib-more-toggle"
-                                                aria-expanded={showMoreProps}
-                                                onClick={() => setShowMoreProps((v) => !v)}
-                                            >
-                                                <SlidersHorizontal size={13} />
-                                                更多属性
-                                                {showMoreProps ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                                            </button>
+                                            <div className="prd-lib-meta-path-group">
+                                                <select
+                                                    ref={productLineSelectRef}
+                                                    className="prd-lib-meta-select"
+                                                    aria-label="产品线"
+                                                    value={form.product_line_id}
+                                                    onChange={(e) => session.updateValue((prev) => ({ ...prev, product_line_id: e.target.value }))}
+                                                >
+                                                    {!lines.some((l) => l.id === form.product_line_id) && (
+                                                        <option value="">请选择产品线</option>
+                                                    )}
+                                                    {lines.map((l) => (
+                                                        <option key={l.id} value={l.id}>{l.name}</option>
+                                                    ))}
+                                                </select>
+                                                <span className="prd-lib-meta-sep" aria-hidden="true">/</span>
+                                                <input
+                                                    ref={moduleInputRef}
+                                                    className="prd-lib-meta-input"
+                                                    aria-label="模块名称"
+                                                    required
+                                                    value={form.module_name}
+                                                    title={form.module_name}
+                                                    onChange={(e) => session.updateValue((prev) => ({ ...prev, module_name: e.target.value }))}
+                                                    placeholder="模块名称（必填）"
+                                                />
+                                                <span className="prd-lib-meta-sep" aria-hidden="true">/</span>
+                                                <input
+                                                    className="prd-lib-meta-input"
+                                                    aria-label="子模块名称"
+                                                    value={form.submodule_name}
+                                                    title={form.submodule_name}
+                                                    onChange={(e) => session.updateValue((prev) => ({ ...prev, submodule_name: e.target.value }))}
+                                                    placeholder="子模块（可选）"
+                                                />
+                                            </div>
+                                            <div className="prd-lib-meta-controls">
+                                                <select
+                                                    className="prd-lib-meta-select"
+                                                    aria-label="实现状态"
+                                                    value={form.implementation_status}
+                                                    onChange={(e) =>
+                                                        session.updateValue((prev) => ({
+                                                            ...prev,
+                                                            implementation_status: e.target.value as ImplementationStatus,
+                                                        }))
+                                                    }
+                                                >
+                                                    <option value="implemented">已实现</option>
+                                                    <option value="pending_confirmation">待确认</option>
+                                                    <option value="not_developed">未开发</option>
+                                                </select>
+                                                <button
+                                                    type="button"
+                                                    className="prd-lib-more-toggle"
+                                                    aria-expanded={showMoreProps}
+                                                    onClick={() => setShowMoreProps((v) => !v)}
+                                                >
+                                                    <SlidersHorizontal size={13} />
+                                                    更多属性
+                                                    {showMoreProps ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                                </button>
+                                            </div>
                                         </div>
 
                                         <div className="prd-lib-more-props" hidden={!showMoreProps} data-testid="prd-lib-more-props">
@@ -1156,53 +1161,80 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                         />
 
                                         <div className="prd-lib-meta-summary" data-testid="prd-lib-meta-summary">
-                                            <span className="prd-lib-meta-line">{detail.product_line_name}</span>
-                                            <span className="prd-lib-meta-sep" aria-hidden="true">/</span>
-                                            <input
-                                                ref={moduleInputRef}
-                                                className="prd-lib-meta-input"
-                                                aria-label="模块"
-                                                value={form.module_name}
-                                                onChange={(e) => session.updateValue((prev) => ({ ...prev, module_name: e.target.value }))}
-                                                disabled={!canMaintain || !editing}
-                                                placeholder="模块"
-                                            />
-                                            <span className="prd-lib-meta-sep" aria-hidden="true">/</span>
-                                            <input
-                                                className="prd-lib-meta-input"
-                                                aria-label="子模块"
-                                                value={form.submodule_name}
-                                                onChange={(e) => session.updateValue((prev) => ({ ...prev, submodule_name: e.target.value }))}
-                                                disabled={!canMaintain || !editing}
-                                                placeholder="子模块"
-                                            />
-                                            <span className="prd-lib-meta-dot" aria-hidden="true">·</span>
-                                            <select
-                                                className="prd-lib-meta-select"
-                                                aria-label="实现状态"
-                                                value={form.implementation_status}
-                                                onChange={(e) =>
-                                                    session.updateValue((prev) => ({
-                                                        ...prev,
-                                                        implementation_status: e.target.value as ImplementationStatus,
-                                                    }))
-                                                }
-                                                disabled={!canMaintain || !editing}
-                                            >
-                                                <option value="implemented">已实现</option>
-                                                <option value="pending_confirmation">待确认</option>
-                                                <option value="not_developed">未开发</option>
-                                            </select>
-                                            <button
-                                                type="button"
-                                                className="prd-lib-more-toggle"
-                                                aria-expanded={showMoreProps}
-                                                onClick={() => setShowMoreProps((v) => !v)}
-                                            >
-                                                <SlidersHorizontal size={13} />
-                                                更多属性{pendingCount > 0 ? ` (${pendingCount})` : ''}
-                                                {showMoreProps ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                                            </button>
+                                            <div className="prd-lib-meta-path-group">
+                                                <span className="prd-lib-meta-line">{detail.product_line_name}</span>
+                                                <span className="prd-lib-meta-sep" aria-hidden="true">/</span>
+                                                {canMaintain && editing ? (
+                                                    <>
+                                                        <input
+                                                            ref={moduleInputRef}
+                                                            className="prd-lib-meta-input"
+                                                            aria-label="模块"
+                                                            value={form.module_name}
+                                                            title={form.module_name}
+                                                            onChange={(e) => session.updateValue((prev) => ({ ...prev, module_name: e.target.value }))}
+                                                            placeholder="模块"
+                                                        />
+                                                        <span className="prd-lib-meta-sep" aria-hidden="true">/</span>
+                                                        <input
+                                                            className="prd-lib-meta-input"
+                                                            aria-label="子模块"
+                                                            value={form.submodule_name}
+                                                            title={form.submodule_name}
+                                                            onChange={(e) => session.updateValue((prev) => ({ ...prev, submodule_name: e.target.value }))}
+                                                            placeholder="子模块"
+                                                        />
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <span
+                                                            className="prd-lib-meta-path-text"
+                                                            data-testid="prd-lib-meta-module-text"
+                                                        >
+                                                            {form.module_name || '未分组模块'}
+                                                        </span>
+                                                        {form.submodule_name && (
+                                                            <>
+                                                                <span className="prd-lib-meta-sep" aria-hidden="true">/</span>
+                                                                <span
+                                                                    className="prd-lib-meta-path-text"
+                                                                    data-testid="prd-lib-meta-submodule-text"
+                                                                >
+                                                                    {form.submodule_name}
+                                                                </span>
+                                                            </>
+                                                        )}
+                                                    </>
+                                                )}
+                                            </div>
+                                            <div className="prd-lib-meta-controls">
+                                                <select
+                                                    className="prd-lib-meta-select"
+                                                    aria-label="实现状态"
+                                                    value={form.implementation_status}
+                                                    onChange={(e) =>
+                                                        session.updateValue((prev) => ({
+                                                            ...prev,
+                                                            implementation_status: e.target.value as ImplementationStatus,
+                                                        }))
+                                                    }
+                                                    disabled={!canMaintain || !editing}
+                                                >
+                                                    <option value="implemented">已实现</option>
+                                                    <option value="pending_confirmation">待确认</option>
+                                                    <option value="not_developed">未开发</option>
+                                                </select>
+                                                <button
+                                                    type="button"
+                                                    className="prd-lib-more-toggle"
+                                                    aria-expanded={showMoreProps}
+                                                    onClick={() => setShowMoreProps((v) => !v)}
+                                                >
+                                                    <SlidersHorizontal size={13} />
+                                                    更多属性{pendingCount > 0 ? ` (${pendingCount})` : ''}
+                                                    {showMoreProps ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                                </button>
+                                            </div>
                                         </div>
 
                                         <div className="prd-lib-more-props" hidden={!showMoreProps} data-testid="prd-lib-more-props">
