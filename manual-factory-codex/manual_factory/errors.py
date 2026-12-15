@@ -2,9 +2,10 @@ from typing import Any
 
 
 class FactoryError(Exception):
-    def __init__(self, code, message, details: dict[str, Any] | None = None):
+    def __init__(self, code, message, details: dict[str, Any] | None = None, *, status: int | None = None):
         self.code = code
         self.details = details
+        self.status = status
         super().__init__(message)
 
     def as_dict(self):

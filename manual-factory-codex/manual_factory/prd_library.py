@@ -49,6 +49,20 @@ def _encode(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
 
 
+def _publication_issues(title: str, description: Any) -> list[dict[str, str]]:
+    issues = []
+    if not title.strip():
+        issues.append({'section': 'title', 'code': 'PRD_TITLE_REQUIRED', 'message': '子功能名称缺失，请补齐后再发布'})
+    if not has_substantive_content(description):
+        issues.append({'section': 'description', 'code': 'PRD_DESCRIPTION_REQUIRED',
+                       'message': '关键正文（需求说明）缺失，请补齐后再发布'})
+    return issues
+
+
+def _requirement_path(item) -> tuple[str, str, str]:
+    return item['module_name'].strip().lower(), item['submodule_name'].strip().lower(), item['title'].strip().lower()
+
+
 def _clean_text(value: str | None, field: str, max_len: int = 200, *, required: bool = False) -> str:
     txt = (value or '').strip()
     if required and not txt:
@@ -588,19 +602,28 @@ class PrdLibrary:
         publish: bool = False,
     ) -> dict[str, Any]:
         self.require_maintainer(actor)
-        clean_title = _clean_text(title, '子功能名称', 200, required=True)
-        clean_mod = _clean_text(module_name, '模块名称', 120, required=True)
-        clean_sub = _clean_text(submodule_name, '子模块名称', 120, required=False)
-        if implementation_status not in VALID_IMPL_STATUS:
-            raise FactoryError('INPUT_INVALID', '无效的实现状态')
-        pre_doc = normalize_doc(preconditions)
-        desc_doc = normalize_doc(description)
-        cons_doc = normalize_doc(constraints)
-        app_vers = _clean_str_list(applicable_versions)
-        deps = _clean_str_list(dependencies)
-        pend = _clean_str_list(pending_items)
+        try:
+            clean_title = _clean_text(title, '子功能名称', 200, required=not publish)
+            clean_mod = _clean_text(module_name, '模块名称', 120, required=True)
+            clean_sub = _clean_text(submodule_name, '子模块名称', 120)
+            if implementation_status not in VALID_IMPL_STATUS:
+                raise FactoryError('INPUT_INVALID', '无效的实现状态')
+            pre_doc = normalize_doc(preconditions)
+            desc_doc = normalize_doc(description)
+            cons_doc = normalize_doc(constraints)
+            app_vers = _clean_str_list(applicable_versions)
+            deps = _clean_str_list(dependencies)
+            pend = _clean_str_list(pending_items)
+        except FactoryError as exc:
+            if publish and exc.code == 'INPUT_INVALID':
+                raise FactoryError(exc.code, str(exc), exc.details, status=422) from exc
+            raise
 
         with self.db.transaction() as con:
+            if publish:
+                issues = _publication_issues(clean_title, desc_doc)
+                if issues:
+                    raise FactoryError('PRD_VALIDATION_FAILED', '标准需求发布校验未通过', {'issues': issues}, status=422)
             line = self._require_product_line(con, product_line_id)
             req_id = identifier('req')
             ver_id = identifier('rqv')
@@ -628,6 +651,12 @@ class PrdLibrary:
                     actor.id if publish else None, ts if publish else None,
                     actor.id, ts, ts,
                 ),
+            )
+            asset_ids = set(extract_asset_ids(pre_doc) + extract_asset_ids(desc_doc) + extract_asset_ids(cons_doc))
+            con.executemany(
+                """UPDATE prd_assets SET scope_id=?
+                   WHERE id=? AND scope_kind='standard' AND scope_id LIKE 'staging!_%' ESCAPE '!'""",
+                ((req_id, asset_id) for asset_id in asset_ids),
             )
             audit(con, actor.id, None, 'prd.requirement.create', req_id)
         return self.get_requirement(actor, req_id)
@@ -899,7 +928,7 @@ class PrdLibrary:
                 out['candidates'] = candidates
         return out
 
-    def _public_candidate(self, row) -> dict[str, Any]:
+    def _public_candidate(self, con, row, matches=None) -> dict[str, Any]:
         d = decode(
             row,
             'source_locator',
@@ -909,7 +938,7 @@ class PrdLibrary:
             'pending_items_json',
             'diagnostics_json',
         )
-        return {
+        item = {
             'id': d['id'],
             'batch_id': d['batch_id'],
             'position': d['position'],
@@ -931,6 +960,42 @@ class PrdLibrary:
             'published_version_id': d['published_version_id'],
             'updated_at': d['updated_at'],
         }
+        if matches is None:
+            line_id = con.execute(
+                'SELECT product_line_id FROM prd_import_batches WHERE id=?', (item['batch_id'],),
+            ).fetchone()['product_line_id']
+            _, matches = self._import_requirement_matches(con, line_id)
+        published = item['status'] == 'published'
+        matched, similar, conflict = (None, [], False) if published else matches(item)
+        issues = _publication_issues(item['title'], item['description'])
+        missing = {issue['section'] for issue in issues}
+        for section in ('preconditions', 'constraints'):
+            if not has_substantive_content(item[section], allow_explicit_none=True):
+                missing.add(section)
+        if published:
+            state = 'published'
+        elif issues:
+            state = 'blocked'
+        elif conflict and not item['target_req_id']:
+            state = 'conflict'
+        elif (
+            missing or item['pending_items'] or item['implementation_status'] == 'pending_confirmation'
+            or any(unresolved_markers(extract_plain_text(item[section]))
+                   for section in ('preconditions', 'description', 'constraints'))
+        ):
+            state = 'ready_with_pending'
+        else:
+            state = 'ready'
+        item.update(
+            matched_requirement=matched, similar_matches=similar, readiness_state=state,
+            missing_sections=[section for section in ('title', 'preconditions', 'description', 'constraints')
+                              if section in missing],
+            default_selected=state in ('ready', 'ready_with_pending'),
+            blocking_reasons=[] if published else [issue['message'] for issue in issues],
+            published_req_code=d.get('published_req_code'),
+            published_version_no=d.get('published_version_no'),
+        )
+        return item
 
     def list_import_batches(self, actor, product_line_id: str | None = None) -> list[dict[str, Any]]:
         self.require_maintainer(actor)
@@ -956,7 +1021,7 @@ class PrdLibrary:
             row = con.execute('SELECT * FROM prd_import_batches WHERE id=?', (batch_id,)).fetchone()
             if not row:
                 raise FactoryError('NOT_FOUND', '导入批次不存在')
-            existing_rows, match = self._import_requirement_matches(con, row['product_line_id'])
+            existing_rows, matches = self._import_requirement_matches(con, row['product_line_id'])
             candidates = []
             for candidate in con.execute(
                 """SELECT c.*, r.req_code AS published_req_code, v.version_no AS published_version_no
@@ -966,32 +1031,7 @@ class PrdLibrary:
                    WHERE c.batch_id=? ORDER BY c.position, c.id""",
                 (batch_id,),
             ):
-                item = self._public_candidate(candidate)
-                published = item['status'] == 'published'
-                matched = None if published else match(item['title'], item['module_name'])
-                reasons = [] if published else self._import_blocking_reasons(item['description'])
-                if published:
-                    state = 'published'
-                elif reasons:
-                    state = 'blocked'
-                elif matched and not item['target_req_id']:
-                    state = 'conflict'
-                elif (
-                    item['pending_items'] or item['implementation_status'] == 'pending_confirmation'
-                    or any(unresolved_markers(extract_plain_text(item[section]))
-                           for section in ('preconditions', 'description', 'constraints'))
-                ):
-                    state = 'ready_with_pending'
-                else:
-                    state = 'ready'
-                item.update(
-                    matched_requirement=matched, readiness_state=state,
-                    default_selected=state in ('ready', 'ready_with_pending'),
-                    blocking_reasons=reasons,
-                    published_req_code=candidate['published_req_code'] if published else None,
-                    published_version_no=candidate['published_version_no'] if published else None,
-                )
-                candidates.append(item)
+                candidates.append(self._public_candidate(con, candidate, matches))
             batch = self._public_batch(row, include_detail=True, candidates=candidates)
             batch['existing_requirements'] = existing_rows
             return batch
@@ -1009,28 +1049,24 @@ class PrdLibrary:
             ).fetchall()
         ]
 
-        def norm(text: str) -> str:
-            return re.sub(r'[\s（）()【】\[\]、.．\-_]+', '', (text or '')).lower()
-
-        by_mod_title: dict[tuple[str, str], dict[str, Any]] = {}
-        by_title: dict[str, dict[str, Any]] = {}
+        by_path: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+        by_title: dict[str, list[dict[str, Any]]] = {}
         for er in existing_rows:
-            nt = norm(er['title'])
-            nm = norm(er['module_name'])
-            by_mod_title.setdefault((nm, nt), er)
-            by_title.setdefault(nt, er)
+            path = _requirement_path(er)
+            by_path.setdefault(path, []).append(er)
+            by_title.setdefault(path[2], []).append(er)
 
-        def match(title: str, module_name: str) -> dict[str, Any] | None:
-            nt = norm(title)
-            return by_mod_title.get((norm(module_name), nt)) or by_title.get(nt)
+        def matches(item):
+            path = _requirement_path(item)
+            same_title = by_title.get(path[2], [])
+            exact = by_path.get(path, []) if path[0] else []
+            matched = exact[0] if len(exact) == 1 else None
+            similar = [{key: value for key, value in row.items() if key != 'edit_status'}
+                       for row in same_title if row != matched]
+            conflict = matched is not None or (not path[0] and len(same_title) > 1)
+            return matched, similar, conflict
 
-        return existing_rows, match
-
-    @staticmethod
-    def _import_blocking_reasons(description: Any) -> list[str]:
-        if has_substantive_content(description):
-            return []
-        return ['关键正文（需求说明）缺失，请补齐后再发布']
+        return existing_rows, matches
 
     def retry_import_batch(self, actor, batch_id: str) -> dict[str, Any]:
         self.require_maintainer(actor)
@@ -1125,8 +1161,8 @@ class PrdLibrary:
                 raise FactoryError('NOT_FOUND', '候选需求不存在')
             if row['status'] == 'published':
                 raise FactoryError('PRD_CANDIDATE_PUBLISHED', '该候选条目已发布，请直接编辑标准需求草稿')
-            title = _clean_text(payload.get('title', row['title']), '子功能名称', 200, required=True)
-            mod = _clean_text(payload.get('module_name', row['module_name']), '模块名称', 120, required=True)
+            title = _clean_text(payload.get('title', row['title']), '子功能名称', 200)
+            mod = _clean_text(payload.get('module_name', row['module_name']), '模块名称', 120)
             sub = _clean_text(payload.get('submodule_name', row['submodule_name']), '子模块名称', 120, required=False)
             src_path = _clean_text(payload.get('source_path', row['source_path']), '章节路径', 500, required=False)
             impl = payload.get('implementation_status', row['implementation_status'])
@@ -1154,7 +1190,7 @@ class PrdLibrary:
                 (title, mod, sub, src_path, impl, target_req_id, pre, desc, cons, pend, status, now(), cand_id),
             )
             audit(con, actor.id, None, 'prd.import.candidate.update', cand_id)
-            return self._public_candidate(con.execute('SELECT * FROM prd_import_candidates WHERE id=?', (cand_id,)).fetchone())
+            return self._public_candidate(con, con.execute('SELECT * FROM prd_import_candidates WHERE id=?', (cand_id,)).fetchone())
 
     def split_candidate(self, actor, batch_id: str, cand_id: str, new_title: str, *, split_after: int) -> dict[str, Any]:
         """Move the trailing saved description blocks into a new candidate."""
@@ -1188,7 +1224,7 @@ class PrdLibrary:
                 ),
             )
             audit(con, actor.id, None, 'prd.import.candidate.split', new_id)
-            return self._public_candidate(con.execute('SELECT * FROM prd_import_candidates WHERE id=?', (new_id,)).fetchone())
+            return self._public_candidate(con, con.execute('SELECT * FROM prd_import_candidates WHERE id=?', (new_id,)).fetchone())
 
     def merge_candidates(self, actor, batch_id: str, candidate_ids: list[str], merged_title: str | None = None) -> dict[str, Any]:
         """Merge candidates into the first candidate and remove the absorbed rows."""
@@ -1225,14 +1261,15 @@ class PrdLibrary:
             for secondary in rows[1:]:
                 con.execute('DELETE FROM prd_import_candidates WHERE id=?', (secondary['id'],))
             audit(con, actor.id, None, 'prd.import.candidate.merge', primary['id'])
-            return self._public_candidate(con.execute('SELECT * FROM prd_import_candidates WHERE id=?', (primary['id'],)).fetchone())
+            return self._public_candidate(con, con.execute('SELECT * FROM prd_import_candidates WHERE id=?', (primary['id'],)).fetchone())
 
     def _validate_import_selection(
         self, con, batch, candidate_ids: list[str],
         expected_targets: dict[str, dict[str, Any]],
     ):
-        _, match = self._import_requirement_matches(con, batch['product_line_id'])
+        _, matches = self._import_requirement_matches(con, batch['product_line_id'])
         selection, blocked, conflicts, changed = [], [], [], []
+        new_paths: dict[tuple[str, str, str], str] = {}
         for cid in dict.fromkeys(candidate_ids):
             cand = con.execute(
                 'SELECT * FROM prd_import_candidates WHERE id=? AND batch_id=?', (cid, batch['id']),
@@ -1240,11 +1277,13 @@ class PrdLibrary:
             if not cand:
                 raise FactoryError('NOT_FOUND', f'Import candidate not found: {cid}')
             if cand['status'] == 'published':
+                conflicts.append({'candidate_id': cid, 'code': 'PRD_CANDIDATE_PUBLISHED',
+                                  'message': 'The candidate has already been published'})
                 continue
             description = json.loads(cand['description_json'])
             blocked.extend(
-                {'candidate_id': cid, 'code': 'PRD_DESCRIPTION_REQUIRED', 'message': reason}
-                for reason in self._import_blocking_reasons(description)
+                {'candidate_id': cid, **issue}
+                for issue in _publication_issues(cand['title'], description)
             )
             target_id = cand['target_req_id']
             req = None
@@ -1253,9 +1292,15 @@ class PrdLibrary:
                 if not req:
                     raise FactoryError('NOT_FOUND', 'Target standard requirement not found')
             else:
-                matched = match(cand['title'], cand['module_name'])
-                if matched:
-                    conflicts.append({'candidate_id': cid, 'matched_requirement': matched})
+                matched, similar, conflict = matches(cand)
+                if conflict:
+                    conflicts.append({'candidate_id': cid, 'matched_requirement': matched, 'similar_matches': similar})
+                path = _requirement_path(cand)
+                if path[0]:
+                    other_id = new_paths.setdefault(path, cid)
+                    if other_id != cid:
+                        conflicts.append({'candidate_id': cid, 'conflicting_candidate_id': other_id,
+                                          'code': 'PRD_IMPORT_DUPLICATE_PATH'})
 
             expected = expected_targets.get(cid, {})
             expected_version = expected.get('expected_version_no')
@@ -1271,8 +1316,8 @@ class PrdLibrary:
             selection.append((cand, description, req))
 
         for issues, code, message in (
-            (blocked, 'PRD_IMPORT_VALIDATION_FAILED', 'Selected candidates are missing substantive requirement descriptions'),
-            (conflicts, 'PRD_IMPORT_CONFLICT', 'Select the existing requirement or rename the candidate'),
+            (blocked, 'PRD_IMPORT_VALIDATION_FAILED', 'Selected candidates are missing titles or substantive descriptions'),
+            (conflicts, 'PRD_IMPORT_CONFLICT', 'Selected candidates conflict with the current import or requirement library'),
             (changed, 'PRD_IMPORT_TARGET_CHANGED', 'An import update target has changed'),
         ):
             if issues:

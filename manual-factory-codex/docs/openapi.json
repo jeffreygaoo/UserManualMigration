@@ -28802,9 +28802,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Prd Candidate Update Api V1 Prd Imports  Batch Id  Candidates  Cand Id  Put"
+                  "$ref": "#/components/schemas/ImportCandidateDetail"
                 }
               }
             }
@@ -28952,9 +28950,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Prd Candidate Split Api V1 Prd Imports  Batch Id  Candidates  Cand Id  Split Post"
+                  "$ref": "#/components/schemas/ImportCandidateDetail"
                 }
               }
             }
@@ -29092,9 +29088,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Prd Candidate Merge Api V1 Prd Imports  Batch Id  Candidates Merge Post"
+                  "$ref": "#/components/schemas/ImportCandidateDetail"
                 }
               }
             }
@@ -36441,6 +36435,13 @@
               }
             ]
           },
+          "similar_matches": {
+            "items": {
+              "$ref": "#/components/schemas/ImportSimilarRequirement"
+            },
+            "type": "array",
+            "title": "Similar Matches"
+          },
           "preconditions": {
             "additionalProperties": true,
             "type": "object",
@@ -36513,6 +36514,19 @@
             ],
             "title": "Readiness State"
           },
+          "missing_sections": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "title",
+                "preconditions",
+                "description",
+                "constraints"
+              ]
+            },
+            "type": "array",
+            "title": "Missing Sections"
+          },
           "default_selected": {
             "type": "boolean",
             "title": "Default Selected"
@@ -36566,6 +36580,7 @@
           "implementation_status",
           "target_req_id",
           "matched_requirement",
+          "similar_matches",
           "preconditions",
           "description",
           "constraints",
@@ -36575,6 +36590,7 @@
           "published_req_id",
           "published_version_id",
           "readiness_state",
+          "missing_sections",
           "default_selected",
           "blocking_reasons",
           "published_req_code",
@@ -36935,6 +36951,45 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ImportRuleTemplateUpdateRequest"
+      },
+      "ImportSimilarRequirement": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "req_code": {
+            "type": "string",
+            "title": "Req Code"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "module_name": {
+            "type": "string",
+            "title": "Module Name"
+          },
+          "submodule_name": {
+            "type": "string",
+            "title": "Submodule Name"
+          },
+          "latest_version_no": {
+            "type": "integer",
+            "title": "Latest Version No"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "req_code",
+          "title",
+          "module_name",
+          "submodule_name",
+          "latest_version_no"
+        ],
+        "title": "ImportSimilarRequirement"
       },
       "JobResponse": {
         "properties": {
@@ -39295,6 +39350,7 @@
           "publish": {
             "type": "boolean",
             "title": "Publish",
+            "description": "Publish version 1 immediately after validating its title and description.",
             "default": false
           }
         },

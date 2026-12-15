@@ -90,7 +90,7 @@ def create_app(settings=None):
                     'AI_OUTPUT_INVALID':422,'AI_STRUCTURE_CHANGED':422,'SECRET_DETECTED':422,
                     'AI_BUSY':429,'AI_RATE_LIMIT':429,'AI_TIMEOUT':504,
                     'AI_NETWORK':502,'AI_PROVIDER_ERROR':502}.get(exc.code,status)
-        return JSONResponse({'error':exc.as_dict()},status_code=status)
+        return JSONResponse({'error':exc.as_dict()},status_code=exc.status or status)
 
     @app.exception_handler(RequestValidationError)
     async def input_error(request,exc):

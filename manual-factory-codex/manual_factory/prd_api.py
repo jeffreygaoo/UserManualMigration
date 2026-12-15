@@ -301,7 +301,7 @@ class RequirementCreate(StrictModel):
     dependencies: list[str] = Field(default_factory=list)
     pending_items: list[str] = Field(default_factory=list)
     implementation_status: Literal['implemented', 'pending_confirmation', 'not_developed'] = 'implemented'
-    publish: bool = False
+    publish: bool = Field(default=False, description='Publish version 1 immediately after validating its title and description.')
 
 
 class RequirementSavePublish(StrictModel):
@@ -374,13 +374,16 @@ class PrdResponseModel(BaseModel):
     model_config = ConfigDict(extra='allow')
 
 
-class ImportRequirementRef(PrdResponseModel):
+class ImportSimilarRequirement(PrdResponseModel):
     id: str
     req_code: str
     title: str
     module_name: str
     submodule_name: str
     latest_version_no: int
+
+
+class ImportRequirementRef(ImportSimilarRequirement):
     edit_status: Literal['draft', 'published', 'archived']
 
 
@@ -397,6 +400,7 @@ class ImportCandidateDetail(PrdResponseModel):
     implementation_status: str
     target_req_id: str | None
     matched_requirement: ImportRequirementRef | None
+    similar_matches: list[ImportSimilarRequirement]
     preconditions: dict[str, Any]
     description: dict[str, Any]
     constraints: dict[str, Any]
@@ -406,6 +410,7 @@ class ImportCandidateDetail(PrdResponseModel):
     published_req_id: str | None
     published_version_id: str | None
     readiness_state: Literal['ready', 'ready_with_pending', 'conflict', 'blocked', 'published']
+    missing_sections: list[Literal['title', 'preconditions', 'description', 'constraints']]
     default_selected: bool
     blocking_reasons: list[str]
     published_req_code: str | None
@@ -821,15 +826,15 @@ def mount(router: APIRouter, service, Actor) -> None:
             },
         )
 
-    @router.put('/prd/imports/{batch_id}/candidates/{cand_id}')
+    @router.put('/prd/imports/{batch_id}/candidates/{cand_id}', response_model=ImportCandidateDetail)
     def prd_candidate_update(batch_id: BatchId, cand_id: CandId, body: CandidateUpdate, actor: Actor) -> dict[str, Any]:
         return lib.update_candidate(actor, batch_id, cand_id, body.model_dump(exclude_unset=True))
 
-    @router.post('/prd/imports/{batch_id}/candidates/{cand_id}/split', status_code=201)
+    @router.post('/prd/imports/{batch_id}/candidates/{cand_id}/split', status_code=201, response_model=ImportCandidateDetail)
     def prd_candidate_split(batch_id: BatchId, cand_id: CandId, body: CandidateSplit, actor: Actor) -> dict[str, Any]:
         return lib.split_candidate(actor, batch_id, cand_id, body.new_title, split_after=body.split_after)
 
-    @router.post('/prd/imports/{batch_id}/candidates/merge')
+    @router.post('/prd/imports/{batch_id}/candidates/merge', response_model=ImportCandidateDetail)
     def prd_candidate_merge(batch_id: BatchId, body: CandidateMerge, actor: Actor) -> dict[str, Any]:
         return lib.merge_candidates(actor, batch_id, body.candidate_ids, body.merged_title)
 

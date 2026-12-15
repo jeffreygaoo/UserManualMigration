@@ -262,7 +262,7 @@ class PrdAi:
             con.executemany('UPDATE prd_import_candidates SET position=? WHERE id=?', enumerate(siblings))
             self._feedback(con, actor, generation_id, 'applied', stamp)
             audit(con, actor.id, None, 'prd.import.candidate.ai_split', cand_id)
-            candidates = [self.library._public_candidate(con.execute(
+            candidates = [self.library._public_candidate(con, con.execute(
                 'SELECT * FROM prd_import_candidates WHERE id=?', (candidate_id,)).fetchone()) for candidate_id in ids]
         return dict(generation_id=generation_id, primary_candidate_id=cand_id,
                     created_candidate_ids=ids[1:], candidates=candidates)
