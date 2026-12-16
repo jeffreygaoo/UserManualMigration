@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
@@ -197,17 +198,14 @@ def render_prd_word(
         heading_count += 1
         lvl = max(1, min(9, int(level)))
         style_name = f'Heading {lvl}'
-        if container is doc:
-            return doc.add_heading(text_val, level=lvl)
-        p = container.add_paragraph()
-        if style_name in doc.styles:
-            p.style = doc.styles[style_name]
-        else:
-            r = p.add_run(text_val)
-            r.bold = True
-            return p
-        p.add_run(text_val)
-        return p
+        if style_name not in doc.styles:
+            style = doc.styles.add_style(style_name, WD_STYLE_TYPE.PARAGRAPH, builtin=True)
+            outline_level = OxmlElement('w:outlineLvl')
+            outline_level.set(qn('w:val'), str(lvl - 1))
+            style.element.get_or_add_pPr().append(outline_level)
+        if level > 9:
+            diagnostics.append(diagnostic('WORD_HEADING_DEPTH_CAPPED', f'标题「{text_val}」为第 {level} 级，Word 最多渲染到第 9 级'))
+        return container.add_paragraph(text_val, style=style_name)
 
     def render_image(paragraph, attrs: dict[str, Any], available_cm: float, container=None, add_caption: bool = True):
         nonlocal image_count
@@ -396,7 +394,7 @@ def render_prd_word(
                     render_inlines(p, children, available_cm)
             elif ntype == 'heading':
                 rel = int((node.get('attrs') or {}).get('level') or 3)
-                target_lvl = min(9, max(base_heading_level, base_heading_level + max(0, rel - 3)))
+                target_lvl = base_heading_level + max(0, rel - 3)
                 txt = _plain_text_of_node(node).strip()
                 if txt:
                     if in_cell:
@@ -432,8 +430,10 @@ def render_prd_word(
         render_blocks(tiptap_doc.get('content') or [], doc, width_cm, base_heading_level=base_heading_level)
 
     # Walk frozen TOC nodes in order
-    for entry in snapshot.get('outline') or []:
-        level = max(1, min(8, int(entry.get('level') or 1)))
+    outline = snapshot.get('outline') or []
+    deepest_level = max((int(entry.get('level') or 1) for entry in outline), default=1)
+    for entry in outline:
+        level = max(1, int(entry.get('level') or 1))
         title = entry.get('title') or '未命名章节'
         kind = entry.get('node_kind') or 'section'
         if kind == 'requirement':
@@ -446,21 +446,21 @@ def render_prd_word(
                 r = p_warn.add_run('【待确认事项】' + '；'.join(entry['pending_items']))
                 r.italic = True
                 r.font.color.rgb = RGBColor(180, 83, 9)
-            sec_level = min(9, level + 1)
+            sec_level = level + 1
             for sec_title, sec_key in (
                 ('前提条件', 'preconditions'),
                 ('需求说明', 'description'),
                 ('约束及异常管理', 'constraints'),
             ):
                 add_heading_safe(doc, sec_title, sec_level)
-                render_doc(entry.get(sec_key), base_heading_level=min(9, sec_level + 1))
+                render_doc(entry.get(sec_key), base_heading_level=sec_level + 1)
         else:
             add_heading_safe(doc, title, level)
             if entry.get('content'):
-                render_doc(entry.get('content'), base_heading_level=min(9, level + 1))
+                render_doc(entry.get('content'), base_heading_level=level + 1)
 
     if toc_marker is not None:
-        native_toc(doc, toc_marker, max_level=6)
+        native_toc(doc, toc_marker, max_level=max(6, min(8, deepest_level)))
         settings = doc.settings.element
         update = settings.find(qn('w:updateFields'))
         if update is None:

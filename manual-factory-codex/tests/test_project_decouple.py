@@ -60,7 +60,7 @@ class ProjectDecoupleMigrationTests(unittest.TestCase):
                     self.assertEqual(backup.execute('SELECT * FROM projects ORDER BY id').fetchall(), original)
                     self.assertIsNone(backup.execute("SELECT 1 FROM sqlite_master WHERE name='manual_workspaces'").fetchone())
                 with db.read() as con:
-                    self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 7)
+                    self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 8)
                     self.assertEqual([row['name'] for row in con.execute('PRAGMA table_info(projects)')], legacy_columns)
                     self.assertEqual([tuple(row) for row in con.execute('SELECT * FROM projects ORDER BY id')], original)
                     self.assertEqual([tuple(row) for row in con.execute('SELECT * FROM manual_workspaces ORDER BY project_id')],

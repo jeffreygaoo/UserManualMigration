@@ -798,7 +798,8 @@ def extract_candidates(
         # Derive module & submodule from ancestor path (ignoring top doc title & '需求说明' container)
         ancestors = [p for p in path[:-1] if p.replace(' ', '') not in ignored_headings and not p.endswith('需求规格说明书')]
         module_name = ancestors[0] if len(ancestors) >= 1 else (product_line or '默认模块')
-        submodule_name = ' / '.join(ancestors[1:]) if len(ancestors) >= 2 else ''
+        submodule_path = ancestors[1:]
+        submodule_name = ' / '.join(submodule_path)
         title = path[-1]
         documents = {
             'preconditions': blocks_to_tiptap_doc(pre_blocks) if pre_blocks else empty_doc(),
@@ -819,6 +820,7 @@ def extract_candidates(
             'title': title,
             'module_name': module_name,
             'submodule_name': submodule_name,
+            'submodule_path': submodule_path,
             'source_path': ' / '.join(path),
             'source_locator': sec['locator'],
             'mapping_mode': 'historical_merged' if is_historical else 'three_section',
@@ -841,6 +843,7 @@ def extract_candidates(
             'title': stem,
             'module_name': product_line or '待归类模块',
             'submodule_name': '',
+            'submodule_path': [],
             'source_path': stem,
             'source_locator': sections[0].get('locator') or {},
             'mapping_mode': 'single_document_fallback',

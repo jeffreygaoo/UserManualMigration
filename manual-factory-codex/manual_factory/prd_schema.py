@@ -431,3 +431,38 @@ def migrate_v7(con: sqlite3.Connection) -> None:
     con.execute("""CREATE INDEX IF NOT EXISTS prd_publish_receipts_batch
         ON prd_import_publish_receipts(batch_id, created_at)""")
     con.execute('INSERT OR IGNORE INTO schema_version VALUES(7)')
+
+
+def migrate_v8(con) -> None:
+    for table in (
+        'prd_import_candidates', 'prd_requirements', 'prd_requirement_versions', 'prd_project_items',
+    ):
+        if 'submodule_path_json' not in {row['name'] for row in con.execute(f'PRAGMA table_info({table})')}:
+            con.execute(f'ALTER TABLE {table} ADD COLUMN submodule_path_json TEXT')
+    con.execute("""CREATE TABLE IF NOT EXISTS prd_toc_node_meta(
+        node_id TEXT PRIMARY KEY REFERENCES prd_project_toc(id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        source_path_json TEXT,
+        updated_at TEXT NOT NULL
+    )""")
+    con.execute("""CREATE TABLE IF NOT EXISTS prd_toc_normalize_history(
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        applied_revision INTEGER NOT NULL,
+        before_toc_json TEXT NOT NULL,
+        before_meta_json TEXT NOT NULL,
+        summary_json TEXT NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""")
+    con.execute("""CREATE TABLE IF NOT EXISTS prd_adopt_receipts(
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        actor_id TEXT NOT NULL,
+        request_id TEXT NOT NULL,
+        request_digest TEXT NOT NULL,
+        response_json TEXT NOT NULL,
+        PRIMARY KEY(project_id, actor_id, request_id)
+    )""")
+    con.execute('INSERT OR IGNORE INTO schema_version VALUES(8)')

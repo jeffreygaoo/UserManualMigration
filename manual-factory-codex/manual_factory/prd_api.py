@@ -114,6 +114,7 @@ class ImportRuleTemplateItem(StrictModel):
 
 
 class PublishedVersionSummary(StrictModel):
+    submodule_path: list[str] | None = None
     id: str
     version_no: int
     published_at: str | None = None
@@ -127,6 +128,8 @@ class RequirementSummaryItem(BaseModel):
     product_line_name: str
     module_name: str
     submodule_name: str
+    submodule_path: list[str] | None = None
+    submodule_path_needs_review: bool = False
     title: str
     edit_status: str
     implementation_status: str
@@ -175,7 +178,8 @@ class AiSplitPreviewRequest(AiSelection):
 class AiSplitSegmentEdit(StrictModel):
     title: str = Field(min_length=1, max_length=200)
     module_name: str = Field(default='', max_length=120)
-    submodule_name: str = Field(default='', max_length=120)
+    submodule_name: str = ''
+    submodule_path: list[str] | None = None
     start_block: int = Field(ge=0, strict=True)
     end_block: int = Field(ge=0, strict=True)
 
@@ -309,7 +313,8 @@ class CatalogCreate(StrictModel):
 class RequirementCreate(StrictModel):
     product_line_id: str = Field(min_length=1, max_length=64)
     module_name: str = Field(min_length=1, max_length=120)
-    submodule_name: str = Field(default='', max_length=120)
+    submodule_name: str = ''
+    submodule_path: list[str] | None = None
     title: str = Field(min_length=1, max_length=200)
     preconditions: Any = None
     description: Any = None
@@ -326,7 +331,8 @@ class RequirementSavePublish(StrictModel):
     draft_version_id: str | None = None
     title: str = Field(min_length=1, max_length=200)
     module_name: str = Field(min_length=1, max_length=120)
-    submodule_name: str = Field(default='', max_length=120)
+    submodule_name: str = ''
+    submodule_path: list[str] | None = None
     preconditions: dict[str, Any] | str | None = None
     description: dict[str, Any] | str | None = None
     constraints: dict[str, Any] | str | None = None
@@ -340,6 +346,7 @@ class RequirementDraftUpdate(StrictModel):
     title: str | None = None
     module_name: str | None = None
     submodule_name: str | None = None
+    submodule_path: list[str] | None = None
     preconditions: Any = None
     description: Any = None
     constraints: Any = None
@@ -353,6 +360,7 @@ class CandidateUpdate(StrictModel):
     title: str | None = None
     module_name: str | None = None
     submodule_name: str | None = None
+    submodule_path: list[str] | None = None
     source_path: str | None = None
     implementation_status: Literal['implemented', 'pending_confirmation', 'not_developed'] | None = None
     target_req_id: str | None = None
@@ -397,6 +405,8 @@ class ImportSimilarRequirement(PrdResponseModel):
     title: str
     module_name: str
     submodule_name: str
+    submodule_path: list[str] | None = None
+    submodule_path_needs_review: bool = False
     latest_version_no: int
 
 
@@ -411,6 +421,8 @@ class ImportCandidateDetail(PrdResponseModel):
     title: str
     module_name: str
     submodule_name: str
+    submodule_path: list[str] | None = None
+    submodule_path_needs_review: bool = False
     source_path: str
     source_locator: dict[str, Any]
     mapping_mode: str
@@ -489,6 +501,8 @@ class RequirementVersionDetail(PrdResponseModel):
     title: str
     module_name: str
     submodule_name: str
+    submodule_path: list[str] | None = None
+    submodule_path_needs_review: bool = False
     preconditions: dict[str, Any]
     description: dict[str, Any]
     constraints: dict[str, Any]
@@ -534,17 +548,68 @@ class WorkspaceSettingsUpdate(StrictModel):
 class AdoptPreviewRequest(StrictModel):
     requirement_ids: list[str] = Field(default_factory=list, max_length=500)
     version_overrides: dict[str, str] | None = None
+    confirmed_dependency_ids: list[str] = Field(default_factory=list, max_length=500)
+    parent_toc_id: str | None = None
+    section_choices: dict[str, str] | None = Field(
+        default=None, description="Map each choice_id from section_conflicts to an existing node ID or 'create'.",
+    )
 
 
 class AdoptCommitRequest(AdoptPreviewRequest):
-    confirmed_dependency_ids: list[str] = Field(default_factory=list, max_length=500)
-    parent_toc_id: str | None = None
+    expected_revision: int | None = Field(default=None, ge=1)
+    request_id: str | None = Field(default=None, min_length=1, max_length=64)
+    plan_digest: str | None = Field(default=None, min_length=64, max_length=64)
+
+
+class PlannedAdoptNode(StrictModel):
+    temp_id: str
+    parent_id: str | None
+    title: str
+    node_kind: Literal['section', 'requirement']
+    depth: int
+    action: Literal['create', 'reuse']
+    requirement_id: str | None
+    source_path: list[str]
+
+
+class AdoptDepthWarning(StrictModel):
+    node_id: str
+    depth: int
+    path: list[str]
+    excess_levels: int
+
+
+class AdoptScopeExpansion(StrictModel):
+    node_id: str
+    title: str
+
+
+class AdoptSectionConflict(StrictModel):
+    choice_id: str
+    parent_id: str | None
+    title: str
+    node_ids: list[str]
+
+
+class AdoptPreviewResponse(StrictModel):
+    to_adopt: list[dict[str, Any]]
+    duplicates: list[dict[str, Any]]
+    suggested_dependencies: list[dict[str, Any]]
+    pending_summary: list[dict[str, Any]]
+    project_revision: int
+    plan_digest: str
+    planned_nodes: list[PlannedAdoptNode]
+    depth_warnings: list[AdoptDepthWarning]
+    scope_expansions: list[AdoptScopeExpansion]
+    max_depth: int
+    section_conflicts: list[AdoptSectionConflict]
 
 
 class CustomItemCreate(StrictModel):
     title: str = Field(min_length=1, max_length=200)
     module_name: str = Field(default='项目专属', max_length=120)
-    submodule_name: str = Field(default='', max_length=120)
+    submodule_name: str = ''
+    submodule_path: list[str] | None = None
     implementation_status: Literal['implemented', 'pending_confirmation', 'not_developed'] = 'implemented'
     preconditions: Any = None
     description: Any = None
@@ -558,6 +623,7 @@ class ProjectItemUpdate(StrictModel):
     title: str | None = None
     module_name: str | None = None
     submodule_name: str | None = None
+    submodule_path: list[str] | None = None
     implementation_status: Literal['implemented', 'pending_confirmation', 'not_developed'] | None = None
     preconditions: Any = None
     description: Any = None
@@ -924,20 +990,13 @@ def mount(router: APIRouter, service, Actor) -> None:
     def prd_project_settings(project_id: ProjectId, body: WorkspaceSettingsUpdate, actor: Actor) -> dict[str, Any]:
         return prj.update_workspace_settings(actor, project_id, body.model_dump(exclude_unset=True))
 
-    @router.post('/prd/projects/{project_id}/adopt/preview')
+    @router.post('/prd/projects/{project_id}/adopt/preview', response_model=AdoptPreviewResponse)
     def prd_project_adopt_preview(project_id: ProjectId, body: AdoptPreviewRequest, actor: Actor) -> dict[str, Any]:
-        return prj.preview_adopt(actor, project_id, body.requirement_ids, version_overrides=body.version_overrides)
+        return prj.preview_adopt(actor, project_id, **body.model_dump())
 
     @router.post('/prd/projects/{project_id}/adopt/commit', status_code=201)
     def prd_project_adopt_commit(project_id: ProjectId, body: AdoptCommitRequest, actor: Actor) -> dict[str, Any]:
-        return prj.commit_adopt(
-            actor,
-            project_id,
-            body.requirement_ids,
-            confirmed_dependency_ids=body.confirmed_dependency_ids,
-            parent_toc_id=body.parent_toc_id,
-            version_overrides=body.version_overrides,
-        )
+        return prj.commit_adopt(actor, project_id, **body.model_dump())
 
     @router.post('/prd/projects/{project_id}/items', status_code=201)
     def prd_project_custom_item(project_id: ProjectId, body: CustomItemCreate, actor: Actor) -> dict[str, Any]:
