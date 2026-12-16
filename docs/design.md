@@ -41,3 +41,21 @@
 - **FE-3（#50）**：`PrdWorkspace.tsx` 自由章节保存携带 `expected_updated_at`，遇 409 时进入 `sectionSession` 的 `conflict` 态，保留本地标题与正文，展示冲突横幅并提供「查看最新内容」与「重新加载最新内容」。
 - **FE-4（#51）**：新增全局轻量离开守卫注册表 `frontend/src/unsavedGuard.ts`，`PrdWorkspace` / `PrdLibrary` / `PrdImportReview` 脏态自动注册三选守卫；`App.tsx` 的 `hashchange`（浏览器前进/后退）与主菜单切页统一接入该守卫并兼容 `window.onbeforeunload`，取消后恢复原路由且保留正文。
 - **FE-5（#52）**：`PrdSharedToolbar.tsx` 表格快捷栏实时绑定 `editor.can().mergeCells()` / `splitCell()` / 行列增删等命令可用态并配禁用提示；当处于 `CellSelection` 时展示选中范围（如 `已选 2×2 单元格`），点击命令保留选区。
+
+
+---
+
+## V1.2.11 目录章节「移除本层并上提下级（Unwrap）」与防误删方案
+
+> 解决单产品线冗余壳层、局部功能裁剪及 Word 标题深度压缩时「去掉中间章节、保留下级全部内容」的高频需求，零数据库 Schema 变更（保持 Schema 8）。
+
+### 1. 后端方案
+- 新增接口 `POST /api/v1/prd/projects/{project_id}/toc/{node_id}/unwrap`（`operation_id="prdProjectTocUnwrap"`，需 `require_project_edit`）。
+- 仅允许对非预设（`preset_key == ''`）的 `section` 节点执行；需求节点或预设顶层章节返回 `400 INPUT_INVALID`。
+- 单事务原子操作：将 `node_id` 的所有直接子节点按原顺序**原位上提**至 `node.parent_id` 下（插在 `node_id` 原索引位置），连续重排同级 `position`，删除 `node_id`；若上提子树含已启用节点且新父级非空则自动启用祖先链；递增 `draft_revision` 一次，记录审计 `prd.toc.unwrap`，返回 `{ unwrapped_id, promoted_count, toc, draft_revision }`。
+- 同步增强 `DELETE /toc/{node_id}`：级联删除子树时一并清理后代关联的 `prd_project_items`，消除孤儿条目。
+
+### 2. 前端方案
+- 目录 `···` 菜单：对非预设且有子节点的自由章节新增 **「移除本层（上提下级）」**。
+- 防误删双选项：对有子节点的自由章节点击 **「删除」** 时，弹出三选一 `<Modal>`——**「仅移除本层（保留下级上提）」** / **「删除本层及全部下级」** / **「取消」**；若本层含自由正文则明确警告仅本层正文将被丢弃。
+- 上提成功后若当前编辑对象位于被上提的子树中，保持 `activeTocId` 与未保存内容不变，面包屑自动刷新。
