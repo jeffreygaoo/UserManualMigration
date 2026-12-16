@@ -473,6 +473,9 @@
     overflow: hidden;
     background: var(--surface, #fff);
 }
+.prd-author-shell[data-view="focus"] {
+    grid-template-rows: minmax(0, 1fr) auto;
+}
 .prd-author-project-bar {
     height: 52px;
     min-width: 0;
