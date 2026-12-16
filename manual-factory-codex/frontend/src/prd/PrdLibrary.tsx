@@ -1,3 +1,4 @@
+import PrdPathEditor, { getPathError, getSubmodulePath, PrdPathPreview, submodulePayload } from './PrdPathEditor';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     AlertTriangle,
@@ -56,6 +57,7 @@ type LibraryFormState = {
     title: string;
     module_name: string;
     submodule_name: string;
+    submodule_path: string[] | null;
     implementation_status: ImplementationStatus;
     pending_text: string;
     applicable_versions: string[];
@@ -78,6 +80,7 @@ function makeEmptyFormState(productLineId: string): LibraryFormState {
         title: '',
         module_name: '',
         submodule_name: '',
+        submodule_path: [],
         implementation_status: 'implemented',
         pending_text: '',
         applicable_versions: [],
@@ -94,6 +97,7 @@ function formStateFromVersion(ver: PrdRequirementVersion, productLineId: string)
         title: ver.title,
         module_name: ver.module_name,
         submodule_name: ver.submodule_name,
+        submodule_path: ver.submodule_path ?? null,
         implementation_status: ver.implementation_status,
         pending_text: (ver.pending_items || []).join('\n'),
         applicable_versions: ver.applicable_versions || [],
@@ -122,6 +126,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
     const [lines, setLines] = useState<PrdProductLine[]>([]);
     const [selectedLine, setSelectedLine] = useState<string>('');
     const [reqs, setReqs] = useState<PrdRequirementSummary[]>([]);
+    const [pathSuggestions, setPathSuggestions] = useState<{ lineId: string; requirements: PrdRequirementSummary[] } | null>(null);
     const [query, setQuery] = useState('');
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
@@ -229,6 +234,34 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
         });
     }, [drawerMode, detail?.id, activeVer?.id, activeVer?.updated_at, editing]);
 
+    const suggestionLineId = drawerMode === 'create' && selectedLine && form.product_line_id !== selectedLine
+        ? form.product_line_id
+        : '';
+    useEffect(() => {
+        if (!suggestionLineId) return;
+        let active = true;
+        void api.get<PrdRequirementSummary[]>(`/prd/requirements?product_line_id=${encodeURIComponent(suggestionLineId)}`)
+            .then((requirements) => {
+                if (active) setPathSuggestions({ lineId: suggestionLineId, requirements });
+            })
+            .catch((e: Error) => {
+                if (active) setError(e.message);
+            });
+        return () => { active = false; };
+    }, [api, suggestionLineId]);
+
+    const suggestionRequirements = suggestionLineId && pathSuggestions?.lineId === suggestionLineId
+        ? pathSuggestions.requirements
+        : reqs;
+    const submoduleEditor = (
+        <PrdPathEditor
+            path={getSubmodulePath(form)}
+            existingPaths={suggestionRequirements
+                .filter((req) => req.product_line_id === form.product_line_id && req.module_name === form.module_name.trim())
+                .map(getSubmodulePath)}
+            onChange={(path) => session.updateValue((prev) => ({ ...prev, submodule_path: path }))}
+        />
+    );
     const filtered = reqs.filter((r) => {
         if (!query.trim()) return true;
         const q = query.toLowerCase();
@@ -271,6 +304,11 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
             moduleInputRef.current?.focus();
             return false;
         }
+        const pathError = getPathError(form.submodule_path);
+        if (pathError) {
+            setError(pathError);
+            return false;
+        }
         return true;
     }
 
@@ -280,7 +318,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
             draft_version_id: editingDraftId,
             title: snapshot.title,
             module_name: snapshot.module_name,
-            submodule_name: snapshot.submodule_name,
+            ...submodulePayload(snapshot),
             preconditions: snapshot.preconditions,
             description: snapshot.description,
             constraints: snapshot.constraints,
@@ -364,7 +402,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
             const created = await api.send<PrdRequirementDetail>('/prd/requirements', 'POST', {
                 product_line_id: snapshot.product_line_id,
                 module_name: snapshot.module_name,
-                submodule_name: snapshot.submodule_name,
+                ...submodulePayload(snapshot),
                 title: snapshot.title,
                 implementation_status: snapshot.implementation_status,
                 preconditions: snapshot.preconditions,
@@ -778,7 +816,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                         <div className="prd-row-main">
                                             <b>{r.req_code} · {r.title}</b>
                                             <div className="prd-row-meta">
-                                                <span>{r.product_line_name} / {r.module_name}{r.submodule_name ? ` / ${r.submodule_name}` : ''}</span>
+                                                <span>{r.product_line_name} / <PrdPathPreview path={[r.module_name, ...getSubmodulePath(r)]} /></span>
                                                 <Badge tone={r.edit_status === 'published' ? 'green' : 'neutral'}>{EDIT_LABELS[r.edit_status]}</Badge>
                                                 <Badge tone={r.implementation_status === 'implemented' ? 'green' : r.implementation_status === 'pending_confirmation' ? 'amber' : 'neutral'}>{IMPL_LABELS[r.implementation_status]}</Badge>
                                                 <span>{r.latest_version_no > 0 ? `v${r.latest_version_no}` : '未发布'}</span>
@@ -907,15 +945,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                                     onChange={(e) => session.updateValue((prev) => ({ ...prev, module_name: e.target.value }))}
                                                     placeholder="模块名称（必填）"
                                                 />
-                                                <span className="prd-lib-meta-sep" aria-hidden="true">/</span>
-                                                <input
-                                                    className="prd-lib-meta-input"
-                                                    aria-label="子模块名称"
-                                                    value={form.submodule_name}
-                                                    title={form.submodule_name}
-                                                    onChange={(e) => session.updateValue((prev) => ({ ...prev, submodule_name: e.target.value }))}
-                                                    placeholder="子模块（可选）"
-                                                />
+                                                {submoduleEditor}
                                             </div>
                                             <div className="prd-lib-meta-controls">
                                                 <select
@@ -1186,15 +1216,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                                             onChange={(e) => session.updateValue((prev) => ({ ...prev, module_name: e.target.value }))}
                                                             placeholder="模块"
                                                         />
-                                                        <span className="prd-lib-meta-sep" aria-hidden="true">/</span>
-                                                        <input
-                                                            className="prd-lib-meta-input"
-                                                            aria-label="子模块"
-                                                            value={form.submodule_name}
-                                                            title={form.submodule_name}
-                                                            onChange={(e) => session.updateValue((prev) => ({ ...prev, submodule_name: e.target.value }))}
-                                                            placeholder="子模块"
-                                                        />
+                                                        {submoduleEditor}
                                                     </>
                                                 ) : (
                                                     <>
@@ -1204,14 +1226,14 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                                         >
                                                             {form.module_name || '未分组模块'}
                                                         </span>
-                                                        {form.submodule_name && (
+                                                        {getSubmodulePath(form).length > 0 && (
                                                             <>
                                                                 <span className="prd-lib-meta-sep" aria-hidden="true">/</span>
                                                                 <span
                                                                     className="prd-lib-meta-path-text"
                                                                     data-testid="prd-lib-meta-submodule-text"
                                                                 >
-                                                                    {form.submodule_name}
+                                                                    <PrdPathPreview path={getSubmodulePath(form)} />
                                                                 </span>
                                                             </>
                                                         )}
@@ -1303,7 +1325,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                         </div>
                         <div className="form-columns">
                             <Field label="模块"><input value={latestPreviewVer.module_name} disabled /></Field>
-                            <Field label="子模块"><input value={latestPreviewVer.submodule_name} disabled /></Field>
+                            <Field label="子模块"><PrdPathPreview path={getSubmodulePath(latestPreviewVer)} /></Field>
                         </div>
                         <Field label="待确认事项">
                             <textarea rows={2} value={(latestPreviewVer.pending_items || []).join('\n')} disabled />

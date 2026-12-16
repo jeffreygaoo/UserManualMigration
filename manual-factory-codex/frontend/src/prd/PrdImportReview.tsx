@@ -1,3 +1,4 @@
+import PrdPathEditor, { getPathError, getSubmodulePath, PrdPathPreview, submodulePayload } from './PrdPathEditor';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
     AlertTriangle,
@@ -191,6 +192,7 @@ type CandidateDraft = {
     title: string;
     module_name: string;
     submodule_name: string;
+    submodule_path: string[] | null;
     source_path: string;
     implementation_status: ImplementationStatus;
     target_req_id: string;
@@ -204,6 +206,7 @@ const EMPTY_CANDIDATE_DRAFT: CandidateDraft = {
     title: '',
     module_name: '',
     submodule_name: '',
+    submodule_path: null,
     source_path: '',
     implementation_status: 'implemented',
     target_req_id: '',
@@ -218,6 +221,7 @@ function draftFromCandidate(cand: PrdImportCandidate): CandidateDraft {
         title: cand.title,
         module_name: cand.module_name,
         submodule_name: cand.submodule_name,
+        submodule_path: cand.submodule_path ?? null,
         source_path: cand.source_path,
         implementation_status: cand.implementation_status,
         target_req_id: cand.target_req_id || '',
@@ -484,6 +488,11 @@ export default function PrdImportReview({
 
     async function saveCandidate(options?: { advanceToNext?: boolean }): Promise<boolean> {
         if (!batch || !activeCand || activeCand.status === 'published') return false;
+        const pathError = getPathError(candSession.value.submodule_path);
+        if (pathError) {
+            setError(pathError);
+            return false;
+        }
         const nextTargetId = options?.advanceToNext ? nextCand?.id || '' : '';
         const targetBatchId = batch.id;
         const targetCandId = activeCand.id;
@@ -494,7 +503,7 @@ export default function PrdImportReview({
             await api.send(`/prd/imports/${targetBatchId}/candidates/${targetCandId}`, 'PUT', {
                 title: snapshot.title,
                 module_name: snapshot.module_name,
-                submodule_name: snapshot.submodule_name,
+                ...submodulePayload(snapshot),
                 source_path: snapshot.source_path,
                 implementation_status: snapshot.implementation_status,
                 target_req_id: snapshot.target_req_id || null,
@@ -696,7 +705,7 @@ export default function PrdImportReview({
             await api.send(`/prd/imports/${batch.id}/candidates/${cand.id}`, 'PUT', {
                 title: cand.title,
                 module_name: cand.module_name,
-                submodule_name: cand.submodule_name,
+                ...submodulePayload(cand),
                 source_path: cand.source_path,
                 implementation_status: cand.implementation_status,
                 target_req_id: cand.target_req_id || null,
@@ -1520,7 +1529,7 @@ export default function PrdImportReview({
                                                     <div className="prd-import-cand-head">
                                                         <b>{c.title}</b>
                                                         <span className="prd-import-cand-path">
-                                                            {c.module_name}{c.submodule_name ? ` / ${c.submodule_name}` : ''}
+                                                            <PrdPathPreview path={[c.module_name, ...getSubmodulePath(c)].filter(Boolean)} />
                                                         </span>
                                                     </div>
                                                     <div className="prd-row-meta">
@@ -2005,18 +2014,24 @@ export default function PrdImportReview({
                                             disabled={activeCand.status === 'published' || !canEdit}
                                         />
                                     </Field>
-                                    <Field label="子模块">
-                                        <input
-                                            value={candSession.value.submodule_name}
-                                            onChange={(e) =>
-                                                candSession.updateValue((prev) => ({
-                                                    ...prev,
-                                                    submodule_name: e.target.value,
-                                                }))
-                                            }
-                                            disabled={activeCand.status === 'published' || !canEdit}
-                                        />
-                                    </Field>
+                                    <div>
+                                        <div>子模块路径</div>
+                                        {getSubmodulePath(candSession.value).length > 0
+                                            ? <PrdPathPreview path={getSubmodulePath(candSession.value)} />
+                                            : <span className="muted">无子模块路径</span>}
+                                        {activeCand.status !== 'published' && canEdit && (
+                                            <details key={activeCand.id} className="prd-import-path-details">
+                                                <summary>调整层级</summary>
+                                                <PrdPathEditor
+                                                    path={getSubmodulePath(candSession.value)}
+                                                    existingPaths={[...(batch.existing_requirements ?? []), ...(batch.candidates ?? [])]
+                                                        .filter((entry) => entry.module_name === candSession.value.module_name.trim())
+                                                        .map(getSubmodulePath)}
+                                                    onChange={(path) => candSession.updateValue((prev) => ({ ...prev, submodule_path: path }))}
+                                                />
+                                            </details>
+                                        )}
+                                    </div>
                                 </div>
                                 <Field label="待确认事项（每行一条）">
                                     <textarea
