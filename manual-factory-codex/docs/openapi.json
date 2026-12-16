@@ -31814,6 +31814,410 @@
         }
       }
     },
+    "/api/v1/prd/projects/{project_id}/toc/normalize/preview": {
+      "post": {
+        "summary": "Prd Project Toc Normalize Preview",
+        "operationId": "prdProjectTocNormalizePreview",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9a-f]{32}$",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TocNormalizePreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Insufficient Storage"
+          }
+        }
+      }
+    },
+    "/api/v1/prd/projects/{project_id}/toc/normalize/apply": {
+      "post": {
+        "summary": "Prd Project Toc Normalize Apply",
+        "operationId": "prdProjectTocNormalizeApply",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9a-f]{32}$",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TocNormalizeApplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TocNormalizeApplyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Insufficient Storage"
+          }
+        }
+      }
+    },
+    "/api/v1/prd/projects/{project_id}/toc/normalize/undo": {
+      "post": {
+        "summary": "Prd Project Toc Normalize Undo",
+        "operationId": "prdProjectTocNormalizeUndo",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9a-f]{32}$",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TocNormalizeUndoRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TocNormalizeUndoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Insufficient Storage"
+          }
+        }
+      }
+    },
     "/api/v1/prd/projects/{project_id}/toc/{node_id}": {
       "put": {
         "summary": "Prd Project Toc Update",
@@ -41020,6 +41424,462 @@
         "additionalProperties": false,
         "type": "object",
         "title": "TocNodeUpdate"
+      },
+      "TocNormalizeApplyRequest": {
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Revision"
+          },
+          "plan_digest": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Plan Digest"
+          },
+          "selected_group_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Selected Group Ids"
+          },
+          "decisions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/TocNormalizeDecision"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decisions"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "plan_digest",
+          "selected_group_ids"
+        ],
+        "title": "TocNormalizeApplyRequest"
+      },
+      "TocNormalizeApplyResponse": {
+        "properties": {
+          "toc": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Toc"
+          },
+          "draft_revision": {
+            "type": "integer",
+            "title": "Draft Revision"
+          },
+          "history_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Id"
+          },
+          "applied_count": {
+            "type": "integer",
+            "title": "Applied Count"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "toc",
+          "draft_revision",
+          "history_id",
+          "applied_count"
+        ],
+        "title": "TocNormalizeApplyResponse"
+      },
+      "TocNormalizeDecision": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "apply",
+              "keep_single",
+              "skip"
+            ],
+            "title": "Action",
+            "default": "apply"
+          },
+          "segments": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segments"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TocNormalizeDecision"
+      },
+      "TocNormalizeDepthWarning": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "depth": {
+            "type": "integer",
+            "title": "Depth"
+          },
+          "path": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Path"
+          },
+          "excess_levels": {
+            "type": "integer",
+            "title": "Excess Levels"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_id",
+          "depth",
+          "path",
+          "excess_levels"
+        ],
+        "title": "TocNormalizeDepthWarning"
+      },
+      "TocNormalizeGroup": {
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "title": "Group Id"
+          },
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "original_title": {
+            "type": "string",
+            "title": "Original Title"
+          },
+          "suggested_segments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggested Segments"
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "structured",
+              "legacy_text"
+            ],
+            "title": "Source Kind"
+          },
+          "default_selected": {
+            "type": "boolean",
+            "title": "Default Selected"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "needs_confirmation",
+              "conflict"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "has_free_content": {
+            "type": "boolean",
+            "title": "Has Free Content"
+          },
+          "free_content_excerpt": {
+            "type": "string",
+            "title": "Free Content Excerpt"
+          },
+          "conflict_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict Node Id"
+          },
+          "conflict_excerpt": {
+            "type": "string",
+            "title": "Conflict Excerpt"
+          },
+          "affected_requirement_count": {
+            "type": "integer",
+            "title": "Affected Requirement Count"
+          },
+          "resulting_depth": {
+            "type": "integer",
+            "title": "Resulting Depth"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group_id",
+          "node_id",
+          "parent_id",
+          "original_title",
+          "suggested_segments",
+          "source_kind",
+          "default_selected",
+          "status",
+          "reason",
+          "has_free_content",
+          "free_content_excerpt",
+          "conflict_node_id",
+          "conflict_excerpt",
+          "affected_requirement_count",
+          "resulting_depth"
+        ],
+        "title": "TocNormalizeGroup"
+      },
+      "TocNormalizeHistory": {
+        "properties": {
+          "history_id": {
+            "type": "string",
+            "title": "History Id"
+          },
+          "applied_revision": {
+            "type": "integer",
+            "title": "Applied Revision"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "can_undo": {
+            "type": "boolean",
+            "title": "Can Undo"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "history_id",
+          "applied_revision",
+          "created_by",
+          "created_at",
+          "can_undo"
+        ],
+        "title": "TocNormalizeHistory"
+      },
+      "TocNormalizePreviewResponse": {
+        "properties": {
+          "project_revision": {
+            "type": "integer",
+            "title": "Project Revision"
+          },
+          "plan_digest": {
+            "type": "string",
+            "title": "Plan Digest"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/TocNormalizeSummary"
+          },
+          "current_toc": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Current Toc"
+          },
+          "suggested_toc": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Suggested Toc"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/TocNormalizeGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "depth_warnings": {
+            "items": {
+              "$ref": "#/components/schemas/TocNormalizeDepthWarning"
+            },
+            "type": "array",
+            "title": "Depth Warnings"
+          },
+          "latest_undo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TocNormalizeHistory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "project_revision",
+          "plan_digest",
+          "summary",
+          "current_toc",
+          "suggested_toc",
+          "groups",
+          "depth_warnings",
+          "latest_undo"
+        ],
+        "title": "TocNormalizePreviewResponse"
+      },
+      "TocNormalizeSummary": {
+        "properties": {
+          "split_section_count": {
+            "type": "integer",
+            "title": "Split Section Count"
+          },
+          "reused_parent_count": {
+            "type": "integer",
+            "title": "Reused Parent Count"
+          },
+          "affected_requirement_count": {
+            "type": "integer",
+            "title": "Affected Requirement Count"
+          },
+          "needs_confirmation_count": {
+            "type": "integer",
+            "title": "Needs Confirmation Count"
+          },
+          "max_depth": {
+            "type": "integer",
+            "title": "Max Depth"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "split_section_count",
+          "reused_parent_count",
+          "affected_requirement_count",
+          "needs_confirmation_count",
+          "max_depth"
+        ],
+        "title": "TocNormalizeSummary"
+      },
+      "TocNormalizeUndoRequest": {
+        "properties": {
+          "history_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "History Id"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "history_id",
+          "expected_revision"
+        ],
+        "title": "TocNormalizeUndoRequest"
+      },
+      "TocNormalizeUndoResponse": {
+        "properties": {
+          "toc": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Toc"
+          },
+          "draft_revision": {
+            "type": "integer",
+            "title": "Draft Revision"
+          },
+          "undone": {
+            "type": "boolean",
+            "const": true,
+            "title": "Undone"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "toc",
+          "draft_revision",
+          "undone"
+        ],
+        "title": "TocNormalizeUndoResponse"
       },
       "TocReorderRequest": {
         "properties": {

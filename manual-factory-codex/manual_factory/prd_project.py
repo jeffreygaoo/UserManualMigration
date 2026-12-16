@@ -22,6 +22,7 @@ from .prd_richtext import (
     remap_asset_ids,
     unresolved_markers,
 )
+from .prd_toc_normalize import PrdTocNormalization
 from .prd_word import PRD_BUILTIN_TEMPLATE_ID, load_prd_builtin_template
 from .storage import canonical, digest
 
@@ -37,7 +38,7 @@ PRESET_TOC_SECTIONS = (
 BODY_SECTIONS = ('preconditions', 'description', 'constraints')
 
 
-class PrdProjectService:
+class PrdProjectService(PrdTocNormalization):
     """Service layer for P2 & P3."""
 
     def __init__(self, service):
