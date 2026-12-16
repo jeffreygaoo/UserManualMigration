@@ -1084,6 +1084,59 @@ class PrdProjectService(PrdTocNormalization):
             ]
         return {'toc': toc, 'draft_revision': rev}
 
+    def unwrap_toc_node(self, actor, project_id: str, node_id: str) -> dict[str, Any]:
+        with self.db.transaction() as con:
+            self.lib.require_project_edit(con, actor, project_id)
+            rows = con.execute(
+                'SELECT * FROM prd_project_toc WHERE project_id=? ORDER BY position, id',
+                (project_id,),
+            ).fetchall()
+            node = next((row for row in rows if row['id'] == node_id), None)
+            if node is None:
+                raise FactoryError('NOT_FOUND', '目录节点不存在')
+            if node['node_kind'] != 'section':
+                raise FactoryError('INPUT_INVALID', '需求条目不支持移除本层上提')
+            if (node['preset_key'] or '').strip():
+                raise FactoryError('INPUT_INVALID', '预设顶层章节不可移除本层')
+
+            parent_id = node['parent_id']
+            parent_siblings = [row['id'] for row in rows if row['parent_id'] == parent_id]
+            idx = parent_siblings.index(node_id)
+            direct_children = [row['id'] for row in rows if row['parent_id'] == node_id]
+            new_siblings = parent_siblings[:idx] + direct_children + parent_siblings[idx + 1:]
+            ts = now()
+            if parent_id is not None and direct_children:
+                con.execute(
+                    """WITH RECURSIVE descendants(id) AS (
+                           SELECT id FROM prd_project_toc WHERE project_id=? AND parent_id=?
+                           UNION SELECT t.id FROM prd_project_toc t
+                           JOIN descendants d ON t.parent_id=d.id WHERE t.project_id=?
+                       ), ancestors(id) AS (
+                           SELECT ? UNION SELECT t.parent_id FROM prd_project_toc t
+                           JOIN ancestors a ON t.id=a.id WHERE t.project_id=?
+                       )
+                       UPDATE prd_project_toc SET enabled=1, updated_at=?
+                       WHERE project_id=? AND enabled=0 AND id IN (SELECT id FROM ancestors)
+                         AND EXISTS (
+                             SELECT 1 FROM prd_project_toc t JOIN descendants d ON t.id=d.id
+                             WHERE t.enabled=1
+                         )""",
+                    (project_id, node_id, project_id, parent_id, project_id, ts, project_id),
+                )
+            con.executemany(
+                'UPDATE prd_project_toc SET parent_id=?, position=?, updated_at=? WHERE project_id=? AND id=?',
+                ((parent_id, position, ts, project_id, sibling_id)
+                 for position, sibling_id in enumerate(new_siblings)),
+            )
+            con.execute('DELETE FROM prd_project_toc WHERE id=? AND project_id=?', (node_id, project_id))
+            rev = self._bump_revision(con, project_id, actor.id)
+            audit(con, actor.id, project_id, 'prd.toc.unwrap', node_id)
+            toc = [
+                self._public_toc(row)
+                for row in con.execute('SELECT * FROM prd_project_toc WHERE project_id=? ORDER BY position, id', (project_id,))
+            ]
+        return {'unwrapped_id': node_id, 'promoted_count': len(direct_children), 'toc': toc, 'draft_revision': rev}
+
     def update_toc_node(self, actor, project_id: str, node_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self.db.transaction() as con:
             self.lib.require_project_edit(con, actor, project_id)
@@ -1159,10 +1212,21 @@ class PrdProjectService(PrdTocNormalization):
             row = con.execute('SELECT * FROM prd_project_toc WHERE id=? AND project_id=?', (node_id, project_id)).fetchone()
             if not row:
                 raise FactoryError('NOT_FOUND', '目录节点不存在')
-            item_id = row['item_id']
-            con.execute('DELETE FROM prd_project_toc WHERE id=?', (node_id,))
-            if item_id:
-                con.execute('DELETE FROM prd_project_items WHERE id=?', (item_id,))
+            item_ids = con.execute(
+                """WITH RECURSIVE descendants(id, item_id) AS (
+                       SELECT id, item_id FROM prd_project_toc WHERE project_id=? AND id=?
+                       UNION SELECT t.id, t.item_id FROM prd_project_toc t
+                       JOIN descendants d ON t.parent_id=d.id WHERE t.project_id=?
+                   )
+                   SELECT DISTINCT item_id FROM descendants WHERE item_id IS NOT NULL AND item_id<>''""",
+                (project_id, node_id, project_id),
+            ).fetchall()
+            con.execute('DELETE FROM prd_project_toc WHERE id=? AND project_id=?', (node_id, project_id))
+            con.executemany(
+                """DELETE FROM prd_project_items WHERE project_id=? AND id=?
+                   AND NOT EXISTS (SELECT 1 FROM prd_project_toc WHERE item_id=prd_project_items.id)""",
+                ((project_id, item['item_id']) for item in item_ids),
+            )
             rev = self._bump_revision(con, project_id, actor.id)
             audit(con, actor.id, project_id, 'prd.toc.delete', node_id)
         return {'deleted': True, 'id': node_id, 'draft_revision': rev}
