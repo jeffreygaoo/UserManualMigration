@@ -107,17 +107,22 @@ class PrdWorker:
                         desc = remap_asset_ids(cand['description'], mapping) if mapping else cand['description']
                         cons = remap_asset_ids(cand['constraints'], mapping) if mapping else cand['constraints']
                         con.execute(
-                            'INSERT INTO prd_import_candidates VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                            """INSERT INTO prd_import_candidates (id, batch_id, position, title, module_name,
+                    submodule_name, source_path, source_locator, mapping_mode, implementation_status,
+                    target_req_id, preconditions_json, description_json, constraints_json, pending_items_json,
+                    diagnostics_json, status, published_req_id, published_version_id, updated_at, submodule_path_json)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                             (
                                 identifier('pcnd'), batch['id'], pos,
-                                cand['title'][:200], cand['module_name'][:120], cand['submodule_name'][:120],
-                                cand['source_path'][:500], _encode(cand.get('source_locator') or {}),
+                                cand['title'][:200], cand['module_name'][:120], cand['submodule_name'],
+                                cand['source_path'], _encode(cand.get('source_locator') or {}),
                                 cand.get('mapping_mode') or 'three_section',
                                 cand.get('implementation_status') or 'implemented',
                                 None, _encode(pre), _encode(desc), _encode(cons),
                                 _encode(cand.get('pending_items') or []),
                                 _encode(cand.get('diagnostics') or []),
                                 'pending', None, None, ts,
+                                _encode(cand['submodule_path']),
                             ),
                         )
                     diags = payload.get('diagnostics') or []

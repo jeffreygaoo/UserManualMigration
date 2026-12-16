@@ -123,6 +123,7 @@ class PrdV127Tests(PrdWorkflowFixture):
         self.assertEqual(cross['similar_matches'], [{
             'id': original['id'], 'req_code': original['req_code'], 'title': '删除',
             'module_name': '开发环境', 'submodule_name': '', 'latest_version_no': 1,
+            'submodule_path': None, 'submodule_path_needs_review': False,
         }])
         created = self.publish(route, cross)['published'][0]
         self.assertNotEqual(created['requirement_id'], original['id'])

@@ -140,7 +140,7 @@ def identifier(prefix):
     return prefix + "_" + uuid.uuid4().hex
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 class Database:
@@ -168,6 +168,10 @@ class Database:
                 backup_path = storage / f'before-prd-workflow-schema-{uuid.uuid4().hex}.sqlite3'
                 with closing(sqlite3.connect(backup_path)) as backup:
                     connection.backup(backup)
+            if version is not None and version < 8:
+                backup_path = storage / f'before-prd-chapter-hierarchy-schema-{uuid.uuid4().hex}.sqlite3'
+                with closing(sqlite3.connect(backup_path)) as backup:
+                    connection.backup(backup)
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
             # Prune expired save idempotency receipts so the table stays bounded.
@@ -177,7 +181,7 @@ class Database:
             from .material_schema import migrate
             migrate(connection)
             from .prd_schema import migrate as migrate_prd
-            from .prd_schema import migrate_ai as migrate_prd_ai, migrate_v12, migrate_v6, migrate_v7
+            from .prd_schema import migrate_ai as migrate_prd_ai, migrate_v12, migrate_v6, migrate_v7, migrate_v8
             migrate_prd(connection, storage)
             migrate_prd_ai(connection, self.path, backup_existing=version is not None)
             migrate_v12(connection, self.path, backup_existing=version is not None)
@@ -197,6 +201,7 @@ class Database:
                     if col not in push_cols:
                         connection.execute(f'ALTER TABLE git_push_jobs ADD COLUMN {col} {ddl}')
                 migrate_v7(connection)
+                migrate_v8(connection)
                 connection.commit()
             except Exception:
                 connection.rollback()

@@ -59,7 +59,61 @@ def _publication_issues(title: str, description: Any) -> list[dict[str, str]]:
     return issues
 
 
-def _requirement_path(item) -> tuple[str, str, str]:
+def normalize_submodule_path(raw_path: Any) -> list[str] | None:
+    if raw_path is None:
+        return None
+    if not isinstance(raw_path, list):
+        raise FactoryError('INPUT_INVALID', '子模块路径必须为数组')
+    segments = []
+    for segment in raw_path:
+        if not isinstance(segment, str) or re.search(r'[\x00-\x1f]', segment):
+            raise FactoryError('INPUT_INVALID', '子模块路径段不能包含控制字符')
+        cleaned = segment.strip()
+        if not cleaned or len(cleaned) > 120:
+            raise FactoryError('INPUT_INVALID', '子模块路径段必须为 1 至 120 个字符')
+        segments.append(cleaned)
+    return segments
+
+
+def _import_publication_issues(title, description, submodule_path):
+    issues = _publication_issues(title, description)
+    try:
+        normalize_submodule_path(submodule_path)
+    except FactoryError as exc:
+        issues.append({'section': 'submodule_path', 'code': 'PRD_SUBMODULE_PATH_INVALID', 'message': str(exc)})
+    return issues
+
+
+def read_submodule_path(row) -> list[str] | None:
+    return json.loads(row['submodule_path_json']) if row['submodule_path_json'] is not None else None
+
+
+def _submodule_fields(payload, row=None):
+    old_name = row['submodule_name'] if row is not None else ''
+    old_json = row['submodule_path_json'] if row is not None else None
+    if 'submodule_path' in payload:
+        path = normalize_submodule_path(payload['submodule_path'])
+        if path is not None:
+            return ' / '.join(path), _encode(path)
+        old_json = None
+    name = payload.get('submodule_name', old_name)
+    if name != old_name:
+        name = _clean_text(name, '子模块名称', 120)
+    return name, old_json
+
+
+def _public_submodule(row):
+    path = read_submodule_path(row)
+    return {
+        'submodule_path': path,
+        'submodule_path_needs_review': path is not None and row['submodule_name'] != ' / '.join(path),
+    }
+
+
+def _requirement_path(item):
+    path = item['submodule_path'] if 'submodule_path' in item.keys() else read_submodule_path(item)
+    if path is not None:
+        return item['module_name'], tuple(path), item['title']
     return item['module_name'].strip().lower(), item['submodule_name'].strip().lower(), item['title'].strip().lower()
 
 
@@ -470,6 +524,7 @@ class PrdLibrary:
             'title': d['title'],
             'module_name': d['module_name'],
             'submodule_name': d['submodule_name'],
+            **_public_submodule(d),
             'preconditions': d['preconditions_json'],
             'description': d['description_json'],
             'constraints': d['constraints_json'],
@@ -544,7 +599,7 @@ class PrdLibrary:
             rows = con.execute(sql, params).fetchall()
             versions_by_req = {}
             for version in con.execute(
-                f"""SELECT pv.requirement_id, pv.id, pv.version_no, pv.published_at
+                f"""SELECT pv.requirement_id, pv.id, pv.version_no, pv.published_at, pv.submodule_path_json
                     FROM prd_requirement_versions pv
                     JOIN prd_requirements r ON r.id=pv.requirement_id
                     JOIN prd_product_lines pl ON pl.id=r.product_line_id
@@ -553,10 +608,14 @@ class PrdLibrary:
                 params,
             ):
                 summary = dict(version)
+                summary['submodule_path'] = read_submodule_path(summary)
+                del summary['submodule_path_json']
                 versions_by_req.setdefault(summary.pop('requirement_id'), []).append(summary)
             out = []
             for row in rows:
                 d = dict(row)
+                d.update(_public_submodule(d))
+                del d['submodule_path_json']
                 d['published_versions'] = versions_by_req.get(d['id'], [])
                 d['pending_items'] = json.loads(d.pop('latest_pending_json') or '[]')
                 d['dependencies'] = json.loads(d.pop('dependencies_json') or '[]')
@@ -582,7 +641,9 @@ class PrdLibrary:
             ver_sql += " AND status='published'"
         ver_sql += ' ORDER BY version_no DESC'
         versions = [self._public_version(v) for v in con.execute(ver_sql, (req_id,)).fetchall()]
-        return {**dict(row), 'versions': versions}
+        result = {**dict(row), **_public_submodule(row), 'versions': versions}
+        del result['submodule_path_json']
+        return result
 
     def create_requirement(
         self,
@@ -591,6 +652,7 @@ class PrdLibrary:
         product_line_id: str,
         module_name: str,
         submodule_name: str = '',
+        submodule_path: list[str] | None = None,
         title: str,
         preconditions: Any = None,
         description: Any = None,
@@ -605,7 +667,9 @@ class PrdLibrary:
         try:
             clean_title = _clean_text(title, '子功能名称', 200, required=not publish)
             clean_mod = _clean_text(module_name, '模块名称', 120, required=True)
-            clean_sub = _clean_text(submodule_name, '子模块名称', 120)
+            clean_sub, path_json = _submodule_fields({
+                'submodule_name': submodule_name, 'submodule_path': submodule_path,
+            })
             if implementation_status not in VALID_IMPL_STATUS:
                 raise FactoryError('INPUT_INVALID', '无效的实现状态')
             pre_doc = normalize_doc(preconditions)
@@ -631,16 +695,25 @@ class PrdLibrary:
             ts = now()
             edit_status = 'published' if publish else 'draft'
             con.execute(
-                'INSERT INTO prd_requirements VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                """INSERT INTO prd_requirements (id, req_code, product_line_id, module_name, submodule_name,
+                    catalog_node_id, title, edit_status, implementation_status, latest_version_id,
+                    latest_version_no, created_by, created_at, updated_at, submodule_path_json)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     req_id, req_code, product_line_id, clean_mod, clean_sub, None,
                     clean_title, edit_status, implementation_status,
                     ver_id if publish else None, 1 if publish else 0,
                     actor.id, ts, ts,
+                    path_json,
                 ),
             )
             con.execute(
-                'INSERT INTO prd_requirement_versions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                """INSERT INTO prd_requirement_versions (id, requirement_id, version_no, status, title,
+                    module_name, submodule_name, preconditions_json, description_json, constraints_json,
+                    applicable_versions_json, dependencies_json, pending_items_json, implementation_status, source_batch_id,
+                    source_filename, source_path, source_locator, published_by, published_at,
+                    created_by, created_at, updated_at, submodule_path_json)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     ver_id, req_id, 1, 'published' if publish else 'draft',
                     clean_title, clean_mod, clean_sub,
@@ -650,6 +723,7 @@ class PrdLibrary:
                     None, '', '', '{}',
                     actor.id if publish else None, ts if publish else None,
                     actor.id, ts, ts,
+                    path_json,
                 ),
             )
             asset_ids = set(extract_asset_ids(pre_doc) + extract_asset_ids(desc_doc) + extract_asset_ids(cons_doc))
@@ -684,7 +758,12 @@ class PrdLibrary:
         ver_id = identifier('rqv')
         ts = now()
         con.execute(
-            'INSERT INTO prd_requirement_versions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            """INSERT INTO prd_requirement_versions (id, requirement_id, version_no, status, title,
+                    module_name, submodule_name, preconditions_json, description_json, constraints_json,
+                    applicable_versions_json, dependencies_json, pending_items_json, implementation_status, source_batch_id,
+                    source_filename, source_path, source_locator, published_by, published_at,
+                    created_by, created_at, updated_at, submodule_path_json)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 ver_id, req_id, next_no, 'draft',
                 latest['title'] if latest else req['title'],
@@ -702,6 +781,7 @@ class PrdLibrary:
                 latest['source_path'] if latest else '',
                 latest['source_locator'] if latest else '{}',
                 None, None, actor.id, ts, ts,
+                (latest or req)['submodule_path_json'],
             ),
         )
         audit(con, actor.id, None, 'prd.requirement.draft', ver_id)
@@ -723,7 +803,7 @@ class PrdLibrary:
             raise FactoryError('PRD_VERSION_IMMUTABLE', '已发布的标准需求版本不可编辑，请新建草稿版本')
         title = _clean_text(payload.get('title', ver['title']), '子功能名称', 200, required=True)
         mod = _clean_text(payload.get('module_name', ver['module_name']), '模块名称', 120, required=True)
-        sub = _clean_text(payload.get('submodule_name', ver['submodule_name']), '子模块名称', 120, required=False)
+        sub, path_json = _submodule_fields(payload, ver)
         impl = payload.get('implementation_status', ver['implementation_status'])
         if impl not in VALID_IMPL_STATUS:
             raise FactoryError('INPUT_INVALID', '无效的实现状态')
@@ -736,18 +816,18 @@ class PrdLibrary:
         ts = now()
         con.execute(
             """UPDATE prd_requirement_versions
-               SET title=?, module_name=?, submodule_name=?, preconditions_json=?, description_json=?,
+               SET title=?, module_name=?, submodule_name=?, submodule_path_json=?, preconditions_json=?, description_json=?,
                    constraints_json=?, applicable_versions_json=?, dependencies_json=?, pending_items_json=?,
                    implementation_status=?, updated_at=?
                WHERE id=?""",
-            (title, mod, sub, pre, desc, cons, app_v, deps, pend, impl, ts, version_id),
+            (title, mod, sub, path_json, pre, desc, cons, app_v, deps, pend, impl, ts, version_id),
         )
         # If requirement is still a draft (never published), sync top-level metadata
         req = con.execute('SELECT edit_status FROM prd_requirements WHERE id=?', (req_id,)).fetchone()
         if req and req['edit_status'] == 'draft':
             con.execute(
-                'UPDATE prd_requirements SET title=?, module_name=?, submodule_name=?, implementation_status=?, updated_at=? WHERE id=?',
-                (title, mod, sub, impl, ts, req_id),
+                'UPDATE prd_requirements SET title=?, module_name=?, submodule_name=?, submodule_path_json=?, implementation_status=?, updated_at=? WHERE id=?',
+                (title, mod, sub, path_json, impl, ts, req_id),
             )
         audit(con, actor.id, None, 'prd.requirement.update_draft', version_id)
         return self._public_version(con.execute('SELECT * FROM prd_requirement_versions WHERE id=?', (version_id,)).fetchone())
@@ -773,10 +853,10 @@ class PrdLibrary:
         )
         con.execute(
             """UPDATE prd_requirements
-               SET title=?, module_name=?, submodule_name=?, edit_status='published',
+               SET title=?, module_name=?, submodule_name=?, submodule_path_json=?, edit_status='published',
                    implementation_status=?, latest_version_id=?, latest_version_no=?, updated_at=?
                WHERE id=?""",
-            (ver['title'], ver['module_name'], ver['submodule_name'], ver['implementation_status'], version_id, ver['version_no'], ts, req_id),
+            (ver['title'], ver['module_name'], ver['submodule_name'], ver['submodule_path_json'], ver['implementation_status'], version_id, ver['version_no'], ts, req_id),
         )
         audit(con, actor.id, None, 'prd.requirement.publish', version_id)
         return self._public_version(con.execute('SELECT * FROM prd_requirement_versions WHERE id=?', (version_id,)).fetchone())
@@ -945,6 +1025,7 @@ class PrdLibrary:
             'title': d['title'],
             'module_name': d['module_name'],
             'submodule_name': d['submodule_name'],
+            **_public_submodule(d),
             'source_path': d['source_path'],
             'source_locator': d['source_locator'],
             'mapping_mode': d['mapping_mode'],
@@ -967,7 +1048,7 @@ class PrdLibrary:
             _, matches = self._import_requirement_matches(con, line_id)
         published = item['status'] == 'published'
         matched, similar, conflict = (None, [], False) if published else matches(item)
-        issues = _publication_issues(item['title'], item['description'])
+        issues = _import_publication_issues(item['title'], item['description'], item['submodule_path'])
         missing = {issue['section'] for issue in issues}
         for section in ('preconditions', 'constraints'):
             if not has_substantive_content(item[section], allow_explicit_none=True):
@@ -1041,7 +1122,7 @@ class PrdLibrary:
         existing_rows = [
             dict(r)
             for r in con.execute(
-                """SELECT id, req_code, title, module_name, submodule_name, latest_version_no, edit_status
+                """SELECT id, req_code, title, module_name, submodule_name, submodule_path_json, latest_version_no, edit_status
                    FROM prd_requirements
                    WHERE product_line_id=? AND edit_status!='archived'
                    ORDER BY module_name, req_code""",
@@ -1049,21 +1130,32 @@ class PrdLibrary:
             ).fetchall()
         ]
 
-        by_path: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+        by_path = {}
         by_title: dict[str, list[dict[str, Any]]] = {}
         for er in existing_rows:
             path = _requirement_path(er)
             by_path.setdefault(path, []).append(er)
-            by_title.setdefault(path[2], []).append(er)
+            by_title.setdefault(er['title'].strip().lower(), []).append(er)
 
         def matches(item):
             path = _requirement_path(item)
-            same_title = by_title.get(path[2], [])
+            same_title = by_title.get(item['title'].strip().lower(), [])
             exact = by_path.get(path, []) if path[0] else []
+            legacy = [row for row in same_title if isinstance(_requirement_path(row)[1], str)]
+            unknown = isinstance(path[1], str)
+            if not exact and not unknown and path[0]:
+                legacy_key = (path[0].lower(), item['submodule_name'].strip().lower(), path[2].lower())
+                exact = [row for row in legacy if _requirement_path(row) == legacy_key]
             matched = exact[0] if len(exact) == 1 else None
-            similar = [{key: value for key, value in row.items() if key != 'edit_status'}
+            similar = [{**{key: value for key, value in row.items() if key not in ('edit_status', 'submodule_path_json')},
+                        **_public_submodule(row)}
                        for row in same_title if row != matched]
-            conflict = matched is not None or (not path[0] and len(same_title) > 1)
+            conflict = bool(exact) or (
+                len(same_title) > 1 and (unknown or not path[0] or len(legacy) > 1)
+            )
+            if matched is not None:
+                matched = {**matched, **_public_submodule(matched)}
+                del matched['submodule_path_json']
             return matched, similar, conflict
 
         return existing_rows, matches
@@ -1163,8 +1255,10 @@ class PrdLibrary:
                 raise FactoryError('PRD_CANDIDATE_PUBLISHED', '该候选条目已发布，请直接编辑标准需求草稿')
             title = _clean_text(payload.get('title', row['title']), '子功能名称', 200)
             mod = _clean_text(payload.get('module_name', row['module_name']), '模块名称', 120)
-            sub = _clean_text(payload.get('submodule_name', row['submodule_name']), '子模块名称', 120, required=False)
-            src_path = _clean_text(payload.get('source_path', row['source_path']), '章节路径', 500, required=False)
+            sub, path_json = _submodule_fields(payload, row)
+            src_path = row['source_path']
+            if 'source_path' in payload and payload['source_path'] != src_path:
+                src_path = _clean_text(payload['source_path'], '章节路径', 500)
             impl = payload.get('implementation_status', row['implementation_status'])
             if impl not in VALID_IMPL_STATUS:
                 raise FactoryError('INPUT_INVALID', '无效的实现状态')
@@ -1183,11 +1277,11 @@ class PrdLibrary:
             pend = _encode(_clean_str_list(payload['pending_items'])) if 'pending_items' in payload else row['pending_items_json']
             con.execute(
                 """UPDATE prd_import_candidates
-                   SET title=?, module_name=?, submodule_name=?, source_path=?, implementation_status=?,
+                   SET title=?, module_name=?, submodule_name=?, submodule_path_json=?, source_path=?, implementation_status=?,
                        target_req_id=?, preconditions_json=?, description_json=?, constraints_json=?,
                        pending_items_json=?, status=?, updated_at=?
                    WHERE id=?""",
-                (title, mod, sub, src_path, impl, target_req_id, pre, desc, cons, pend, status, now(), cand_id),
+                (title, mod, sub, path_json, src_path, impl, target_req_id, pre, desc, cons, pend, status, now(), cand_id),
             )
             audit(con, actor.id, None, 'prd.import.candidate.update', cand_id)
             return self._public_candidate(con, con.execute('SELECT * FROM prd_import_candidates WHERE id=?', (cand_id,)).fetchone())
@@ -1215,12 +1309,17 @@ class PrdLibrary:
                 (first, ts, cand_id),
             )
             con.execute(
-                """INSERT INTO prd_import_candidates VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                """INSERT INTO prd_import_candidates (id, batch_id, position, title, module_name,
+                    submodule_name, source_path, source_locator, mapping_mode, implementation_status,
+                    target_req_id, preconditions_json, description_json, constraints_json, pending_items_json,
+                    diagnostics_json, status, published_req_id, published_version_id, updated_at, submodule_path_json)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     new_id, batch_id, max_pos + 1, clean_new, row['module_name'], row['submodule_name'],
                     row['source_path'], row['source_locator'], 'manual_split', row['implementation_status'],
                     None, row['preconditions_json'], new_desc, row['constraints_json'],
                     row['pending_items_json'], row['diagnostics_json'], 'pending', None, None, ts,
+                    row['submodule_path_json'],
                 ),
             )
             audit(con, actor.id, None, 'prd.import.candidate.split', new_id)
@@ -1269,7 +1368,7 @@ class PrdLibrary:
     ):
         _, matches = self._import_requirement_matches(con, batch['product_line_id'])
         selection, blocked, conflicts, changed = [], [], [], []
-        new_paths: dict[tuple[str, str, str], str] = {}
+        new_paths = {}
         for cid in dict.fromkeys(candidate_ids):
             cand = con.execute(
                 'SELECT * FROM prd_import_candidates WHERE id=? AND batch_id=?', (cid, batch['id']),
@@ -1283,7 +1382,7 @@ class PrdLibrary:
             description = json.loads(cand['description_json'])
             blocked.extend(
                 {'candidate_id': cid, **issue}
-                for issue in _publication_issues(cand['title'], description)
+                for issue in _import_publication_issues(cand['title'], description, read_submodule_path(cand))
             )
             target_id = cand['target_req_id']
             req = None
@@ -1384,11 +1483,15 @@ class PrdLibrary:
                     req_id = identifier('req')
                     req_code = self._next_req_code(con, line['code_prefix'])
                     con.execute(
-                        'INSERT INTO prd_requirements VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                        """INSERT INTO prd_requirements (id, req_code, product_line_id, module_name, submodule_name,
+                    catalog_node_id, title, edit_status, implementation_status, latest_version_id,
+                    latest_version_no, created_by, created_at, updated_at, submodule_path_json)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (
                             req_id, req_code, batch['product_line_id'], cand['module_name'], cand['submodule_name'], None,
                             cand['title'], 'published' if publish_immediately else 'draft', cand['implementation_status'],
                             None, 0, actor.id, ts, ts,
+                            cand['submodule_path_json'],
                         ),
                     )
 
@@ -1410,13 +1513,13 @@ class PrdLibrary:
                     ver_no = existing_draft['version_no']
                     con.execute(
                         """UPDATE prd_requirement_versions
-                           SET title=?, module_name=?, submodule_name=?, preconditions_json=?, description_json=?,
+                           SET title=?, module_name=?, submodule_name=?, submodule_path_json=?, preconditions_json=?, description_json=?,
                                constraints_json=?, pending_items_json=?, implementation_status=?,
                                source_batch_id=?, source_filename=?, source_path=?, source_locator=?,
                                status=?, published_by=?, published_at=?, updated_at=?
                            WHERE id=?""",
                         (
-                            cand['title'], cand['module_name'], cand['submodule_name'],
+                            cand['title'], cand['module_name'], cand['submodule_name'], cand['submodule_path_json'],
                             _encode(pre_doc), _encode(desc_doc), _encode(cons_doc),
                             cand['pending_items_json'], cand['implementation_status'],
                             batch_id, batch['filename'], cand['source_path'], cand['source_locator'],
@@ -1432,7 +1535,12 @@ class PrdLibrary:
                     ).fetchone()[0]
                     ver_id = identifier('rqv')
                     con.execute(
-                        'INSERT INTO prd_requirement_versions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                        """INSERT INTO prd_requirement_versions (id, requirement_id, version_no, status, title,
+                    module_name, submodule_name, preconditions_json, description_json, constraints_json,
+                    applicable_versions_json, dependencies_json, pending_items_json, implementation_status, source_batch_id,
+                    source_filename, source_path, source_locator, published_by, published_at,
+                    created_by, created_at, updated_at, submodule_path_json)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (
                             ver_id, req_id, ver_no, 'published' if publish_immediately else 'draft',
                             cand['title'], cand['module_name'], cand['submodule_name'],
@@ -1441,16 +1549,17 @@ class PrdLibrary:
                             batch_id, batch['filename'], cand['source_path'], cand['source_locator'],
                             actor.id if publish_immediately else None, ts if publish_immediately else None,
                             actor.id, ts, ts,
+                            cand['submodule_path_json'],
                         ),
                     )
 
                 if publish_immediately:
                     con.execute(
                         """UPDATE prd_requirements
-                           SET title=?, module_name=?, submodule_name=?, edit_status='published',
+                           SET title=?, module_name=?, submodule_name=?, submodule_path_json=?, edit_status='published',
                                implementation_status=?, latest_version_id=?, latest_version_no=?, updated_at=?
                            WHERE id=?""",
-                        (cand['title'], cand['module_name'], cand['submodule_name'], cand['implementation_status'], ver_id, ver_no, ts, req_id),
+                        (cand['title'], cand['module_name'], cand['submodule_name'], cand['submodule_path_json'], cand['implementation_status'], ver_id, ver_no, ts, req_id),
                     )
                 con.execute(
                     "UPDATE prd_import_candidates SET status='published', published_req_id=?, published_version_id=?, updated_at=? WHERE id=?",

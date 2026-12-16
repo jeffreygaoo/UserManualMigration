@@ -286,7 +286,7 @@ class PrdWorkflowSchemaTests(unittest.TestCase):
                         "SELECT name FROM sqlite_master WHERE name='prd_import_publish_receipts'",
                     ).fetchone())
                 with database.read() as upgraded:
-                    self.assertEqual(upgraded.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 7)
+                    self.assertEqual(upgraded.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 8)
                     self.assertEqual(upgraded.execute('SELECT id FROM sources').fetchone()[0], 'src_keep')
                     self.assertEqual(upgraded.execute('SELECT count(*) FROM prd_import_publish_receipts').fetchone()[0], 0)
                     self.assertIsNotNone(upgraded.execute(

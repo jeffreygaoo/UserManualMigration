@@ -7,7 +7,7 @@ from . import ai_provider
 from .database import audit, identifier, now
 from .errors import FactoryError
 from .prd_ai_markdown import markdown_to_tiptap_doc, protect_blocks
-from .prd_library import PrdLibrary
+from .prd_library import PrdLibrary, _submodule_fields
 from .prd_richtext import extract_asset_ids, extract_plain_text, normalize_doc, unresolved_markers
 from .service import check_secret
 from .storage import canonical, digest
@@ -24,16 +24,21 @@ def _invalid():
     return FactoryError('AI_OUTPUT_INVALID', '模型输出或拆分区间不符合要求')
 
 
-def _validate_segments(segments, block_count, *, defaults=None):
+def _validate_segments(segments, block_count, *, defaults=None, current_submodule_name=''):
     if not isinstance(segments, list) or not 2 <= len(segments) <= 20:
         raise _invalid()
     limits = {'title': 200, 'module_name': 120, 'submodule_name': 120}
     if defaults is not None:
         limits['reason'] = 500
+    allowed = limits.keys() | {'start_block', 'end_block'}
+    if defaults is None:
+        allowed.add('submodule_path')
+    else:
+        current_submodule_name = defaults.get('submodule_name', '')
     normalized = []
     next_block = 0
     for segment in segments:
-        if not isinstance(segment, dict) or segment.keys() - (limits.keys() | {'start_block', 'end_block'}):
+        if not isinstance(segment, dict) or segment.keys() - allowed:
             raise _invalid()
         start, end = segment.get('start_block'), segment.get('end_block')
         if type(start) is not int or type(end) is not int or start != next_block or not start <= end < block_count:
@@ -41,10 +46,16 @@ def _validate_segments(segments, block_count, *, defaults=None):
         result = {'start_block': start, 'end_block': end}
         for field, limit in limits.items():
             value = segment.get(field, '')
-            if not isinstance(value, str) or len(value) > limit or (field == 'title' and not value.strip()):
+            if not isinstance(value, str) or (field == 'title' and not value.strip()):
+                raise _invalid()
+            if len(value) > limit and not (
+                field == 'submodule_name' and (value == current_submodule_name or 'submodule_path' in segment)
+            ):
                 raise _invalid()
             if field in segment or defaults is not None:
                 result[field] = value.strip() if field in segment else defaults.get(field, '')
+        if 'submodule_path' in segment:
+            result['submodule_path'] = segment['submodule_path']
         normalized.append(result)
         next_block = end + 1
     if next_block != block_count:
@@ -229,7 +240,7 @@ class PrdAi:
             if (generation['status'] != 'previewed' or blocks_sha256 != saved_hash
                     or blocks_sha256 != digest(canonical(blocks))):
                 raise FactoryError('PRD_AI_SPLIT_STALE', '预览已失效，请重新预览拆分')
-            segments = _validate_segments(segments, len(blocks))
+            segments = _validate_segments(segments, len(blocks), current_submodule_name=row['submodule_name'])
             connection = con.execute('SELECT key_ref FROM ai_connections WHERE id=?',
                                      (generation['connection_id'],)).fetchone()
             selection = self.shared.keys.read(connection['key_ref']) if connection else None
@@ -242,16 +253,18 @@ class PrdAi:
             siblings[start:start + 1] = ids
 
             for candidate_id, segment in zip(ids, segments):
+                submodule_name, path_json = _submodule_fields(segment, row)
                 fields = dict(
                     title=segment['title'], module_name=segment.get('module_name', row['module_name']),
-                    submodule_name=segment.get('submodule_name', row['submodule_name']),
+                    submodule_name=submodule_name, submodule_path_json=path_json,
                     description_json=canonical({'type': 'doc', 'content': blocks[
                         segment['start_block']:segment['end_block'] + 1]}).decode(),
                     mapping_mode='ai_split', updated_at=stamp,
                 )
                 if candidate_id == cand_id:
                     con.execute('''UPDATE prd_import_candidates SET title=:title, module_name=:module_name,
-                                   submodule_name=:submodule_name, description_json=:description_json,
+                                   submodule_name=:submodule_name, submodule_path_json=:submodule_path_json,
+                                   description_json=:description_json,
                                    mapping_mode=:mapping_mode, updated_at=:updated_at WHERE id=:id''',
                                 dict(fields, id=cand_id))
                 else:

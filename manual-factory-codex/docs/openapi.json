@@ -30306,9 +30306,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Prd Project Adopt Preview Api V1 Prd Projects  Project Id  Adopt Preview Post"
+                  "$ref": "#/components/schemas/AdoptPreviewResponse"
                 }
               }
             }
@@ -34131,11 +34129,96 @@
               }
             ],
             "title": "Parent Toc Id"
+          },
+          "section_choices": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Choices",
+            "description": "Map each choice_id from section_conflicts to an existing node ID or 'create'."
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "plan_digest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Digest"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "AdoptCommitRequest"
+      },
+      "AdoptDepthWarning": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "depth": {
+            "type": "integer",
+            "title": "Depth"
+          },
+          "path": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Path"
+          },
+          "excess_levels": {
+            "type": "integer",
+            "title": "Excess Levels"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_id",
+          "depth",
+          "path",
+          "excess_levels"
+        ],
+        "title": "AdoptDepthWarning"
       },
       "AdoptPreviewRequest": {
         "properties": {
@@ -34160,11 +34243,195 @@
               }
             ],
             "title": "Version Overrides"
+          },
+          "confirmed_dependency_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Confirmed Dependency Ids"
+          },
+          "parent_toc_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Toc Id"
+          },
+          "section_choices": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Choices",
+            "description": "Map each choice_id from section_conflicts to an existing node ID or 'create'."
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "AdoptPreviewRequest"
+      },
+      "AdoptPreviewResponse": {
+        "properties": {
+          "to_adopt": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "To Adopt"
+          },
+          "duplicates": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Duplicates"
+          },
+          "suggested_dependencies": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Suggested Dependencies"
+          },
+          "pending_summary": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Pending Summary"
+          },
+          "project_revision": {
+            "type": "integer",
+            "title": "Project Revision"
+          },
+          "plan_digest": {
+            "type": "string",
+            "title": "Plan Digest"
+          },
+          "planned_nodes": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedAdoptNode"
+            },
+            "type": "array",
+            "title": "Planned Nodes"
+          },
+          "depth_warnings": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptDepthWarning"
+            },
+            "type": "array",
+            "title": "Depth Warnings"
+          },
+          "scope_expansions": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptScopeExpansion"
+            },
+            "type": "array",
+            "title": "Scope Expansions"
+          },
+          "max_depth": {
+            "type": "integer",
+            "title": "Max Depth"
+          },
+          "section_conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptSectionConflict"
+            },
+            "type": "array",
+            "title": "Section Conflicts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "to_adopt",
+          "duplicates",
+          "suggested_dependencies",
+          "pending_summary",
+          "project_revision",
+          "plan_digest",
+          "planned_nodes",
+          "depth_warnings",
+          "scope_expansions",
+          "max_depth",
+          "section_conflicts"
+        ],
+        "title": "AdoptPreviewResponse"
+      },
+      "AdoptScopeExpansion": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_id",
+          "title"
+        ],
+        "title": "AdoptScopeExpansion"
+      },
+      "AdoptSectionConflict": {
+        "properties": {
+          "choice_id": {
+            "type": "string",
+            "title": "Choice Id"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Node Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "choice_id",
+          "parent_id",
+          "title",
+          "node_ids"
+        ],
+        "title": "AdoptSectionConflict"
       },
       "AiCompleteRequest": {
         "properties": {
@@ -34545,9 +34812,22 @@
           },
           "submodule_name": {
             "type": "string",
-            "maxLength": 120,
             "title": "Submodule Name",
             "default": ""
+          },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
           },
           "start_block": {
             "type": "integer",
@@ -34599,9 +34879,22 @@
           },
           "submodule_name": {
             "type": "string",
-            "maxLength": 120,
             "title": "Submodule Name",
             "default": ""
+          },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
           },
           "start_block": {
             "type": "integer",
@@ -34994,6 +35287,20 @@
             ],
             "title": "Submodule Name"
           },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
+          },
           "source_path": {
             "anyOf": [
               {
@@ -35297,9 +35604,22 @@
           },
           "submodule_name": {
             "type": "string",
-            "maxLength": 120,
             "title": "Submodule Name",
             "default": ""
+          },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
           },
           "implementation_status": {
             "type": "string",
@@ -36551,6 +36871,25 @@
             "type": "string",
             "title": "Submodule Name"
           },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
+          },
+          "submodule_path_needs_review": {
+            "type": "boolean",
+            "title": "Submodule Path Needs Review",
+            "default": false
+          },
           "source_path": {
             "type": "string",
             "title": "Source Path"
@@ -36843,6 +37182,25 @@
             "type": "string",
             "title": "Submodule Name"
           },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
+          },
+          "submodule_path_needs_review": {
+            "type": "boolean",
+            "title": "Submodule Path Needs Review",
+            "default": false
+          },
           "latest_version_no": {
             "type": "integer",
             "title": "Latest Version No"
@@ -37127,6 +37485,25 @@
           "submodule_name": {
             "type": "string",
             "title": "Submodule Name"
+          },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
+          },
+          "submodule_path_needs_review": {
+            "type": "boolean",
+            "title": "Submodule Path Needs Review",
+            "default": false
           },
           "latest_version_no": {
             "type": "integer",
@@ -37916,6 +38293,80 @@
           "current_password"
         ],
         "title": "OwnPassword"
+      },
+      "PlannedAdoptNode": {
+        "properties": {
+          "temp_id": {
+            "type": "string",
+            "title": "Temp Id"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "node_kind": {
+            "type": "string",
+            "enum": [
+              "section",
+              "requirement"
+            ],
+            "title": "Node Kind"
+          },
+          "depth": {
+            "type": "integer",
+            "title": "Depth"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "create",
+              "reuse"
+            ],
+            "title": "Action"
+          },
+          "requirement_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement Id"
+          },
+          "source_path": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Source Path"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "temp_id",
+          "parent_id",
+          "title",
+          "node_kind",
+          "depth",
+          "action",
+          "requirement_id",
+          "source_path"
+        ],
+        "title": "PlannedAdoptNode"
       },
       "PlatformAsset": {
         "properties": {
@@ -38792,6 +39243,20 @@
             ],
             "title": "Submodule Name"
           },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
+          },
           "implementation_status": {
             "anyOf": [
               {
@@ -39076,6 +39541,20 @@
       },
       "PublishedVersionSummary": {
         "properties": {
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -39495,9 +39974,22 @@
           },
           "submodule_name": {
             "type": "string",
-            "maxLength": 120,
             "title": "Submodule Name",
             "default": ""
+          },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
           },
           "title": {
             "type": "string",
@@ -39618,6 +40110,25 @@
             "type": "string",
             "title": "Submodule Name"
           },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
+          },
+          "submodule_path_needs_review": {
+            "type": "boolean",
+            "title": "Submodule Path Needs Review",
+            "default": false
+          },
           "latest_version_no": {
             "type": "integer",
             "title": "Latest Version No"
@@ -39719,6 +40230,20 @@
               }
             ],
             "title": "Submodule Name"
+          },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
           },
           "preconditions": {
             "title": "Preconditions"
@@ -39824,9 +40349,22 @@
           },
           "submodule_name": {
             "type": "string",
-            "maxLength": 120,
             "title": "Submodule Name",
             "default": ""
+          },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
           },
           "preconditions": {
             "anyOf": [
@@ -39940,6 +40478,25 @@
             "type": "string",
             "title": "Submodule Name"
           },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
+          },
+          "submodule_path_needs_review": {
+            "type": "boolean",
+            "title": "Submodule Path Needs Review",
+            "default": false
+          },
           "title": {
             "type": "string",
             "title": "Title"
@@ -40024,6 +40581,25 @@
           "submodule_name": {
             "type": "string",
             "title": "Submodule Name"
+          },
+          "submodule_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodule Path"
+          },
+          "submodule_path_needs_review": {
+            "type": "boolean",
+            "title": "Submodule Path Needs Review",
+            "default": false
           },
           "preconditions": {
             "additionalProperties": true,

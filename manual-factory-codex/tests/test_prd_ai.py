@@ -114,11 +114,17 @@ class PrdAiTests(unittest.TestCase):
         self.assertEqual(preview['usage']['input_tokens'], 14)
         self.assertEqual(preview['segments'][0]['block_preview'][1]['type'], 'table')
         body = {field: preview[field] for field in ('generation_id', 'blocks_sha256')}
-        edited = [dict(SPLIT[0], title='Edited title', end_block=0), dict(SPLIT[1], start_block=1)]
+        path = ['Input / Output', 'API/SDK', 'L' * 120]
+        edited = [
+            dict(SPLIT[0], title='Edited title', end_block=0, submodule_path=path),
+            dict(SPLIT[1], start_block=1),
+        ]
         applied = self.request('POST', self.split_path + '/apply', dict(body, segments=edited), status=201)
         original, child = applied['candidates']
         self.assertEqual(original['id'], self.candidate)
         self.assertEqual(original['title'], 'Edited title')
+        self.assertEqual(original['submodule_path'], path)
+        self.assertEqual(original['submodule_name'], ' / '.join(path))
         self.assertEqual(original['description']['content'] + child['description']['content'], DESCRIPTION['content'])
         self.assertEqual(child['mapping_mode'], 'ai_split')
         self.assertEqual(child['source_locator'], original['source_locator'])
@@ -308,7 +314,7 @@ class PrdAiMigrationTests(unittest.TestCase):
                 self.assertEqual(set(schema4_tables) - set(old_tables), {'prd_ai_generations'})
                 self.assertEqual({name: schema4_tables[name] for name in old_tables}, old_tables)
             with upgraded.read() as con:
-                self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 7)
+                self.assertEqual(con.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 8)
                 self.assertIsNone(con.execute('PRAGMA foreign_key_check').fetchone())
 
 

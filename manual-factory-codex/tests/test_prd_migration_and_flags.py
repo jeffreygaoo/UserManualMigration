@@ -48,7 +48,7 @@ class PrdMigrationAndFlagTests(unittest.TestCase):
             ai_backup.close()
             self.assertEqual(len(list(storage.glob('before-prd-v12-schema-*.sqlite3'))), 1)
             with db.read() as rcon:
-                self.assertEqual(rcon.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 7)
+                self.assertEqual(rcon.execute('SELECT MAX(version) FROM schema_version').fetchone()[0], 8)
                 self.assertEqual(rcon.execute('SELECT count(*) FROM prd_product_lines').fetchone()[0], 4)
                 legacy = rcon.execute("SELECT name FROM projects WHERE id='prj_00000000000000000000000000000001'").fetchone()
                 self.assertEqual(legacy['name'], 'Legacy Manual')

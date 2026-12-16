@@ -12,7 +12,7 @@ from typing import Any
 
 from .database import audit, decode, identifier, now
 from .errors import FactoryError
-from .prd_library import PrdLibrary, VALID_IMPL_STATUS, _clean_str_list, _clean_text, _encode
+from .prd_library import PrdLibrary, VALID_IMPL_STATUS, _clean_str_list, _clean_text, _encode, _public_submodule, _submodule_fields, read_submodule_path
 from .prd_richtext import (
     empty_doc,
     extract_asset_ids,
@@ -115,12 +115,23 @@ class PrdProjectService:
                 (pid, doc_title, PRD_BUILTIN_TEMPLATE_ID, 1, 1, actor.id, ts),
             )
             for pos, (pkey, title, enabled) in enumerate(PRESET_TOC_SECTIONS):
+                node_id = identifier('ptn')
                 con.execute(
                     'INSERT INTO prd_project_toc VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                    (identifier('ptn'), pid, None, pos, 'section', title, None, _encode(empty_doc()), int(enabled), pkey, ts),
+                    (node_id, pid, None, pos, 'section', title, None, _encode(empty_doc()), int(enabled), pkey, ts),
                 )
+                self._mark_toc_origin(con, pid, node_id, 'preset', ts)
             ws = con.execute('SELECT * FROM prd_projects WHERE project_id=?', (pid,)).fetchone()
         return dict(ws)
+
+    @staticmethod
+    def _mark_toc_origin(con, project_id, node_id, origin, timestamp, source_path=None):
+        con.execute(
+            """INSERT INTO prd_toc_node_meta (node_id, project_id, origin, source_path_json, updated_at)
+               VALUES(?,?,?,?,?)
+               ON CONFLICT(node_id) DO UPDATE SET origin=excluded.origin, updated_at=excluded.updated_at""",
+            (node_id, project_id, origin, _encode(source_path) if source_path is not None else None, timestamp),
+        )
 
     def _bump_revision(self, con, project_id: str, actor_id: str) -> int:
         ts = now()
@@ -150,6 +161,7 @@ class PrdProjectService:
             'title': d['title'],
             'module_name': d['module_name'],
             'submodule_name': d['submodule_name'],
+            **_public_submodule(d),
             'preconditions': d['preconditions_json'],
             'description': d['description_json'],
             'constraints': d['constraints_json'],
@@ -270,77 +282,228 @@ class PrdProjectService:
 
     def preview_adopt(
         self, actor, project_id: str, requirement_ids: list[str], *,
-        version_overrides: dict[str, str] | None = None,
+        version_overrides=None, confirmed_dependency_ids=None, parent_toc_id=None, section_choices=None,
     ) -> dict[str, Any]:
-        with self.db.read() as con:
+        with self.db.read(snapshot=True) as con:
             self.lib.require_project_edit(con, actor, project_id)
-            existing_req_ids = {
-                r['source_requirement_id']
-                for r in con.execute('SELECT source_requirement_id FROM prd_project_items WHERE project_id=? AND source_requirement_id IS NOT NULL', (project_id,)).fetchall()
-            }
-            unique_ids = list(dict.fromkeys(rid for rid in requirement_ids if rid))
-            to_adopt = []
-            duplicates = []
-            suggested_dep_ids: list[str] = []
-            pending_summary = []
+            plan, _ = self._plan_adopt(
+                con, project_id, requirement_ids, confirmed_dependency_ids, parent_toc_id,
+                version_overrides, section_choices, missing_code='NOT_FOUND',
+            )
+            return plan
 
-            for rid in unique_ids:
-                req = con.execute(
-                    'SELECT r.*, pl.name AS product_line_name FROM prd_requirements r JOIN prd_product_lines pl ON pl.id=r.product_line_id WHERE r.id=?',
-                    (rid,),
-                ).fetchone()
-                if not req:
-                    raise FactoryError('NOT_FOUND', f'标准需求不存在: {rid}')
-                ver = self._adoption_version(con, req, version_overrides)
-                if rid in existing_req_ids:
-                    duplicates.append({'requirement_id': rid, 'req_code': req['req_code'], 'title': req['title']})
-                    continue
-                deps = json.loads(ver['dependencies_json'] or '[]')
-                pends = json.loads(ver['pending_items_json'] or '[]')
-                for dep_id in deps:
-                    if dep_id not in unique_ids and dep_id not in existing_req_ids and dep_id not in suggested_dep_ids:
-                        suggested_dep_ids.append(dep_id)
-                if pends:
-                    pending_summary.append({'requirement_id': rid, 'title': ver['title'], 'pending_items': pends})
-                to_adopt.append({
-                    'requirement_id': rid,
-                    'req_code': req['req_code'],
-                    'product_line_id': req['product_line_id'],
-                    'product_line_name': req['product_line_name'],
-                    'module_name': ver['module_name'],
-                    'submodule_name': ver['submodule_name'],
-                    'title': ver['title'],
-                    'version_id': ver['id'],
-                    'version_no': ver['version_no'],
-                    'implementation_status': ver['implementation_status'],
-                    'pending_items': pends,
-                    'dependencies': deps,
-                    'preconditions': json.loads(ver['preconditions_json']),
-                    'description': json.loads(ver['description_json']),
-                    'constraints': json.loads(ver['constraints_json']),
+    @staticmethod
+    def _toc_ancestry(nodes, node_id):
+        chain = []
+        seen = set()
+        while node_id is not None:
+            if node_id in seen or node_id not in nodes:
+                raise FactoryError('INPUT_INVALID', '目录父子关系无效')
+            seen.add(node_id)
+            node = nodes[node_id]
+            chain.append(node)
+            node_id = node['parent_id']
+        return list(reversed(chain))
+
+    @staticmethod
+    def _depth_warning(depth, path):
+        return {'depth': depth, 'path': path, 'excess_levels': depth - 8}
+
+    def _plan_adopt(
+        self, con, project_id, requirement_ids, confirmed_dependency_ids=None, parent_toc_id=None,
+        version_overrides=None, section_choices=None, *, expected_revision=None, missing_code='PRD_NOT_PUBLISHED',
+    ):
+        workspace = con.execute(
+            'SELECT draft_revision FROM prd_projects WHERE project_id=?', (project_id,),
+        ).fetchone()
+        revision = workspace['draft_revision'] if workspace else 1
+        if expected_revision is not None and expected_revision != revision:
+            raise FactoryError('REVISION_CONFLICT', '项目修订已变化，请重新预览', {'project_revision': revision})
+
+        existing_req_ids = {
+            r['source_requirement_id']
+            for r in con.execute('SELECT source_requirement_id FROM prd_project_items WHERE project_id=? AND source_requirement_id IS NOT NULL', (project_id,)).fetchall()
+        }
+        unique_ids = list(dict.fromkeys(rid for rid in [*requirement_ids, *(confirmed_dependency_ids or [])] if rid))
+        to_adopt = []
+        duplicates = []
+        suggested_dep_ids: list[str] = []
+        pending_summary = []
+        selected = {}
+
+        for rid in unique_ids:
+            if rid in existing_req_ids and rid not in (version_overrides or {}):
+                req = con.execute('SELECT req_code, title FROM prd_requirements WHERE id=?', (rid,)).fetchone()
+                duplicates.append({'requirement_id': rid, **dict(req)})
+                continue
+            req = con.execute(
+                'SELECT r.*, pl.name AS product_line_name FROM prd_requirements r JOIN prd_product_lines pl ON pl.id=r.product_line_id WHERE r.id=?',
+                (rid,),
+            ).fetchone()
+            if not req:
+                raise FactoryError(missing_code, f'标准需求不存在: {rid}')
+            ver = self._adoption_version(con, req, version_overrides)
+            if rid in existing_req_ids:
+                duplicates.append({'requirement_id': rid, 'req_code': req['req_code'], 'title': req['title']})
+                continue
+            selected[rid] = (req, ver)
+            deps = json.loads(ver['dependencies_json'] or '[]')
+            pends = json.loads(ver['pending_items_json'] or '[]')
+            for dep_id in deps:
+                if dep_id not in unique_ids and dep_id not in existing_req_ids and dep_id not in suggested_dep_ids:
+                    suggested_dep_ids.append(dep_id)
+            if pends:
+                pending_summary.append({'requirement_id': rid, 'title': ver['title'], 'pending_items': pends})
+            to_adopt.append({
+                'requirement_id': rid,
+                'req_code': req['req_code'],
+                'product_line_id': req['product_line_id'],
+                'product_line_name': req['product_line_name'],
+                'module_name': ver['module_name'],
+                'submodule_name': ver['submodule_name'],
+                **_public_submodule(ver),
+                'title': ver['title'],
+                'version_id': ver['id'],
+                'source_path': ver['source_path'],
+                'version_no': ver['version_no'],
+                'implementation_status': ver['implementation_status'],
+                'pending_items': pends,
+                'dependencies': deps,
+                'preconditions': json.loads(ver['preconditions_json']),
+                'description': json.loads(ver['description_json']),
+                'constraints': json.loads(ver['constraints_json']),
+            })
+
+        suggested_dependencies = []
+        for dep_id in suggested_dep_ids:
+            dreq = con.execute(
+                'SELECT r.*, pl.name AS product_line_name FROM prd_requirements r JOIN prd_product_lines pl ON pl.id=r.product_line_id WHERE r.id=?',
+                (dep_id,),
+            ).fetchone()
+            if dreq and dreq['latest_version_id']:
+                version = self._adoption_version(con, dreq, version_overrides)
+                suggested_dependencies.append({
+                    'requirement_id': dreq['id'],
+                    'req_code': dreq['req_code'],
+                    'product_line_name': dreq['product_line_name'],
+                    'title': version['title'],
+                    'version_no': version['version_no'],
+                    'version_id': version['id'],
+                    'module_name': version['module_name'],
+                    'submodule_name': version['submodule_name'],
+                    **_public_submodule(version),
                 })
 
-            suggested_dependencies = []
-            for dep_id in suggested_dep_ids:
-                dreq = con.execute(
-                    'SELECT r.*, pl.name AS product_line_name FROM prd_requirements r JOIN prd_product_lines pl ON pl.id=r.product_line_id WHERE r.id=?',
-                    (dep_id,),
-                ).fetchone()
-                if dreq and dreq['latest_version_id']:
-                    suggested_dependencies.append({
-                        'requirement_id': dreq['id'],
-                        'req_code': dreq['req_code'],
-                        'product_line_name': dreq['product_line_name'],
-                        'title': dreq['title'],
-                        'version_no': dreq['latest_version_no'],
-                    })
-
-            return {
-                'to_adopt': to_adopt,
-                'duplicates': duplicates,
-                'suggested_dependencies': suggested_dependencies,
-                'pending_summary': pending_summary,
+        nodes = {row['id']: dict(row) for row in con.execute(
+            """SELECT t.*, m.origin FROM prd_project_toc t
+               LEFT JOIN prd_toc_node_meta m ON m.node_id=t.id
+               WHERE t.project_id=? ORDER BY t.position, t.id""", (project_id,),
+        )}
+        if parent_toc_id and parent_toc_id not in nodes:
+            raise FactoryError('NOT_FOUND', '目标目录节点不存在')
+        functional = next((node['id'] for node in nodes.values() if node['preset_key'] == 'functional'), None)
+        restore_functional = workspace is not None and functional is None and bool(selected) and not parent_toc_id
+        if workspace is None or restore_functional:
+            functional = 'preset:functional'
+            nodes[functional] = {
+                'id': functional, 'parent_id': None,
+                'title': next(title for key, title, _ in PRESET_TOC_SECTIONS if key == 'functional'), 'enabled': 1,
             }
+        target_parent = parent_toc_id or functional
+        index = {}
+        for node in nodes.values():
+            if node.get('node_kind') == 'section':
+                index.setdefault((node['parent_id'], node['title']), []).append(node['id'])
+
+        planned_nodes = {}
+        if restore_functional:
+            planned_nodes[functional] = {
+                'temp_id': functional, 'parent_id': None, 'title': nodes[functional]['title'],
+                'node_kind': 'section', 'depth': 1, 'action': 'create',
+                'requirement_id': None, 'source_path': [],
+            }
+        expansions = {}
+        section_conflicts = {}
+        for rid, (req, ver) in selected.items():
+            parent = target_parent
+            path = read_submodule_path(ver)
+            if path is None:
+                path = [ver['submodule_name']] if ver['submodule_name'] else []
+            labels = [req['product_line_name'], ver['module_name'], *path] if not parent_toc_id else []
+            source_path = []
+            for title in filter(None, labels):
+                source_path.append(title)
+                key = (parent, title)
+                matches = index.get(key, [])
+                automatic = [node_id for node_id in matches if nodes[node_id]['origin'] == 'auto']
+                planned_match = next((node_id for node_id in matches if node_id in planned_nodes), None)
+                if planned_match:
+                    chosen = planned_match
+                elif len(matches) == 1 and len(automatic) == 1:
+                    chosen = automatic[0]
+                elif matches:
+                    choice_id = digest(canonical(key))
+                    chosen = (section_choices or {}).get(choice_id)
+                    if chosen != 'create' and chosen not in matches:
+                        section_conflicts[choice_id] = {
+                            'choice_id': choice_id, 'parent_id': parent, 'title': title, 'node_ids': matches,
+                        }
+                        chosen = 'create'
+                else:
+                    chosen = 'create'
+
+                if chosen == 'create':
+                    node_id = f'new:{len(planned_nodes)}'
+                    nodes[node_id] = {
+                        'id': node_id, 'parent_id': parent, 'title': title, 'enabled': 1, 'origin': 'auto',
+                    }
+                    index[key] = [*matches, node_id]
+                    action = 'create'
+                else:
+                    node_id = chosen
+                    action = 'reuse'
+
+                if node_id not in planned_nodes:
+                    planned_nodes[node_id] = {
+                        'temp_id': node_id, 'parent_id': parent, 'title': title, 'node_kind': 'section',
+                        'depth': len(self._toc_ancestry(nodes, node_id)), 'action': action,
+                        'requirement_id': None, 'source_path': list(source_path),
+                    }
+                parent = node_id
+
+            ancestors = self._toc_ancestry(nodes, parent)
+            for ancestor in ancestors:
+                if not ancestor['enabled']:
+                    expansions[ancestor['id']] = {'node_id': ancestor['id'], 'title': ancestor['title']}
+            source = [req['product_line_name'], ver['module_name'], *path, ver['title']]
+            node_id = f'new:{len(planned_nodes)}'
+            nodes[node_id] = {'id': node_id, 'parent_id': parent, 'title': ver['title'], 'enabled': 1}
+            planned_nodes[node_id] = {
+                'temp_id': node_id, 'parent_id': parent, 'title': ver['title'], 'node_kind': 'requirement',
+                'depth': len(ancestors) + 1, 'action': 'create', 'requirement_id': rid, 'source_path': source,
+            }
+
+        visible = [node for node in nodes.values() if node['enabled'] or node['id'] in expansions]
+        enabled_ids = {node['id'] for node in visible}
+        paths = {node['id']: self._toc_ancestry(nodes, node['id']) for node in visible}
+        enabled_paths = {
+            node_id: chain for node_id, chain in paths.items()
+            if all(part['id'] in enabled_ids for part in chain)
+        }
+        max_depth = max(map(len, enabled_paths.values()), default=0)
+        warnings = [
+            {'node_id': node_id, **self._depth_warning(len(chain), [part['title'] for part in chain])}
+            for node_id, chain in enabled_paths.items() if len(chain) > 8
+        ]
+        plan = {
+            'to_adopt': to_adopt, 'duplicates': duplicates,
+            'suggested_dependencies': suggested_dependencies, 'pending_summary': pending_summary,
+            'project_revision': revision, 'planned_nodes': list(planned_nodes.values()),
+            'depth_warnings': warnings, 'scope_expansions': list(expansions.values()),
+            'max_depth': max_depth, 'section_conflicts': list(section_conflicts.values()),
+        }
+        plan['plan_digest'] = digest(canonical(plan))
+        return plan, selected
 
     @staticmethod
     def _next_toc_position(con, project_id, parent_id):
@@ -349,81 +512,84 @@ class PrdProjectService:
             (project_id, parent_id),
         ).fetchone()[0]
 
-    def _adoption_section(self, con, project_id, parent_id, title, timestamp):
-        row = con.execute(
-            "SELECT id FROM prd_project_toc WHERE project_id=? AND parent_id IS ? AND node_kind='section' AND title=? ORDER BY position LIMIT 1",
-            (project_id, parent_id, title),
-        ).fetchone()
-        if row:
-            return row['id']
-        node_id = identifier('ptn')
-        con.execute(
-            'INSERT INTO prd_project_toc VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-            (node_id, project_id, parent_id, self._next_toc_position(con, project_id, parent_id),
-             'section', title, None, _encode(empty_doc()), 1, '', timestamp),
-        )
-        return node_id
-
     def commit_adopt(
-        self,
-        actor,
-        project_id: str,
-        requirement_ids: list[str],
-        *,
-        confirmed_dependency_ids: list[str] | None = None,
-        parent_toc_id: str | None = None,
-        version_overrides: dict[str, str] | None = None,
+        self, actor, project_id: str, requirement_ids: list[str], *,
+        confirmed_dependency_ids=None, parent_toc_id=None, version_overrides=None,
+        expected_revision=None, request_id=None, plan_digest=None, section_choices=None,
     ) -> dict[str, Any]:
         with self.db.transaction() as con:
             project = self.lib.require_project_edit(con, actor, project_id)
-            return self._adopt(
+            request_digest = digest(canonical([
+                requirement_ids, confirmed_dependency_ids, parent_toc_id, version_overrides,
+                expected_revision, plan_digest, section_choices,
+            ]))
+            receipt_key = (project_id, actor.id, request_id)
+            if request_id is not None:
+                receipt = con.execute(
+                    """SELECT request_digest, response_json FROM prd_adopt_receipts
+                       WHERE project_id=? AND actor_id=? AND request_id=?""", receipt_key,
+                ).fetchone()
+                if receipt:
+                    if receipt['request_digest'] != request_digest:
+                        raise FactoryError('REVISION_CONFLICT', '请求 ID 已用于另一组选配参数')
+                    return json.loads(receipt['response_json'])
+            result = self._adopt(
                 con, actor, project, requirement_ids, confirmed_dependency_ids, parent_toc_id,
-                version_overrides=version_overrides,
+                version_overrides=version_overrides, expected_revision=expected_revision,
+                plan_digest=plan_digest, section_choices=section_choices,
             )
+            if request_id is not None:
+                con.execute(
+                    """INSERT INTO prd_adopt_receipts
+                       (project_id, actor_id, request_id, request_digest, response_json) VALUES(?,?,?,?,?)""",
+                    (*receipt_key, request_digest, _encode(result)),
+                )
+            return result
 
     def _adopt(
         self, con, actor, project, requirement_ids, confirmed_dependency_ids=None, parent_toc_id=None, *,
-        version_overrides: dict[str, str] | None = None,
+        version_overrides=None, expected_revision=None, plan_digest=None, section_choices=None,
     ):
         project_id = project['id']
-        combined = list(dict.fromkeys([*(requirement_ids or []), *(confirmed_dependency_ids or [])]))
-        if not combined:
-            raise FactoryError('INPUT_INVALID', '请至少选择 1 条标准需求')
-        adopted: list[dict[str, Any]] = []
-        skipped_duplicates: list[str] = []
+        if not any(requirement_ids or []) and not any(confirmed_dependency_ids or []):
+            raise FactoryError('INPUT_INVALID', '请选择至少一条标准需求')
+        plan, requirements = self._plan_adopt(
+            con, project_id, requirement_ids, confirmed_dependency_ids, parent_toc_id,
+            version_overrides, section_choices, expected_revision=expected_revision,
+        )
+        revision = plan['project_revision']
+        if plan_digest is not None and plan_digest != plan['plan_digest']:
+            raise FactoryError('REVISION_CONFLICT', '选配计划已变化，请重新预览', {'project_revision': revision})
+        if plan['section_conflicts']:
+            raise FactoryError('REVISION_CONFLICT', '请选择复用同名章节或新建章节',
+                               {'section_conflicts': plan['section_conflicts']})
         self._ensure_workspace(con, actor, project)
-        existing = {
-            r['source_requirement_id']
-            for r in con.execute('SELECT source_requirement_id FROM prd_project_items WHERE project_id=? AND source_requirement_id IS NOT NULL', (project_id,)).fetchall()
-        }
-        if parent_toc_id:
-            parent_row = con.execute('SELECT id FROM prd_project_toc WHERE id=? AND project_id=?', (parent_toc_id, project_id)).fetchone()
-            if not parent_row:
-                raise FactoryError('NOT_FOUND', '目标目录节点不存在')
-            target_parent = parent_toc_id
-        else:
-            func_row = con.execute(
-                "SELECT id FROM prd_project_toc WHERE project_id=? AND preset_key='functional' LIMIT 1",
-                (project_id,),
-            ).fetchone()
-            target_parent = func_row['id'] if func_row else None
-
-        requirements = []
-        for rid in combined:
-            if rid in existing and rid not in (version_overrides or {}):
-                skipped_duplicates.append(rid)
-                continue
-            req = con.execute('SELECT * FROM prd_requirements WHERE id=?', (rid,)).fetchone()
-            if not req:
-                raise FactoryError('PRD_NOT_PUBLISHED', f'标准需求不可选配或尚未发布: {rid}')
-            ver = self._adoption_version(con, req, version_overrides)
-            if rid in existing:
-                skipped_duplicates.append(rid)
-                continue
-            requirements.append((req, ver))
-
+        functional = con.execute(
+            "SELECT id FROM prd_project_toc WHERE project_id=? AND preset_key='functional'", (project_id,),
+        ).fetchone()
+        node_ids = {'preset:functional': functional['id']} if functional else {}
+        adopted = []
         ts = now()
-        for req, ver in requirements:
+        for expansion in plan['scope_expansions']:
+            con.execute('UPDATE prd_project_toc SET enabled=1, updated_at=? WHERE id=?', (ts, expansion['node_id']))
+        for node in plan['planned_nodes']:
+            if node['action'] == 'reuse':
+                continue
+            parent = node_ids.get(node['parent_id'], node['parent_id'])
+            toc_id = identifier('ptn')
+            node_ids[node['temp_id']] = toc_id
+            pos = self._next_toc_position(con, project_id, parent)
+            if node['node_kind'] == 'section':
+                preset_key = 'functional' if node['temp_id'] == 'preset:functional' else ''
+                con.execute(
+                    'INSERT INTO prd_project_toc VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                    (toc_id, project_id, parent, pos, 'section', node['title'], None, _encode(empty_doc()), 1, preset_key, ts),
+                )
+                self._mark_toc_origin(
+                    con, project_id, toc_id, 'preset' if preset_key else 'auto', ts, node['source_path'],
+                )
+                continue
+            req, ver = requirements[node['requirement_id']]
             rid = req['id']
             pre = json.loads(ver['preconditions_json'])
             desc = json.loads(ver['description_json'])
@@ -438,7 +604,11 @@ class PrdProjectService:
 
             item_id = identifier('pri')
             con.execute(
-                'INSERT INTO prd_project_items VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                """INSERT INTO prd_project_items (id, project_id, source_requirement_id, source_version_id, source_version_no,
+                    source_product_line_id, source_req_code, title, module_name, submodule_name,
+                    preconditions_json, description_json, constraints_json, pending_items_json, implementation_status,
+                    customized_fields_json, revision, created_by, created_at, updated_at, submodule_path_json)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     item_id, project_id, req['id'], ver['id'], ver['version_no'],
                     req['product_line_id'], req['req_code'],
@@ -446,30 +616,23 @@ class PrdProjectService:
                     _encode(pre), _encode(desc), _encode(cons),
                     ver['pending_items_json'], ver['implementation_status'],
                     '[]', 1, actor.id, ts, ts,
+                    ver['submodule_path_json'],
                 ),
             )
-            toc_parent = target_parent
-            if not parent_toc_id:
-                line = con.execute('SELECT name FROM prd_product_lines WHERE id=?', (req['product_line_id'],)).fetchone()
-                for label in (line['name'], ver['module_name'], ver['submodule_name']):
-                    if label:
-                        toc_parent = self._adoption_section(con, project_id, toc_parent, label, ts)
-            pos = self._next_toc_position(con, project_id, toc_parent)
-            toc_id = identifier('ptn')
             con.execute(
                 'INSERT INTO prd_project_toc VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                (toc_id, project_id, toc_parent, pos, 'requirement', ver['title'], item_id, '', 1, '', ts),
+                (toc_id, project_id, parent, pos, 'requirement', ver['title'], item_id, '', 1, '', ts),
             )
             adopted.append({'item_id': item_id, 'toc_id': toc_id, 'requirement_id': rid, 'version_no': ver['version_no'], 'title': ver['title']})
 
-        rev = self._bump_revision(con, project_id, actor.id) if adopted else con.execute('SELECT draft_revision FROM prd_projects WHERE project_id=?', (project_id,)).fetchone()[0]
+        rev = self._bump_revision(con, project_id, actor.id) if adopted else revision
         audit(con, actor.id, project_id, 'prd.project.adopt', f'{len(adopted)} items')
-        return {'adopted': adopted, 'skipped_duplicates': skipped_duplicates, 'draft_revision': rev}
+        return {'adopted': adopted, 'skipped_duplicates': [row['requirement_id'] for row in plan['duplicates']], 'draft_revision': rev}
 
     def create_custom_item(self, actor, project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         title = _clean_text(payload.get('title'), '子功能名称', 200, required=True)
         mod = _clean_text(payload.get('module_name', '项目专属'), '模块名称', 120, required=False) or '项目专属'
-        sub = _clean_text(payload.get('submodule_name', ''), '子模块名称', 120, required=False)
+        sub, path_json = _submodule_fields(payload)
         impl = payload.get('implementation_status', 'implemented')
         if impl not in VALID_IMPL_STATUS:
             raise FactoryError('INPUT_INVALID', '无效的实现状态')
@@ -497,12 +660,17 @@ class PrdProjectService:
             toc_id = identifier('ptn')
             ts = now()
             con.execute(
-                'INSERT INTO prd_project_items VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                """INSERT INTO prd_project_items (id, project_id, source_requirement_id, source_version_id, source_version_no,
+                    source_product_line_id, source_req_code, title, module_name, submodule_name,
+                    preconditions_json, description_json, constraints_json, pending_items_json, implementation_status,
+                    customized_fields_json, revision, created_by, created_at, updated_at, submodule_path_json)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     item_id, project_id, None, None, None, '', '',
                     title, mod, sub, _encode(pre), _encode(desc), _encode(cons),
                     _encode(pend), impl, '["title","preconditions","description","constraints"]',
                     1, actor.id, ts, ts,
+                    path_json,
                 ),
             )
             con.execute(
@@ -581,7 +749,7 @@ class PrdProjectService:
 
             title = _clean_text(payload.get('title', row['title']), '子功能名称', 200, required=True)
             mod = _clean_text(payload.get('module_name', row['module_name']), '模块名称', 120, required=False)
-            sub = _clean_text(payload.get('submodule_name', row['submodule_name']), '子模块名称', 120, required=False)
+            sub, path_json = _submodule_fields(payload, row)
             impl = payload.get('implementation_status', row['implementation_status'])
             if impl not in VALID_IMPL_STATUS:
                 raise FactoryError('INPUT_INVALID', '无效的实现状态')
@@ -608,12 +776,12 @@ class PrdProjectService:
             ts = now()
             con.execute(
                 """UPDATE prd_project_items
-                   SET title=?, module_name=?, submodule_name=?, preconditions_json=?, description_json=?,
+                   SET title=?, module_name=?, submodule_name=?, submodule_path_json=?, preconditions_json=?, description_json=?,
                        constraints_json=?, pending_items_json=?, implementation_status=?,
                        customized_fields_json=?, revision=revision+1, updated_at=?
                    WHERE id=? AND revision=?""",
                 (
-                    title, mod, sub, _encode(pre), _encode(desc), _encode(cons),
+                    title, mod, sub, path_json, _encode(pre), _encode(desc), _encode(cons),
                     _encode(pend), impl, _encode(sorted(customized)), ts, item_id, expected_revision,
                 ),
             )
@@ -796,6 +964,7 @@ class PrdProjectService:
                 (tid, project_id, parent_id, pos, 'section', clean_title, None, _encode(content_doc), 1, '', ts),
             )
             rev = self._bump_revision(con, project_id, actor.id)
+            self._mark_toc_origin(con, project_id, tid, 'manual', ts)
             audit(con, actor.id, project_id, 'prd.toc.create', tid)
             node = self._public_toc(con.execute('SELECT * FROM prd_project_toc WHERE id=?', (tid,)).fetchone())
         return {'node': node, 'draft_revision': rev}
@@ -904,6 +1073,8 @@ class PrdProjectService:
                        WHERE project_id=? AND enabled=0 AND id IN (SELECT id FROM ancestors)""",
                     (target_parent_id, project_id, ts, project_id),
                 )
+            if position_changed and nodes[node_id]['node_kind'] == 'section' and not nodes[node_id]['preset_key']:
+                self._mark_toc_origin(con, project_id, node_id, 'manual', ts)
             rev = self._bump_revision(con, project_id, actor.id)
             audit(con, actor.id, project_id, 'prd.toc.move', node_id)
             toc = [
@@ -947,6 +1118,10 @@ class PrdProjectService:
                 'UPDATE prd_project_toc SET title=?, enabled=?, parent_id=?, position=?, free_content_json=?, updated_at=? WHERE id=?',
                 (title, enabled, parent_id, position, free_json, ts, node_id),
             )
+            if row['node_kind'] == 'section' and not row['preset_key'] and (
+                title != row['title'] or parent_id != row['parent_id'] or free_json != row['free_content_json']
+            ):
+                self._mark_toc_origin(con, project_id, node_id, 'manual', ts)
             if payload.get('cascade') and 'enabled' in payload:
                 con.execute(
                     """WITH RECURSIVE descendants(id) AS (
@@ -1006,13 +1181,11 @@ class PrdProjectService:
         for lst in by_parent.values():
             lst.sort(key=lambda x: (x['position'], x['id']))
         ordered: list[tuple[int, dict[str, Any]]] = []
-
-        def visit(parent_id: str | None, depth: int):
-            for node in by_parent.get(parent_id, []):
-                ordered.append((depth, node))
-                visit(node['id'], depth + 1)
-
-        visit(None, 1)
+        stack = [(1, node) for node in reversed(by_parent.get(None, []))]
+        while stack:
+            depth, node = stack.pop()
+            ordered.append((depth, node))
+            stack.extend((depth + 1, child) for child in reversed(by_parent.get(node['id'], [])))
         return ordered
 
     def validate_project(self, actor, project_id: str) -> dict[str, Any]:
@@ -1053,11 +1226,14 @@ class PrdProjectService:
                 issues.append({'code': code, 'severity': 'BLOCKER', 'scope': 'formal', 'message': msg})
 
             # Check each enabled node's content & assets
+            nodes = {node['id']: node for node in toc_rows}
             for lvl, node in ordered:
-                if lvl > 7:
+                if lvl > 8:
+                    path = [part['title'] for part in self._toc_ancestry(nodes, node['id'])]
                     issues.append({
-                        'code': 'TOC_DEPTH_EXCEEDED', 'severity': 'WARNING', 'scope': 'formal',
-                        'message': f"目录节点「{node['title']}」层级过深 (L{lvl})", 'toc_node_id': node['id'],
+                        'code': 'TOC_DEPTH_EXCEEDED', 'severity': 'WARNING', 'scope': 'both',
+                        'message': f"\u76ee\u5f55\u8282\u70b9\u300c{' / '.join(path)}\u300d\u4e3a\u7b2c {lvl} \u7ea7\uff0c\u8d85\u51fa {lvl - 8} \u7ea7",
+                        'toc_node_id': node['id'], **self._depth_warning(lvl, path),
                     })
                 free_doc = json.loads(node['free_content_json']) if node['free_content_json'] else empty_doc()
                 if unresolved_markers(node['title']) or unresolved_markers(extract_plain_text(free_doc)):
@@ -1237,7 +1413,7 @@ class PrdProjectService:
                         'item_id': it['id'],
                         'level': lvl,
                         'node_kind': 'requirement',
-                        'title': it['title'],
+                        'title': node['title'],
                         'source_requirement_id': it['source_requirement_id'],
                         'source_version_id': it['source_version_id'],
                         'source_version_no': it['source_version_no'],
