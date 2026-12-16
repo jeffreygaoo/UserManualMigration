@@ -271,6 +271,54 @@ export type PrdTocNode = {
     updated_at: string;
 };
 
+export type PrdTocNormalizeGroup = {
+    group_id: string;
+    node_id: string;
+    parent_id: string | null;
+    original_title: string;
+    suggested_segments: string[];
+    source_kind: 'structured' | 'legacy_text' | 'manual_or_unknown';
+    default_selected: boolean;
+    status: 'ready' | 'needs_confirmation' | 'conflict' | 'skipped';
+    reason: string;
+    has_free_content: boolean;
+    free_content_excerpt: string;
+    conflict_node_id: string | null;
+    conflict_excerpt: string;
+    affected_requirement_count: number;
+    resulting_depth: number;
+};
+
+export type PrdTocNormalizePreview = {
+    project_revision: number;
+    plan_digest: string;
+    summary: {
+        split_section_count: number;
+        reused_parent_count: number;
+        affected_requirement_count: number;
+        needs_confirmation_count: number;
+        max_depth: number;
+    };
+    current_toc: PrdTocNode[];
+    suggested_toc: PrdTocNode[];
+    groups: PrdTocNormalizeGroup[];
+    depth_warnings: { path: string[]; depth: number; overflow: number; title: string }[];
+    latest_undo: { history_id: string; applied_revision: number; can_undo: boolean; created_at: string } | null;
+};
+
+export type PrdTocNormalizeApplyResult = {
+    toc: PrdTocNode[];
+    draft_revision: number;
+    history_id: string | null;
+    applied_count: number;
+};
+
+export type PrdTocNormalizeUndoResult = {
+    toc: PrdTocNode[];
+    draft_revision: number;
+    undone: true;
+};
+
 export type PrdReview = {
     id: string;
     project_id: string;
