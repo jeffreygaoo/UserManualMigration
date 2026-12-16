@@ -12,10 +12,19 @@ vi.mock('./PrdRichEditor', () => ({
     default: ({
         value,
         label,
+        onChange,
     }: {
         value?: RichDoc;
         label?: string;
-    }) => <div data-testid={`mock-rich-${label || 'editor'}`}>{JSON.stringify(value || {})}</div>,
+        onChange?: (value: RichDoc) => void;
+    }) => (
+        <div data-testid={`mock-rich-${label || 'editor'}`}>
+            {JSON.stringify(value || {})}
+            {label === '需求说明' && onChange && (
+                <button type="button" onClick={() => onChange(docWithText('未保存的需求正文'))}>修改正文</button>
+            )}
+        </div>
+    ),
 }));
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -256,9 +265,18 @@ describe('PrdWorkspace TOC Drag & Drop (Backlog #47)', () => {
 
     async function mountWorkspace(options?: {
         canEdit?: boolean;
+        withUnwrapBranch?: boolean;
         onMove?: (payload: { node_id: string; target_parent_id: string | null; target_position: number }) => Promise<{ toc: PrdTocNode[]; draft_revision: number }> | { toc: PrdTocNode[]; draft_revision: number };
     }) {
         const ws = makeWorkspaceData(options?.canEdit ?? true);
+        if (options?.withUnwrapBranch) {
+            ws.toc = ws.toc.map((node) => {
+                if (node.id === 'sec_1') return { ...node, parent_id: 'sec_2' };
+                if (node.id === 'sec_2') return { ...node, preset_key: 'architecture' };
+                if (node.id === 'req_node_a') return { ...node, parent_id: 'sec_1_child' };
+                return node;
+            });
+        }
         let currentToc = ws.toc;
         let currentRev = ws.workspace.draft_revision;
         const api = new Api();
@@ -282,6 +300,18 @@ describe('PrdWorkspace TOC Drag & Drop (Backlog #47)', () => {
         });
 
         const sendSpy = vi.spyOn(api, 'send').mockImplementation(async (path: string, method: string, body: unknown) => {
+            if (options?.withUnwrapBranch && path === '/prd/projects/prj_1/toc/sec_1/unwrap' && method === 'POST') {
+                currentToc = currentToc.filter((node) => node.id !== 'sec_1').map((node) =>
+                    node.parent_id === 'sec_1' ? { ...node, parent_id: 'sec_2' } : node,
+                );
+                currentRev += 1;
+                return { unwrapped_id: 'sec_1', promoted_count: 1, toc: currentToc, draft_revision: currentRev } as never;
+            }
+            if (options?.withUnwrapBranch && path === '/prd/projects/prj_1/toc/sec_1' && method === 'DELETE') {
+                currentToc = currentToc.filter((node) => !['sec_1', 'sec_1_child', 'req_node_a'].includes(node.id));
+                currentRev += 1;
+                return {} as never;
+            }
             if (path === '/prd/projects/prj_1/toc/move' && method === 'POST') {
                 const payload = body as { node_id: string; target_parent_id: string | null; target_position: number };
                 if (options?.onMove) {
@@ -308,6 +338,94 @@ describe('PrdWorkspace TOC Drag & Drop (Backlog #47)', () => {
 
         return { api, sendSpy, ws };
     }
+
+    async function click(selector: string, scope: ParentNode = container) {
+        const button = scope.querySelector<HTMLElement>(selector);
+        expect(button).toBeTruthy();
+        await act(async () => button!.click());
+    }
+
+    async function clickRemovalOption(modal: HTMLElement, label: string) {
+        const button = Array.from(modal.querySelectorAll('button')).find((entry) => entry.textContent === label);
+        expect(button).toBeTruthy();
+        await act(async () => button!.click());
+    }
+
+    it('offers unwrap only on non-preset sections with children', async () => {
+        await mountWorkspace({ withUnwrapBranch: true });
+        for (const [id, canUnwrap] of [['sec_1', true], ['sec_2', false], ['req_node_a', false]] as const) {
+            await click(`[data-testid="toc-more-${id}"]`);
+            const unwrap = container.querySelector(`[data-testid="toc-unwrap-btn-${id}"]`);
+            expect(unwrap?.textContent ?? null).toBe(canUnwrap ? '移除本层（上提下级）' : null);
+        }
+    });
+
+    it.each([
+        ['仅移除本层（保留下级上提）', '/unwrap', 'POST'],
+        ['删除本层及全部下级', '', 'DELETE'],
+    ])('offers both branch removal choices and runs %s', async (label, suffix, method) => {
+        const { sendSpy } = await mountWorkspace({ withUnwrapBranch: true });
+        await click('[data-testid="toc-more-sec_1"]');
+        await click('.danger', container.querySelector('[data-testid="toc-more-menu-sec_1"]')!);
+        const modal = document.querySelector<HTMLElement>('[data-testid="toc-delete-branch-modal"]')!;
+        expect(modal.textContent).toContain('1 个直接子节点，包含 1 条下级需求');
+        expect(modal.textContent).toContain('本层包含自由正文');
+        expect(Array.from(modal.querySelectorAll('button'), (button) => button.textContent)).toEqual([
+            '取消', '删除本层及全部下级', '仅移除本层（保留下级上提）',
+        ]);
+        expect(sendSpy).not.toHaveBeenCalled();
+        await clickRemovalOption(modal, label);
+        expect(sendSpy).toHaveBeenCalledExactlyOnceWith(`/prd/projects/prj_1/toc/sec_1${suffix}`, method, {});
+        expect(container.querySelector('[data-testid="toc-node-sec_1"]')).toBeNull();
+        if (method === 'POST') {
+            expect(container.querySelector('[data-testid="toc-node-sec_1_child"]')?.classList.contains('active')).toBe(true);
+        } else {
+            expect(container.querySelector('[data-testid="toc-node-req_node_a"]')).toBeNull();
+        }
+    });
+
+    it('keeps the active descendant and its unsaved title and body when unwrapping an ancestor', async () => {
+        const { api, sendSpy, ws } = await mountWorkspace({ withUnwrapBranch: true });
+        const removedTitle = ws.toc.find((node) => node.id === 'sec_1')!.title;
+        const promotedTitle = ws.toc.find((node) => node.id === 'sec_1_child')!.title;
+        const breadcrumb = () => container.querySelector('.prd-toc-breadcrumb')?.textContent;
+        await click('[data-testid="toc-node-req_node_a"]');
+        expect(breadcrumb()).toContain(removedTitle);
+        const titleInput = container.querySelector<HTMLInputElement>('input[aria-label="子功能名称"]')!;
+        await act(async () => setNativeValue(titleInput, '未保存的需求标题'));
+        await click('[data-testid="mock-rich-需求说明"] button');
+        await click('[data-testid="toc-more-sec_1"]');
+        await click('[data-testid="toc-unwrap-btn-sec_1"]');
+        const modal = document.querySelector<HTMLElement>('[data-testid="toc-unwrap-modal"]')!;
+        expect(modal.textContent).toContain(ws.toc.find((node) => node.id === 'sec_2')!.title);
+        vi.mocked(api.get).mockClear();
+        await clickRemovalOption(modal, '仅移除本层（保留下级上提）');
+
+        expect(sendSpy).toHaveBeenCalledExactlyOnceWith('/prd/projects/prj_1/toc/sec_1/unwrap', 'POST', {});
+        expect(api.get).not.toHaveBeenCalled();
+        expect(container.querySelector('[data-testid="toc-node-req_node_a"]')?.classList.contains('active')).toBe(true);
+        expect(container.querySelector<HTMLInputElement>('input[aria-label="子功能名称"]')?.value).toBe('未保存的需求标题');
+        expect(container.querySelector('[data-testid="mock-rich-需求说明"]')?.textContent).toContain('未保存的需求正文');
+        expect(container.querySelector('[data-testid="prd-save-status"]')?.textContent).toBe('未保存');
+        expect(breadcrumb()).not.toContain(removedTitle);
+        expect(breadcrumb()).toContain(promotedTitle);
+    });
+
+    it('guards subtree deletion when the active descendant has unsaved changes', async () => {
+        const { sendSpy } = await mountWorkspace({ withUnwrapBranch: true });
+        await click('[data-testid="toc-node-req_node_a"]');
+        await click('[data-testid="mock-rich-需求说明"] button');
+        await click('[data-testid="toc-more-sec_1"]');
+        await click('.danger', container.querySelector('[data-testid="toc-more-menu-sec_1"]')!);
+        await clickRemovalOption(document.querySelector('[data-testid="toc-delete-branch-modal"]')!, '删除本层及全部下级');
+
+        const guard = document.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(guard.textContent).toContain('存在未保存修改');
+        expect(sendSpy).not.toHaveBeenCalled();
+        await clickRemovalOption(guard, '取消');
+        expect(sendSpy).not.toHaveBeenCalled();
+        expect(container.querySelector('[data-testid="prd-save-status"]')?.textContent).toBe('未保存');
+    });
 
     it('D01: reorders siblings via pointer drag with drop line and POST /toc/move', async () => {
         const { sendSpy } = await mountWorkspace();

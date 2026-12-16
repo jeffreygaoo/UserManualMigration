@@ -1,4 +1,5 @@
 import PrdPathEditor, { getPathError, getSubmodulePath, PrdPathPreview, submodulePayload } from './PrdPathEditor';
+import { hasSubstantiveRichContent } from './richDoc';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
     AlertTriangle,
@@ -78,22 +79,6 @@ function blockLabel(block: Record<string, unknown>): string {
     if (block.type === 'table') return '表格';
     if (!Array.isArray(block.content)) return '';
     return block.content.map(blockLabel).filter(Boolean).join(' ');
-}
-
-function hasSubstantiveNode(node: unknown): boolean {
-    if (!node || typeof node !== 'object') return false;
-    const obj = node as Record<string, unknown>;
-    if (obj.type === 'image' || obj.type === 'table') return true;
-    if (typeof obj.text === 'string' && obj.text.trim().length > 0) return true;
-    if (Array.isArray(obj.content)) {
-        return obj.content.some((child) => hasSubstantiveNode(child));
-    }
-    return false;
-}
-
-export function hasSubstantiveRichContent(doc?: RichDoc | null): boolean {
-    if (!doc || !Array.isArray(doc.content)) return false;
-    return doc.content.some((node) => hasSubstantiveNode(node));
 }
 
 export function resolveCandidateReadiness(cand: PrdImportCandidate): {
