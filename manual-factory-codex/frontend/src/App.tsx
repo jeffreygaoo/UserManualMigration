@@ -37,6 +37,7 @@ const PrdLibrary = lazy(() => import('./prd/PrdLibrary'));
 const PrdDictionary = lazy(() => import('./prd/PrdDictionary'));
 import { Button, ErrorBox, Field, PasswordInput, useDialog } from './ui';
 import { PrdLayoutProvider, usePrdLayoutState } from './prd/PrdLayoutContext';
+import { confirmActiveUnsavedGuards, hasActiveUnsavedGuard } from './unsavedGuard';
 
 type Page = AppPage;
 type NavPage = Exclude<Page, 'project-hub' | 'material-editor'>;
@@ -151,25 +152,37 @@ function AppContent() {
                 setProjectTab(parsed.projectTab);
                 setDocId(parsed.docId || '');
             };
-            if (
+            const needsLegacyBeforeUnload =
                 (pageRef.current === 'project-hub' || pageRef.current === 'material-editor') &&
-                window.onbeforeunload
-            ) {
+                Boolean(window.onbeforeunload);
+            if (hasActiveUnsavedGuard() || needsLegacyBeforeUnload) {
                 confirmingHashRef.current = true;
-                void dialog
-                    .confirm({
-                        title: '离开编辑器',
-                        message: '当前有未保存修改，确认离开编辑器？',
-                    })
-                    .then((confirmed) => {
-                        confirmingHashRef.current = false;
-                        if (confirmed) {
-                            window.onbeforeunload = null;
-                            applyRoute();
-                        } else {
-                            window.history.pushState(null, '', currentHashRef.current);
-                        }
-                    });
+                const confirmLeave = async (): Promise<boolean> => {
+                    if (hasActiveUnsavedGuard()) {
+                        const ok = await confirmActiveUnsavedGuards();
+                        if (!ok) return false;
+                    }
+                    if (
+                        (pageRef.current === 'project-hub' || pageRef.current === 'material-editor') &&
+                        window.onbeforeunload
+                    ) {
+                        const ok = await dialog.confirm({
+                            title: '离开编辑器',
+                            message: '当前有未保存修改，确认离开编辑器？',
+                        });
+                        if (!ok) return false;
+                        window.onbeforeunload = null;
+                    }
+                    return true;
+                };
+                void confirmLeave().then((confirmed) => {
+                    confirmingHashRef.current = false;
+                    if (confirmed) {
+                        applyRoute();
+                    } else {
+                        window.history.pushState(null, '', currentHashRef.current);
+                    }
+                });
                 return;
             }
             applyRoute();
@@ -333,6 +346,9 @@ function AppContent() {
             </div>
         );
     const navigate = async (target: NavPage) => {
+        if (hasActiveUnsavedGuard() && !(await confirmActiveUnsavedGuards())) {
+            return false;
+        }
         if (
             (page === 'project-hub' || page === 'material-editor') &&
             window.onbeforeunload &&
@@ -575,6 +591,7 @@ function AppContent() {
                         title="退出工作空间"
                         disabled={busy}
                         onClick={async () => {
+                            if (hasActiveUnsavedGuard() && !(await confirmActiveUnsavedGuards())) return;
                             if (
                                 window.onbeforeunload &&
                                 !(await dialog.confirm({

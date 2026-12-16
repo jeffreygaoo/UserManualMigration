@@ -153,10 +153,13 @@
 .prd-shared-toolbar-hint { font-size: 11px; color: #64748b; }
 .prd-table-quickbar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 6px 10px; border-top: 1px solid #e2e8f0; background: #eff6ff; font-size: 12px; }
 .prd-table-quickbar-label { font-weight: 600; color: #1d4ed8; margin-right: 4px; }
+.prd-table-selection-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: #dbeafe; border: 1px solid #93c5fd; color: #1e40af; font-size: 11px; font-weight: 600; margin-right: 4px; }
 .prd-table-quickbar button { display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px; border-radius: 6px; border: 1px solid #bfdbfe; background: #fff; color: #1e3a8a; cursor: pointer; font-size: 12px; }
-.prd-table-quickbar button:hover { background: #dbeafe; }
+.prd-table-quickbar button:hover:not(:disabled) { background: #dbeafe; }
+.prd-table-quickbar button:disabled { opacity: 0.45; cursor: not-allowed; background: #f8fafc; color: #64748b; border-color: #cbd5e1; }
 .prd-table-quickbar button.danger { border-color: #fecaca; color: #b91c1c; }
-.prd-table-quickbar button.danger:hover { background: #fee2e2; }
+.prd-table-quickbar button.danger:hover:not(:disabled) { background: #fee2e2; }
+.prd-table-quickbar button.danger:disabled { border-color: #e2e8f0; color: #94a3b8; }
 
 .prd-doc-flow { display: flex; flex-direction: column; gap: 18px; }
 .prd-doc-section { display: flex; flex-direction: column; gap: 6px; }

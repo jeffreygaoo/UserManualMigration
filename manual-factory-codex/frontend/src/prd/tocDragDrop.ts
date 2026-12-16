@@ -58,6 +58,27 @@ function getSortedSiblings(toc: PrdTocNode[], parentId: string | null): PrdTocNo
         .sort((a, b) => a.position - b.position);
 }
 
+function hasEnabledInSubtree(toc: PrdTocNode[], root: PrdTocNode): boolean {
+    if (root.enabled) return true;
+    const childrenByParent = new Map<string | null, PrdTocNode[]>();
+    for (const node of toc) {
+        const list = childrenByParent.get(node.parent_id) || [];
+        list.push(node);
+        childrenByParent.set(node.parent_id, list);
+    }
+    const visited = new Set<string>([root.id]);
+    const stack = [...(childrenByParent.get(root.id) || [])];
+    while (stack.length > 0) {
+        const cur = stack.pop()!;
+        if (visited.has(cur.id)) continue;
+        visited.add(cur.id);
+        if (cur.enabled) return true;
+        const kids = childrenByParent.get(cur.id);
+        if (kids?.length) stack.push(...kids);
+    }
+    return false;
+}
+
 /**
  * Computes the drop zone and target `(targetParentId, targetPosition)` for a pointer
  * hovering over `targetNode`.
@@ -205,6 +226,27 @@ export function applyOptimisticTocMove(
         nextNewSiblings.forEach((node, idx) => {
             updatedById.set(node.id, { ...node, position: idx });
         });
+    }
+
+    // #48: If the moved node or any descendant is enabled, synchronously enable
+    // target_parent_id and its ancestor chain without altering other siblings.
+    if (newParentId !== null && hasEnabledInSubtree(toc, moving)) {
+        const nodeById = new Map<string, PrdTocNode>();
+        for (const node of toc) {
+            nodeById.set(node.id, node);
+        }
+        const visitedAncestors = new Set<string>();
+        let ancestorId: string | null = newParentId;
+        while (ancestorId !== null && !visitedAncestors.has(ancestorId)) {
+            visitedAncestors.add(ancestorId);
+            const ancestor = nodeById.get(ancestorId);
+            if (!ancestor) break;
+            if (!ancestor.enabled) {
+                const current = updatedById.get(ancestor.id) ?? ancestor;
+                updatedById.set(ancestor.id, { ...current, enabled: true });
+            }
+            ancestorId = ancestor.parent_id;
+        }
     }
 
     return toc.map((node) => updatedById.get(node.id) ?? node);

@@ -22,6 +22,7 @@ import {
     X,
 } from 'lucide-react';
 import { Api, ApiError } from '../api';
+import { registerUnsavedGuard } from '../unsavedGuard';
 import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, Toast, useDialog } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdAiSplitModal from './PrdAiSplitModal';
@@ -555,6 +556,16 @@ export default function PrdImportReview({
             cancelLabel: '取消',
         });
     }
+
+    const confirmLeaveCandidateRef = useRef(confirmLeaveCandidateIfDirty);
+    confirmLeaveCandidateRef.current = confirmLeaveCandidateIfDirty;
+
+    useEffect(() => {
+        if (!hasUnsavedChanges || activeCand?.status === 'published') return;
+        return registerUnsavedGuard(`prd-import-review:${batch?.id || 'default'}`, () =>
+            confirmLeaveCandidateRef.current('当前候选存在未保存修改，是否保存后再离开？'),
+        );
+    }, [hasUnsavedChanges, activeCand?.status, batch?.id]);
 
     async function requestCloseDrawer() {
         if (!(await confirmLeaveCandidateIfDirty('当前候选存在未保存修改，是否保存后再关闭编辑抽屉？'))) {

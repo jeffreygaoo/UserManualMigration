@@ -105,6 +105,7 @@ export function isConflictError(err: unknown): boolean {
     const e = err as { status?: number; code?: string };
     return (
         e.status === 409 ||
+        e.code === 'REVISION_CONFLICT' ||
         e.code === 'PRD_VERSION_CONFLICT' ||
         e.code === 'PRD_REVISION_CONFLICT' ||
         e.code === 'CONFLICT'

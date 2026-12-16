@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { Api, ApiError } from '../api';
 import type { Actor } from '../types';
+import { registerUnsavedGuard } from '../unsavedGuard';
 import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, Toast, useDialog } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdDocumentEditor, { type PrdDocumentSection } from './PrdDocumentEditor';
@@ -412,6 +413,16 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
             cancelLabel: '取消',
         });
     }
+
+    const confirmLeaveCurrentRef = useRef(confirmLeaveCurrent);
+    confirmLeaveCurrentRef.current = confirmLeaveCurrent;
+
+    useEffect(() => {
+        if (!hasUnsavedDraft) return;
+        return registerUnsavedGuard('prd-library', () =>
+            confirmLeaveCurrentRef.current('当前标准需求存在未保存修改，是否保存后再离开？'),
+        );
+    }, [hasUnsavedDraft]);
 
     async function requestCloseDrawer() {
         if (isBusy) return;
