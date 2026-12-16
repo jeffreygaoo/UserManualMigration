@@ -46,6 +46,7 @@ import PrdRequirementTreeSelect from './PrdRequirementTreeSelect';
 import PrdRichEditor from './PrdRichEditor';
 import PrdSharedToolbar from './PrdSharedToolbar';
 import PrdTocNormalizeModal from './PrdTocNormalizeModal';
+import { hasSubstantiveRichContent } from './richDoc';
 import {
     normalizeRichDoc,
     useCtrlSaveShortcut,
@@ -338,6 +339,7 @@ export default function PrdWorkspace({
     const [notice, setNotice] = useState('');
 
     const [activeTocId, setActiveTocId] = useState('');
+    const [tocRemoval, setTocRemoval] = useState<{ nodeId: string; offerDelete: boolean } | null>(null);
     const [itemDetail, setItemDetail] = useState<ItemDetailResponse | null>(null);
     const [detailLoading, setDetailLoading] = useState(false);
     const [returnFromDeliveryIssue, setReturnFromDeliveryIssue] = useState<PrdValidationIssue | null>(null);
@@ -1432,13 +1434,44 @@ export default function PrdWorkspace({
         }
     }
 
-    async function removeTocNode(node: PrdTocNode) {
-        if (!(await dialog.confirm({ title: '移除目录项', message: `确认从项目目录中移除「${node.title}」？`, tone: 'danger' }))) return;
+    async function removeTocNode(node: PrdTocNode, mode: 'unwrap' | 'delete', descendants: PrdTocNode[] = []) {
+        const removedIds = new Set([node.id, ...(mode === 'delete' ? descendants.map((child) => child.id) : [])]);
+        setTocRemoval(null);
+        if (removedIds.has(activeTocIdRef.current) &&
+            !(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再继续？'))) return;
         setBusy(true);
+        setError('');
         try {
-            await api.send(`/prd/projects/${projectId}/toc/${node.id}`, 'DELETE', {});
-            if (activeTocId === node.id) setActiveTocId('');
-            await reload();
+            const path = `/prd/projects/${projectId}/toc/${node.id}`;
+            if (mode === 'unwrap') {
+                const res = await api.send<{
+                    unwrapped_id: string;
+                    promoted_count: number;
+                    toc: PrdTocNode[];
+                    draft_revision: number;
+                }>(`${path}/unwrap`, 'POST', {});
+                setData((prev) => prev && {
+                    ...prev,
+                    toc: res.toc,
+                    workspace: { ...prev.workspace, draft_revision: res.draft_revision },
+                });
+                if (activeTocIdRef.current === res.unwrapped_id) {
+                    const childIds = new Set(descendants.filter((child) => child.parent_id === node.id).map((child) => child.id));
+                    const firstPromoted = res.toc
+                        .filter((child) => childIds.has(child.id) && child.parent_id === node.parent_id)
+                        .sort((a, b) => a.position - b.position)[0];
+                    setActiveTocId(firstPromoted?.id ?? '');
+                }
+                setNotice(`已移除「${node.title}」层级，下级 ${res.promoted_count} 个节点已上提`);
+            } else {
+                await api.send(path, 'DELETE', {});
+                const ws = await reload();
+                if (removedIds.has(activeTocIdRef.current)) {
+                    setActiveTocId(ws?.toc[0]?.id ?? '');
+                }
+                setNotice(`已删除「${node.title}」`);
+            }
+            setCollapsedTocIds((prev) => new Set([...prev].filter((id) => !removedIds.has(id))));
         } catch (e) {
             setError((e as Error).message);
         } finally {
@@ -1633,6 +1666,15 @@ export default function PrdWorkspace({
         }
         return out;
     };
+
+    const removalNode = tocRemoval ? tocById.get(tocRemoval.nodeId) : undefined;
+    const removalChildren = removalNode ? tocByParent.get(removalNode.id) ?? [] : [];
+    const removalDescendants = removalNode ? collectDescendants(removalNode.id) : [];
+    const removalParentTitle = removalNode?.parent_id ? tocById.get(removalNode.parent_id)?.title : undefined;
+    const removalHasContent = removalNode && (
+        hasSubstantiveRichContent(removalNode.free_content) ||
+        (activeTocId === removalNode.id && hasSubstantiveRichContent(sectionSession.value.free_content))
+    );
 
     const getTriState = (node: PrdTocNode): TocTriState => {
         const descendants = collectDescendants(node.id);
@@ -2302,16 +2344,36 @@ export default function PrdWorkspace({
                                                                 <Plus size={12} />新增子节点
                                                             </button>
                                                         )}
+                                                        {node.node_kind === 'section' && !node.preset_key && Boolean(tocByParent.get(node.id)?.length) && (
+                                                            <button
+                                                                type="button"
+                                                                role="menuitem"
+                                                                data-testid={`toc-unwrap-btn-${node.id}`}
+                                                                disabled={busy || tocMoveInFlight}
+                                                                onClick={() => {
+                                                                    setOpenTocMenuId(null);
+                                                                    setTocRemoval({ nodeId: node.id, offerDelete: false });
+                                                                }}
+                                                            >
+                                                                <ArrowUpCircle size={12} />移除本层（上提下级）
+                                                            </button>
+                                                        )}
                                                         {!node.preset_key && (
                                                             <button
                                                                 type="button"
                                                                 role="menuitem"
                                                                 className="danger"
                                                                 aria-label={`移除 ${node.title}`}
-                                                                disabled={busy}
-                                                                onClick={() => {
+                                                                disabled={busy || tocMoveInFlight}
+                                                                onClick={async () => {
                                                                     setOpenTocMenuId(null);
-                                                                    void removeTocNode(node);
+                                                                    if (node.node_kind === 'section' && tocByParent.get(node.id)?.length) {
+                                                                        setTocRemoval({ nodeId: node.id, offerDelete: true });
+                                                                        return;
+                                                                    }
+                                                                    if (await dialog.confirm({ title: '移除目录项', message: `确认从项目目录中移除「${node.title}」？`, tone: 'danger' })) {
+                                                                        await removeTocNode(node, 'delete');
+                                                                    }
                                                                 }}
                                                             >
                                                                 <Trash2 size={12} />删除
@@ -2807,6 +2869,34 @@ export default function PrdWorkspace({
                         <Busy />
                     )}
                 </PrdEditorShell>
+            )}
+
+            {tocRemoval && removalNode && (
+                <Modal title={`移除目录章节「${removalNode.title}」`} onClose={() => setTocRemoval(null)}>
+                    <div data-testid={tocRemoval.offerDelete ? 'toc-delete-branch-modal' : 'toc-unwrap-modal'}>
+                        <p>
+                            本章节有 {removalChildren.length} 个直接子节点，包含 {removalDescendants.filter((child) => child.node_kind === 'requirement').length} 条下级需求。
+                        </p>
+                        <p>
+                            仅移除本层时，直接子节点将按原顺序上提到「{removalParentTitle ?? '顶层目录'}」，
+                            占据本章节原来的位置，全部后代需求随所在子节点保留。
+                        </p>
+                        {removalHasContent && (
+                            <p><strong>本层包含自由正文。仅移除本层时，本层正文将被丢弃，下级所有内容完整保留。</strong></p>
+                        )}
+                        <div className="form-footer">
+                            <Button onClick={() => setTocRemoval(null)}>取消</Button>
+                            {tocRemoval.offerDelete && (
+                                <Button kind="danger-quiet" disabled={busy} onClick={() => void removeTocNode(removalNode, 'delete', removalDescendants)}>
+                                    删除本层及全部下级
+                                </Button>
+                            )}
+                            <Button kind="primary" disabled={busy} onClick={() => void removeTocNode(removalNode, 'unwrap', removalChildren)}>
+                                仅移除本层（保留下级上提）
+                            </Button>
+                        </div>
+                    </div>
+                </Modal>
             )}
 
             {latestSectionPreview && (
