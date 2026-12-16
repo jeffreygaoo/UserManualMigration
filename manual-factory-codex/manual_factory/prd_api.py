@@ -159,6 +159,11 @@ class TocReorderResponse(StrictModel):
     draft_revision: int
 
 
+class TocUnwrapResponse(TocReorderResponse):
+    unwrapped_id: str
+    promoted_count: int
+
+
 class TocNormalizeDecision(StrictModel):
     action: Literal['apply', 'keep_single', 'skip'] = 'apply'
     segments: list[str] | None = Field(default=None, min_length=2)
@@ -1137,6 +1142,11 @@ def mount(router: APIRouter, service, Actor) -> None:
     @router.put('/prd/projects/{project_id}/toc/{node_id}')
     def prd_project_toc_update(project_id: ProjectId, node_id: TocId, body: TocNodeUpdate, actor: Actor) -> dict[str, Any]:
         return prj.update_toc_node(actor, project_id, node_id, body.model_dump(exclude_unset=True))
+
+    @router.post('/prd/projects/{project_id}/toc/{node_id}/unwrap', operation_id='prdProjectTocUnwrap',
+                 response_model=TocUnwrapResponse)
+    def prd_project_toc_unwrap(project_id: ProjectId, node_id: TocId, actor: Actor) -> dict[str, Any]:
+        return prj.unwrap_toc_node(actor, project_id, node_id)
 
     @router.delete('/prd/projects/{project_id}/toc/{node_id}')
     def prd_project_toc_delete(project_id: ProjectId, node_id: TocId, actor: Actor) -> dict[str, Any]:
