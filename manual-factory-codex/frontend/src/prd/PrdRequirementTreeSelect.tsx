@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { Badge, Button } from '../ui';
 import type { PrdProductLine, PrdRequirementSummary } from './types';
 import { IMPL_LABELS } from './types';
+import './prd.css';
 
 type TreeBranchNode = {
     key: string;
