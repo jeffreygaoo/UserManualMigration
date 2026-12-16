@@ -1,3 +1,4 @@
+import { getSubmodulePath } from './PrdPathEditor';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { Badge, Button } from '../ui';
@@ -46,6 +47,29 @@ function TriStateCheckbox({
     );
 }
 
+function buildSubmodules(requirements: PrdRequirementSummary[], prefix: string[], depth: number): TreeBranchNode[] {
+    const groups = new Map<string, PrdRequirementSummary[]>();
+    for (const requirement of requirements) {
+        const segment = getSubmodulePath(requirement)[depth];
+        if (segment === undefined) continue;
+        const group = groups.get(segment) ?? [];
+        group.push(requirement);
+        groups.set(segment, group);
+    }
+
+    return Array.from(groups, ([label, group]) => {
+        const path = [...prefix, label];
+        return {
+            key: `sub:${JSON.stringify(path)}`,
+            label,
+            kind: 'submodule',
+            leafIds: group.map((r) => r.id),
+            children: buildSubmodules(group, path, depth + 1),
+            leaves: group.filter((r) => getSubmodulePath(r).length === depth + 1),
+        };
+    });
+}
+
 export function buildRequirementTree(requirements: PrdRequirementSummary[]): TreeBranchNode[] {
     const lineMap = new Map<string, { name: string; reqs: PrdRequirementSummary[] }>();
     for (const r of requirements) {
@@ -68,38 +92,13 @@ export function buildRequirementTree(requirements: PrdRequirementSummary[]): Tre
 
         const modChildren: TreeBranchNode[] = [];
         for (const [modName, modReqs] of modMap.entries()) {
-            const subMap = new Map<string, PrdRequirementSummary[]>();
-            const directLeaves: PrdRequirementSummary[] = [];
-            for (const r of modReqs) {
-                const subName = (r.submodule_name || '').trim();
-                if (subName) {
-                    const list = subMap.get(subName) || [];
-                    list.push(r);
-                    subMap.set(subName, list);
-                } else {
-                    directLeaves.push(r);
-                }
-            }
-
-            const subChildren: TreeBranchNode[] = [];
-            for (const [subName, subReqs] of subMap.entries()) {
-                subChildren.push({
-                    key: `sub:${lid}::${modName}::${subName}`,
-                    label: subName,
-                    kind: 'submodule',
-                    leafIds: subReqs.map((r) => r.id),
-                    children: [],
-                    leaves: subReqs,
-                });
-            }
-
             modChildren.push({
                 key: `mod:${lid}::${modName}`,
                 label: modName,
                 kind: 'module',
                 leafIds: modReqs.map((r) => r.id),
-                children: subChildren,
-                leaves: directLeaves,
+                children: buildSubmodules(modReqs, [lid, modName], 0),
+                leaves: modReqs.filter((r) => getSubmodulePath(r).length === 0),
             });
         }
 

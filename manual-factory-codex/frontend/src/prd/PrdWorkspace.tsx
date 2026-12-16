@@ -34,7 +34,7 @@ import {
     Trash2,
     X,
 } from 'lucide-react';
-import { Api } from '../api';
+import { Api, type ApiError } from '../api';
 import { registerUnsavedGuard } from '../unsavedGuard';
 import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, Toast, useDialog } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
@@ -139,7 +139,116 @@ type AdoptPreview = {
     duplicates: Array<{ requirement_id: string; req_code: string; title: string }>;
     suggested_dependencies: Array<{ requirement_id: string; req_code: string; product_line_name: string; title: string; version_no: number }>;
     pending_summary: Array<{ requirement_id: string; title: string; pending_items: string[] }>;
+    project_revision?: number;
+    plan_digest?: string;
+    planned_nodes?: Array<{
+        temp_id: string;
+        parent_id: string | null;
+        title: string;
+        node_kind: 'section' | 'requirement';
+        depth: number;
+        action: 'reuse' | 'create';
+        requirement_id?: string | null;
+        source_path?: string[];
+    }>;
+    depth_warnings?: Array<{ path: string[]; depth: number; overflow?: number; excess_levels?: number; title?: string }>;
+    scope_expansions?: Array<{ toc_node_id?: string; node_id?: string; title: string }>;
+    section_conflicts?: Array<{ choice_id: string; title: string; node_ids: string[] }>;
+    max_depth?: number;
 };
+
+function getTocPath(nodeId: string | null, nodes: Map<string, PrdTocNode>): PrdTocNode[] {
+    const path: PrdTocNode[] = [];
+    const seen = new Set<string>();
+    let id = nodeId;
+    while (id && !seen.has(id)) {
+        const node = nodes.get(id);
+        if (!node) break;
+        path.push(node);
+        seen.add(id);
+        id = node.parent_id;
+    }
+    return path.reverse();
+}
+
+function TocBreadcrumb({ path, onSelect }: { path: PrdTocNode[]; onSelect: (id: string) => void }) {
+    if (!path.length) return null;
+
+    const links = path.map((node) => (
+        <li key={node.id}>
+            <button type="button" onClick={() => onSelect(node.id)}>{node.title}</button>
+        </li>
+    ));
+
+    return (
+        <nav className="prd-toc-breadcrumb" aria-label="当前条目的父级路径">
+            <ol className={path.length > 4 ? 'prd-breadcrumb-inline is-deep' : 'prd-breadcrumb-inline'}>
+                {links}
+            </ol>
+            {path.length > 2 && (
+                <div className={path.length > 4 ? 'prd-breadcrumb-compact is-deep' : 'prd-breadcrumb-compact'}>
+                    <button type="button" onClick={() => onSelect(path[0].id)}>{path[0].title}</button>
+                    <span aria-hidden="true">/</span>
+                    <details>
+                        <summary aria-label="展开完整父级路径">…</summary>
+                        <ol>{links}</ol>
+                    </details>
+                    <span aria-hidden="true">/</span>
+                    <button type="button" onClick={() => onSelect(path[path.length - 1].id)}>{path[path.length - 1].title}</button>
+                </div>
+            )}
+        </nav>
+    );
+}
+
+function AdoptPlan({ preview, toc }: { preview: AdoptPreview; toc: Map<string, PrdTocNode> }) {
+    const planned = new Map(preview.planned_nodes?.map((node) => [node.temp_id, node]));
+    function placement(node: NonNullable<AdoptPreview['planned_nodes']>[number]) {
+        const path = [node.title];
+        const seen = new Set([node.temp_id]);
+        let parentId = node.parent_id;
+        while (parentId && !seen.has(parentId)) {
+            const parent = planned.get(parentId);
+            if (!parent) break;
+            seen.add(parentId);
+            path.unshift(parent.title);
+            parentId = parent.parent_id;
+        }
+        return [...getTocPath(parentId, toc).map((parent) => parent.title), ...path].join(' / ');
+    }
+
+    return (
+        <>
+            {!!preview.planned_nodes?.length && (
+                <div>
+                    <b>最终目录落点</b>
+                    <ul>
+                        {preview.planned_nodes.map((node) => (
+                            <li key={node.temp_id}>{placement(node)} · {node.action === 'reuse' ? '复用' : '新增'}</li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+            {!!preview.depth_warnings?.length && (
+                <div className="prd-path-error" role="alert">
+                    <b>目录超过 8 级</b>
+                    <ul>{preview.depth_warnings.map((warning, index) => (
+                        <li key={index}>{warning.path.join(' / ') || warning.title} · 第 {warning.depth} 级，超出 {warning.overflow ?? warning.excess_levels ?? warning.depth - 8} 级</li>
+                    ))}</ul>
+                </div>
+            )}
+            {!!preview.scope_expansions?.length && (
+                <div>
+                    <b>确认纳入时将自动启用以下祖先章节</b>
+                    <ul>{preview.scope_expansions.map((node) => {
+                        const id = node.toc_node_id ?? node.node_id ?? null;
+                        return <li key={id ?? node.title}>{getTocPath(id, toc).map((parent) => parent.title).join(' / ') || node.title}</li>;
+                    })}</ul>
+                </div>
+            )}
+        </>
+    );
+}
 
 type ItemDraft = {
     title: string;
@@ -250,6 +359,10 @@ export default function PrdWorkspace({
 
     // Adopt modal state
     const [showAdopt, setShowAdopt] = useState(false);
+    const [adoptParentId, setAdoptParentId] = useState('');
+    const [adoptMessage, setAdoptMessage] = useState('');
+    const [needsAdoptReview, setNeedsAdoptReview] = useState(false);
+    const [sectionChoices, setSectionChoices] = useState<Record<string, string>>({});
     const [stdLines, setStdLines] = useState<PrdProductLine[]>([]);
     const [stdReqs, setStdReqs] = useState<PrdRequirementSummary[]>([]);
     const [pickedReqIds, setPickedReqIds] = useState<string[]>([]);
@@ -476,6 +589,7 @@ export default function PrdWorkspace({
                 {
                     expected_revision: revision,
                     title: snapshot.title,
+                    submodule_path: itemDetail.item.submodule_path ?? null,
                     implementation_status: snapshot.implementation_status,
                     pending_items: snapshot.pending_text
                         .split('\n')
@@ -1301,6 +1415,10 @@ export default function PrdWorkspace({
     async function openAdoptModal() {
         setShowAdopt(true);
         setAdoptPreview(null);
+        setAdoptParentId('');
+        setSectionChoices({});
+        setAdoptMessage('');
+        setNeedsAdoptReview(false);
         setPickedReqIds([]);
         setPickedVersionOverrides({});
         setConfirmedDeps([]);
@@ -1316,41 +1434,78 @@ export default function PrdWorkspace({
         }
     }
 
-    async function runAdoptPreview() {
-        if (!pickedReqIds.length) return;
+    const adoptSelectionPayload = {
+        requirement_ids: pickedReqIds,
+        ...(Object.keys(pickedVersionOverrides).length ? { version_overrides: pickedVersionOverrides } : {}),
+        ...(adoptParentId ? { parent_toc_id: adoptParentId } : {}),
+    };
+
+    async function runAdoptPreview(
+        dependencies?: string[],
+        message = '',
+        choices = sectionChoices,
+        selection = adoptSelectionPayload,
+    ) {
+        if (!selection.requirement_ids.length) return;
         setBusy(true);
+        setAdoptPreview(null);
+        setAdoptMessage(message);
         try {
-            const hasOverrides = Object.keys(pickedVersionOverrides).length > 0;
             const pv = await api.send<AdoptPreview>(`/prd/projects/${projectId}/adopt/preview`, 'POST', {
-                requirement_ids: pickedReqIds,
-                ...(hasOverrides ? { version_overrides: pickedVersionOverrides } : {}),
+                ...selection,
+                ...(dependencies !== undefined ? { confirmed_dependency_ids: dependencies } : {}),
+                ...(Object.keys(choices).length ? { section_choices: choices } : {}),
             });
             setAdoptPreview(pv);
-            setConfirmedDeps(pv.suggested_dependencies.map((d) => d.requirement_id));
+            setNeedsAdoptReview(false);
+            setConfirmedDeps(dependencies ?? (pv.plan_digest ? [] : pv.suggested_dependencies.map((dep) => dep.requirement_id)));
         } catch (e) {
-            setError((e as Error).message);
+            setAdoptMessage((e as Error).message);
         } finally {
             setBusy(false);
+        }
+    }
+
+    function refreshAdoptSelection(selection: typeof adoptSelectionPayload) {
+        setAdoptPreview(null);
+        setConfirmedDeps([]);
+        setSectionChoices({});
+        setNeedsAdoptReview(false);
+        setAdoptMessage('');
+        if (adoptPreview && selection.requirement_ids.length) {
+            setNeedsAdoptReview(true);
+            void runAdoptPreview(undefined, '', {}, selection);
         }
     }
 
     async function commitAdopt() {
         if (!pickedReqIds.length) return;
         if (!(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再继续？'))) return;
+        if (!adoptPreview) {
+            await runAdoptPreview(undefined, '请核对选配预览后确认纳入。');
+            return;
+        }
         setBusy(true);
         try {
-            const hasOverrides = Object.keys(pickedVersionOverrides).length > 0;
             const res = await api.send<{ adopted: Array<{ toc_id: string }> }>(`/prd/projects/${projectId}/adopt/commit`, 'POST', {
-                requirement_ids: pickedReqIds,
+                ...adoptSelectionPayload,
                 confirmed_dependency_ids: confirmedDeps,
-                ...(hasOverrides ? { version_overrides: pickedVersionOverrides } : {}),
+                ...(adoptPreview.project_revision !== undefined ? { expected_revision: adoptPreview.project_revision } : {}),
+                ...(adoptPreview.plan_digest ? { plan_digest: adoptPreview.plan_digest } : {}),
+                ...(Object.keys(sectionChoices).length ? { section_choices: sectionChoices } : {}),
             });
             setShowAdopt(false);
             setNotice(`已选配纳入 ${res.adopted.length} 条标准需求。`);
             await reload();
             if (res.adopted.length) setActiveTocId(res.adopted[0].toc_id);
         } catch (e) {
-            setError((e as Error).message);
+            if ((e as Partial<ApiError>).status === 409) {
+                setNeedsAdoptReview(true);
+                await refreshWorkspaceLight();
+                await runAdoptPreview(adoptPreview.plan_digest ? confirmedDeps : undefined, '项目或标准需求已更新。请核对最新预览后再次确认。');
+            } else {
+                setAdoptMessage((e as Error).message);
+            }
         } finally {
             setBusy(false);
         }
@@ -1468,6 +1623,7 @@ export default function PrdWorkspace({
     const isFilteringToc = Boolean(normalizedTocQuery) || tocStatusFilter !== 'all';
 
     const visibleTocIds = new Set<string>();
+    const matchingTocIds = new Set<string>();
     if (isFilteringToc) {
         for (const node of data.toc) {
             const item = node.item_id ? itemById.get(node.item_id) : undefined;
@@ -1481,11 +1637,8 @@ export default function PrdWorkspace({
                 ? true
                 : `${node.title} ${item?.source_req_code || ''}`.toLowerCase().includes(normalizedTocQuery);
             if (statusOk && queryOk) {
-                let cur: PrdTocNode | undefined = node;
-                while (cur) {
-                    visibleTocIds.add(cur.id);
-                    cur = cur.parent_id ? tocById.get(cur.parent_id) : undefined;
-                }
+                matchingTocIds.add(node.id);
+                for (const ancestor of getTocPath(node.id, tocById)) visibleTocIds.add(ancestor.id);
             }
         }
     }
@@ -1927,6 +2080,9 @@ export default function PrdWorkspace({
                                 ? tocDrag.dropTarget.zone
                                 : null;
                         const isDropInside = activeDropZone === 'inside';
+                        const path = getTocPath(node.id, tocById).map((part) => part.title);
+                        const fullPath = path.join(' / ');
+                        const parentPath = path.slice(0, -1).join(' / ');
                         return (
                             <div key={node.id} className="prd-toc-row-wrap">
                                 {(activeDropZone === 'before' || activeDropZone === 'after') && (
@@ -1994,10 +2150,20 @@ export default function PrdWorkspace({
                                             onChange={() => void toggleTocEnabled(node, triState)}
                                         />
                                     )}
-                                    <span className="prd-toc-title prd-toc-title-clamp" title={node.title}>
-                                        {node.node_kind === 'requirement' ? '▪ ' : ''}
-                                        {node.title}
-                                    </span>
+                                    <div className="prd-toc-label">
+                                        <button type="button" className="prd-toc-title prd-toc-title-clamp"
+                                            title={fullPath} aria-label={fullPath}
+                                            onClick={(event) => {
+                                                event.stopPropagation();
+                                                void requestSelectToc(node.id);
+                                            }}
+                                        >
+                                            {node.title}
+                                        </button>
+                                        {matchingTocIds.has(node.id) && parentPath && (
+                                            <small className="prd-toc-parent-path">{parentPath}</small>
+                                        )}
+                                    </div>
                                     {isDropInside && (
                                         <span
                                             className="prd-toc-drop-inside-badge"
@@ -2150,6 +2316,12 @@ export default function PrdWorkspace({
             )}
         </div>
     );
+
+    const adoptDependencyOptions = adoptPreview ? [
+        ...adoptPreview.suggested_dependencies,
+        ...adoptPreview.to_adopt.filter((entry) => confirmedDeps.includes(entry.requirement_id) &&
+            !adoptPreview.suggested_dependencies.some((dep) => dep.requirement_id === entry.requirement_id)),
+    ] : [];
 
     const changedDiffEntries = itemDetail?.diff_vs_pinned
         ? Object.entries(itemDetail.diff_vs_pinned).filter(([, v]) => v.changed)
@@ -2381,7 +2553,16 @@ export default function PrdWorkspace({
                     tocCollapsed={tocCollapsed}
                     onTocCollapsedChange={setTocCollapsed}
                     projectBar={projectBarNode}
-                    requirementBar={requirementBarNode}
+                    requirementBar={
+                        <div className="prd-req-heading">
+                            <TocBreadcrumb
+                                key={activeToc?.id}
+                                path={getTocPath(activeToc?.parent_id ?? null, tocById)}
+                                onSelect={(id) => void requestSelectToc(id)}
+                            />
+                            {requirementBarNode}
+                        </div>
+                    }
                     toolbar={toolbarNode}
                     toc={tocNode}
                     referencePanel={referencePanelNode}
@@ -2644,22 +2825,38 @@ export default function PrdWorkspace({
                         alreadyAdoptedIds={alreadyAdoptedReqIds}
                         onChange={(next) => {
                             setPickedReqIds(next);
-                            setAdoptPreview(null);
+                            refreshAdoptSelection({ ...adoptSelectionPayload, requirement_ids: next });
                         }}
                         versionOverrides={pickedVersionOverrides}
                         onVersionOverridesChange={(next) => {
                             setPickedVersionOverrides(next);
-                            setAdoptPreview(null);
+                            refreshAdoptSelection({
+                                ...adoptSelectionPayload,
+                                version_overrides: Object.keys(next).length ? next : undefined,
+                            });
                         }}
                         disabled={busy}
                     />
+                    <Field label="插入章节">
+                        <select aria-label="插入章节" value={adoptParentId} disabled={busy} onChange={(event) => {
+                            setAdoptParentId(event.target.value);
+                            refreshAdoptSelection({ ...adoptSelectionPayload, parent_toc_id: event.target.value || undefined });
+                        }}>
+                            <option value="">按标准需求层级生成目录</option>
+                            {data.toc.filter((node) => node.node_kind === 'section').map((node) => (
+                                <option key={node.id} value={node.id}>{getTocPath(node.id, tocById).map((part) => part.title).join(' / ')}</option>
+                            ))}
+                        </select>
+                    </Field>
+                    {adoptMessage && <p role="status">{adoptMessage}</p>}
                     <div className="prd-inline-actions" style={{ margin: '10px 0' }}>
-                        <Button type="button" disabled={busy || !pickedReqIds.length} onClick={() => void runAdoptPreview()}>
+                        <Button type="button" disabled={busy || !pickedReqIds.length} onClick={() => void runAdoptPreview(adoptPreview?.plan_digest || needsAdoptReview ? confirmedDeps : undefined)}>
                             预览纳入范围 ({pickedReqIds.length})
                         </Button>
                     </div>
                     {adoptPreview && (
                         <div className="prd-diff-box">
+                            <AdoptPlan preview={adoptPreview} toc={tocById} />
                             <div>
                                 <b>拟纳入 ({adoptPreview.to_adopt.length})：</b>
                                 {adoptPreview.to_adopt.map((x) => `${x.title}(v${x.version_no})`).join('、') || '无'}
@@ -2670,21 +2867,45 @@ export default function PrdWorkspace({
                                     {adoptPreview.duplicates.map((x) => x.title).join('、')}
                                 </div>
                             )}
-                            {!!adoptPreview.suggested_dependencies.length && (
+                            {adoptPreview.section_conflicts?.map((conflict) => (
+                                <Field key={conflict.choice_id} label={`同名章节「${conflict.title}」`}>
+                                    <select aria-label={`选择如何处理同名章节 ${conflict.title}`}
+                                        value="" disabled={busy}
+                                        onChange={(event) => {
+                                            const choices = { ...sectionChoices, [conflict.choice_id]: event.target.value };
+                                            setSectionChoices(choices);
+                                            setNeedsAdoptReview(true);
+                                            void runAdoptPreview(confirmedDeps, '', choices);
+                                        }}>
+                                        <option value="" disabled>选择复用或新建</option>
+                                        <option value="create">新建同名章节</option>
+                                        {conflict.node_ids.map((id) => (
+                                            <option key={id} value={id}>
+                                                复用 {getTocPath(id, tocById).map((part) => part.title).join(' / ') || conflict.title}（{id}）
+                                            </option>
+                                        ))}
+                                    </select>
+                                </Field>
+                            ))}
+                            {!!adoptDependencyOptions.length && (
                                 <div style={{ marginTop: 6 }}>
                                     <b>建议一并纳入的依赖项（请勾选确认）：</b>
-                                    {adoptPreview.suggested_dependencies.map((d) => (
+                                    {adoptDependencyOptions.map((d) => (
                                         <label key={d.requirement_id} style={{ display: 'block' }}>
                                             <input
                                                 type="checkbox"
                                                 checked={confirmedDeps.includes(d.requirement_id)}
-                                                onChange={(e) =>
-                                                    setConfirmedDeps((p) =>
-                                                        e.target.checked
-                                                            ? [...p, d.requirement_id]
-                                                            : p.filter((x) => x !== d.requirement_id),
-                                                    )
-                                                }
+                                                disabled={busy}
+                                                onChange={(event) => {
+                                                    const next = event.target.checked
+                                                        ? [...confirmedDeps, d.requirement_id]
+                                                        : confirmedDeps.filter((id) => id !== d.requirement_id);
+                                                    setConfirmedDeps(next);
+                                                    if (adoptPreview.plan_digest) {
+                                                        setNeedsAdoptReview(true);
+                                                        void runAdoptPreview(next);
+                                                    }
+                                                }}
                                             />{' '}
                                             {d.req_code} · {d.title} ({d.product_line_name} v{d.version_no})
                                         </label>
@@ -2697,7 +2918,7 @@ export default function PrdWorkspace({
                         <Button type="button" onClick={() => setShowAdopt(false)}>
                             取消
                         </Button>
-                        <Button kind="primary" disabled={busy || !pickedReqIds.length} onClick={() => void commitAdopt()}>
+                        <Button kind="primary" disabled={busy || !pickedReqIds.length || needsAdoptReview || Boolean(adoptPreview?.section_conflicts?.length)} onClick={() => void commitAdopt()}>
                             确认纳入项目
                         </Button>
                     </div>

@@ -74,6 +74,7 @@ export type PrdRequirementSummary = {
     product_line_name: string;
     module_name: string;
     submodule_name: string;
+    submodule_path?: string[] | null;
     title: string;
     edit_status: EditStatus;
     implementation_status: ImplementationStatus;
@@ -97,6 +98,7 @@ export type PrdRequirementVersion = {
     title: string;
     module_name: string;
     submodule_name: string;
+    submodule_path?: string[] | null;
     preconditions: RichDoc;
     description: RichDoc;
     constraints: RichDoc;
@@ -143,6 +145,7 @@ export type PrdExistingRequirementRef = {
     title: string;
     module_name: string;
     submodule_name: string;
+    submodule_path?: string[] | null;
     latest_version_no: number;
     edit_status: EditStatus;
 };
@@ -172,6 +175,7 @@ export type PrdImportCandidate = {
     title: string;
     module_name: string;
     submodule_name: string;
+    submodule_path?: string[] | null;
     source_path: string;
     source_locator: Record<string, unknown>;
     mapping_mode: string;
@@ -240,6 +244,7 @@ export type PrdProjectItem = {
     title: string;
     module_name: string;
     submodule_name: string;
+    submodule_path?: string[] | null;
     preconditions: RichDoc;
     description: RichDoc;
     constraints: RichDoc;
