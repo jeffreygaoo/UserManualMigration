@@ -159,6 +159,85 @@ class TocReorderResponse(StrictModel):
     draft_revision: int
 
 
+class TocNormalizeDecision(StrictModel):
+    action: Literal['apply', 'keep_single', 'skip'] = 'apply'
+    segments: list[str] | None = Field(default=None, min_length=2)
+
+
+class TocNormalizeApplyRequest(StrictModel):
+    expected_revision: StrictInt = Field(ge=1)
+    plan_digest: str = Field(min_length=1)
+    selected_group_ids: list[str]
+    decisions: dict[str, TocNormalizeDecision] | None = None
+    request_id: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class TocNormalizeUndoRequest(StrictModel):
+    history_id: str = Field(min_length=1)
+    expected_revision: StrictInt = Field(ge=1)
+
+
+class TocNormalizeSummary(StrictModel):
+    split_section_count: int
+    reused_parent_count: int
+    affected_requirement_count: int
+    needs_confirmation_count: int
+    max_depth: int
+
+
+class TocNormalizeGroup(StrictModel):
+    group_id: str
+    node_id: str
+    parent_id: str | None
+    original_title: str
+    suggested_segments: list[str]
+    source_kind: Literal['structured', 'legacy_text']
+    default_selected: bool
+    status: Literal['ready', 'needs_confirmation', 'conflict']
+    reason: str
+    has_free_content: bool
+    free_content_excerpt: str
+    conflict_node_id: str | None
+    conflict_excerpt: str
+    affected_requirement_count: int
+    resulting_depth: int
+
+
+class TocNormalizeDepthWarning(StrictModel):
+    node_id: str
+    depth: int
+    path: list[str]
+    excess_levels: int
+
+
+class TocNormalizeHistory(StrictModel):
+    history_id: str
+    applied_revision: int
+    created_by: str
+    created_at: str
+    can_undo: bool
+
+
+class TocNormalizePreviewResponse(StrictModel):
+    project_revision: int
+    plan_digest: str
+    summary: TocNormalizeSummary
+    current_toc: list[dict[str, Any]]
+    suggested_toc: list[dict[str, Any]]
+    groups: list[TocNormalizeGroup]
+    depth_warnings: list[TocNormalizeDepthWarning]
+    latest_undo: TocNormalizeHistory | None
+
+
+class TocNormalizeApplyResponse(TocReorderResponse):
+    history_id: str | None
+    applied_count: int
+
+
+class TocNormalizeUndoResponse(TocReorderResponse):
+    undone: Literal[True]
+
+
 GenerationId = Annotated[str, ApiPath(pattern=r'^pai_[0-9a-f]{32}$')]
 AiScope = Literal['candidate', 'standard_draft', 'project_item']
 AiMode = Literal['fill_missing', 'expand', 'rewrite']
@@ -1037,6 +1116,23 @@ def mount(router: APIRouter, service, Actor) -> None:
     @router.post('/prd/projects/{project_id}/toc/move', operation_id='prdProjectTocMove', response_model=TocReorderResponse)
     def prd_project_toc_move(project_id: ProjectId, body: TocMoveRequest, actor: Actor) -> dict[str, Any]:
         return prj.move_toc_node(project_id, body.node_id, body.target_parent_id, body.target_position, actor=actor)
+
+    @router.post('/prd/projects/{project_id}/toc/normalize/preview', operation_id='prdProjectTocNormalizePreview',
+                 response_model=TocNormalizePreviewResponse)
+    def prd_project_toc_normalize_preview(project_id: ProjectId, actor: Actor) -> dict[str, Any]:
+        return prj.preview_toc_normalization(actor, project_id)
+
+    @router.post('/prd/projects/{project_id}/toc/normalize/apply', operation_id='prdProjectTocNormalizeApply',
+                 response_model=TocNormalizeApplyResponse)
+    def prd_project_toc_normalize_apply(project_id: ProjectId, body: TocNormalizeApplyRequest,
+                                        actor: Actor) -> dict[str, Any]:
+        return prj.apply_toc_normalization(actor, project_id, **body.model_dump())
+
+    @router.post('/prd/projects/{project_id}/toc/normalize/undo', operation_id='prdProjectTocNormalizeUndo',
+                 response_model=TocNormalizeUndoResponse)
+    def prd_project_toc_normalize_undo(project_id: ProjectId, body: TocNormalizeUndoRequest,
+                                       actor: Actor) -> dict[str, Any]:
+        return prj.undo_toc_normalization(actor, project_id, **body.model_dump())
 
     @router.put('/prd/projects/{project_id}/toc/{node_id}')
     def prd_project_toc_update(project_id: ProjectId, node_id: TocId, body: TocNodeUpdate, actor: Actor) -> dict[str, Any]:
