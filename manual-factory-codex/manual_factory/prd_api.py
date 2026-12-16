@@ -583,6 +583,7 @@ class TocNodeUpdate(StrictModel):
     parent_id: str | None = None
     position: int | None = None
     free_content: Any = None
+    expected_updated_at: str | None = None
 
 
 class RequirementDeleteResponse(StrictModel):

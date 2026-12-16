@@ -5,6 +5,7 @@ import json
 import os
 import re
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -858,24 +859,51 @@ class PrdProjectService:
                 row['id'] for row in rows if row['parent_id'] == target_parent_id
             ]
             clamped_pos = max(0, min(int(target_position), len(target_siblings)))
-            if same_parent and clamped_pos == old_position:
+            position_changed = not same_parent or clamped_pos != old_position
+            enable_ancestors = False
+            if target_parent_id is not None and any(
+                not nodes[ancestor_id]['enabled'] for ancestor_id in visited - {node_id}
+            ):
+                enable_ancestors = con.execute(
+                    """WITH RECURSIVE descendants(id) AS (
+                           SELECT ? UNION SELECT t.id FROM prd_project_toc t
+                           JOIN descendants d ON t.parent_id=d.id WHERE t.project_id=?
+                       )
+                       SELECT 1 FROM prd_project_toc
+                       WHERE project_id=? AND enabled=1 AND id IN (SELECT id FROM descendants)
+                       LIMIT 1""",
+                    (node_id, project_id, project_id),
+                ).fetchone() is not None
+
+            if not position_changed and not enable_ancestors:
                 rev = con.execute(
                     'SELECT draft_revision FROM prd_projects WHERE project_id=?', (project_id,),
                 ).fetchone()[0]
                 return {'toc': [self._public_toc(row) for row in rows], 'draft_revision': rev}
 
-            target_siblings.insert(clamped_pos, node_id)
             ts = now()
-            con.execute(
-                'UPDATE prd_project_toc SET parent_id=? WHERE project_id=? AND id=?',
-                (target_parent_id, project_id, node_id),
-            )
-            sibling_groups = (target_siblings,) if same_parent else (source_siblings, target_siblings)
-            con.executemany(
-                'UPDATE prd_project_toc SET position=?, updated_at=? WHERE project_id=? AND id=?',
-                ((position, ts, project_id, sibling_id)
-                 for siblings in sibling_groups for position, sibling_id in enumerate(siblings)),
-            )
+            if position_changed:
+                target_siblings.insert(clamped_pos, node_id)
+                con.execute(
+                    'UPDATE prd_project_toc SET parent_id=? WHERE project_id=? AND id=?',
+                    (target_parent_id, project_id, node_id),
+                )
+                sibling_groups = (target_siblings,) if same_parent else (source_siblings, target_siblings)
+                con.executemany(
+                    'UPDATE prd_project_toc SET position=?, updated_at=? WHERE project_id=? AND id=?',
+                    ((position, ts, project_id, sibling_id)
+                     for siblings in sibling_groups for position, sibling_id in enumerate(siblings)),
+                )
+            if enable_ancestors:
+                con.execute(
+                    """WITH RECURSIVE ancestors(id) AS (
+                           SELECT ? UNION SELECT t.parent_id FROM prd_project_toc t
+                           JOIN ancestors a ON t.id=a.id WHERE t.project_id=?
+                       )
+                       UPDATE prd_project_toc SET enabled=1, updated_at=?
+                       WHERE project_id=? AND enabled=0 AND id IN (SELECT id FROM ancestors)""",
+                    (target_parent_id, project_id, ts, project_id),
+                )
             rev = self._bump_revision(con, project_id, actor.id)
             audit(con, actor.id, project_id, 'prd.toc.move', node_id)
             toc = [
@@ -890,6 +918,9 @@ class PrdProjectService:
             row = con.execute('SELECT * FROM prd_project_toc WHERE id=? AND project_id=?', (node_id, project_id)).fetchone()
             if not row:
                 raise FactoryError('NOT_FOUND', '目录节点不存在')
+            expected_updated_at = payload.get('expected_updated_at')
+            if expected_updated_at and row['updated_at'] != expected_updated_at:
+                raise FactoryError('REVISION_CONFLICT', '目录节点已更新，请刷新后重试')
             title = _clean_text(payload.get('title', row['title']), '章节标题', 200, required=True)
             enabled = int(bool(payload['enabled'])) if 'enabled' in payload else row['enabled']
             parent_id = payload.get('parent_id', row['parent_id'])
@@ -908,7 +939,10 @@ class PrdProjectService:
                 ancestor_id = ancestor['parent_id']
             position = int(payload['position']) if 'position' in payload else row['position']
             free_json = _encode(normalize_doc(payload['free_content'])) if ('free_content' in payload and row['node_kind'] == 'section') else row['free_content_json']
-            ts = now()
+            ts = max(
+                datetime.fromisoformat(now()),
+                datetime.fromisoformat(row['updated_at']) + timedelta(microseconds=1),
+            ).isoformat()
             con.execute(
                 'UPDATE prd_project_toc SET title=?, enabled=?, parent_id=?, position=?, free_content_json=?, updated_at=? WHERE id=?',
                 (title, enabled, parent_id, position, free_json, ts, node_id),
