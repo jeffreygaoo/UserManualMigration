@@ -302,6 +302,77 @@ describe('applyOptimisticTocMove', () => {
             }),
         ).toBe(toc);
     });
+
+    it('synchronously enables target parent and ancestor chain when moving an enabled node into a disabled branch (#48)', () => {
+        const toc: PrdTocNode[] = [
+            makeNode('sec_root_disabled', { parent_id: null, position: 0, enabled: false }),
+            makeNode('sec_child_disabled', { parent_id: 'sec_root_disabled', position: 0, enabled: false }),
+            makeNode('req_sibling_disabled', {
+                parent_id: 'sec_child_disabled',
+                position: 0,
+                node_kind: 'requirement',
+                item_id: 'it_sib',
+                enabled: false,
+            }),
+            makeNode('req_enabled', {
+                parent_id: null,
+                position: 1,
+                node_kind: 'requirement',
+                item_id: 'it_en',
+                enabled: true,
+            }),
+        ];
+
+        const next = applyOptimisticTocMove(toc, {
+            node_id: 'req_enabled',
+            target_parent_id: 'sec_child_disabled',
+            target_position: 1,
+        });
+
+        const byId = new Map(next.map((n) => [n.id, n]));
+        expect(byId.get('sec_child_disabled')?.enabled).toBe(true);
+        expect(byId.get('sec_root_disabled')?.enabled).toBe(true);
+        // Existing unchecked sibling under target parent must stay unchecked
+        expect(byId.get('req_sibling_disabled')?.enabled).toBe(false);
+    });
+
+    it('enables target ancestor chain when a disabled section has an enabled descendant, and does not when entire subtree is disabled (#48)', () => {
+        const toc: PrdTocNode[] = [
+            makeNode('target_root', { parent_id: null, position: 0, enabled: false }),
+            makeNode('src_sec_partial', { parent_id: null, position: 1, enabled: false }),
+            makeNode('src_leaf_enabled', {
+                parent_id: 'src_sec_partial',
+                position: 0,
+                node_kind: 'requirement',
+                item_id: 'it_1',
+                enabled: true,
+            }),
+            makeNode('src_sec_all_off', { parent_id: null, position: 2, enabled: false }),
+            makeNode('src_leaf_off', {
+                parent_id: 'src_sec_all_off',
+                position: 0,
+                node_kind: 'requirement',
+                item_id: 'it_2',
+                enabled: false,
+            }),
+        ];
+
+        // Moving all-disabled subtree into disabled target_root keeps target_root disabled
+        const afterDisabledMove = applyOptimisticTocMove(toc, {
+            node_id: 'src_sec_all_off',
+            target_parent_id: 'target_root',
+            target_position: 0,
+        });
+        expect(afterDisabledMove.find((n) => n.id === 'target_root')?.enabled).toBe(false);
+
+        // Moving section with enabled descendant enables target_root
+        const afterPartialMove = applyOptimisticTocMove(toc, {
+            node_id: 'src_sec_partial',
+            target_parent_id: 'target_root',
+            target_position: 0,
+        });
+        expect(afterPartialMove.find((n) => n.id === 'target_root')?.enabled).toBe(true);
+    });
 });
 
 describe('listValidParentSections', () => {

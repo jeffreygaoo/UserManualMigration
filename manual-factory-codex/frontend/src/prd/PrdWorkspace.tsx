@@ -12,6 +12,7 @@ import {
     ChevronLeft,
     ChevronRight,
     Columns2,
+    Eye,
     FilePlus2,
     FolderInput,
     FolderPlus,
@@ -34,6 +35,7 @@ import {
     X,
 } from 'lucide-react';
 import { Api } from '../api';
+import { registerUnsavedGuard } from '../unsavedGuard';
 import { Badge, Button, Busy, Empty, ErrorBox, Field, Modal, Toast, useDialog } from '../ui';
 import PrdAiCompleteDrawer, { mergePendingLines } from './PrdAiCompleteDrawer';
 import PrdDeliveryPanel from './PrdDeliveryPanel';
@@ -241,6 +243,7 @@ export default function PrdWorkspace({
     const [activeSectionLabel, setActiveSectionLabel] = useState('');
     const [imageUploading, setImageUploading] = useState(false);
     const [showAiComplete, setShowAiComplete] = useState(false);
+    const [latestSectionPreview, setLatestSectionPreview] = useState<PrdTocNode | null>(null);
 
     // Upgrade field strategies
     const [upgradeChoices, setUpgradeChoices] = useState<Record<string, 'keep_project' | 'take_standard'>>({});
@@ -292,6 +295,7 @@ export default function PrdWorkspace({
     const detailReqSeqRef = useRef(0);
     const activeTocIdRef = useRef(activeTocId);
     activeTocIdRef.current = activeTocId;
+    const sectionUpdatedAtRef = useRef<string>('');
     const dataRef = useRef(data);
     dataRef.current = data;
     const collapsedTocIdsRef = useRef(collapsedTocIds);
@@ -439,8 +443,10 @@ export default function PrdWorkspace({
         setActiveSectionLabel('');
         setShowPendingModal(false);
         setShowAiComplete(false);
+        setLatestSectionPreview(null);
         if (!activeToc) {
             detailReqSeqRef.current += 1;
+            sectionUpdatedAtRef.current = '';
             setItemDetail(null);
             setDetailLoading(false);
             return;
@@ -449,10 +455,12 @@ export default function PrdWorkspace({
             detailReqSeqRef.current += 1;
             setItemDetail(null);
             setDetailLoading(false);
+            sectionUpdatedAtRef.current = activeToc.updated_at || '';
             sectionSession.resetBaseline(draftFromSection(activeToc), { clearLastSaved: true });
             return;
         }
         if (activeToc.item_id) {
+            sectionUpdatedAtRef.current = '';
             void loadItemDetail(activeToc.item_id);
         }
     }, [activeToc?.id, activeToc?.item_id, activeToc?.node_kind, projectId]);
@@ -514,22 +522,54 @@ export default function PrdWorkspace({
         if (!activeToc || activeToc.node_kind !== 'section' || !data?.can_edit) return false;
         setError('');
         const targetTocId = activeToc.id;
-        const result = await sectionSession.runSave(async ({ snapshot }) => {
-            await api.send(`/prd/projects/${projectId}/toc/${targetTocId}`, 'PUT', {
-                title: snapshot.title,
-                free_content: snapshot.free_content,
-            });
-            return { baseline: snapshot };
-        });
+        const expectedUpdatedAt = sectionUpdatedAtRef.current || activeToc.updated_at || '';
+        const result = await sectionSession.runSave<{ node?: PrdTocNode; snapshot: SectionDraft }>(
+            async ({ snapshot }) => {
+                const payload: {
+                    title: string;
+                    free_content: RichDoc;
+                    expected_updated_at?: string;
+                } = {
+                    title: snapshot.title,
+                    free_content: snapshot.free_content,
+                };
+                if (expectedUpdatedAt) {
+                    payload.expected_updated_at = expectedUpdatedAt;
+                }
+                const res = await api.send<{ node?: PrdTocNode } | undefined>(
+                    `/prd/projects/${projectId}/toc/${targetTocId}`,
+                    'PUT',
+                    payload,
+                );
+                const savedNode = res?.node;
+                if (savedNode?.updated_at) {
+                    sectionUpdatedAtRef.current = savedNode.updated_at;
+                }
+                return {
+                    baseline: savedNode ? draftFromSection(savedNode) : snapshot,
+                    result: { node: savedNode, snapshot },
+                };
+            },
+        );
         if (result.ok) {
-            const snap = sectionSession.baseline;
+            const savedNode = result.result?.node;
+            const snap = result.result?.snapshot ?? sectionSession.baseline;
+            const nextTitle = savedNode?.title ?? snap.title;
+            const nextContent = savedNode ? normalizeRichDoc(savedNode.free_content) : snap.free_content;
+            const nextUpdatedAt = savedNode?.updated_at ?? sectionUpdatedAtRef.current;
+            setLatestSectionPreview(null);
             setData((prev) =>
                 prev
                     ? {
                           ...prev,
                           toc: prev.toc.map((n) =>
                               n.id === targetTocId
-                                  ? { ...n, title: snap.title, free_content: snap.free_content }
+                                  ? {
+                                        ...n,
+                                        title: nextTitle,
+                                        free_content: nextContent,
+                                        ...(nextUpdatedAt ? { updated_at: nextUpdatedAt } : {}),
+                                    }
                                   : n,
                           ),
                       }
@@ -541,6 +581,48 @@ export default function PrdWorkspace({
         }
         return false;
     }, [activeToc, api, data?.can_edit, projectId, refreshWorkspaceLight, sectionSession]);
+
+    const inspectLatestFreeSection = useCallback(async () => {
+        if (!activeToc || activeToc.node_kind !== 'section') return;
+        setBusy(true);
+        setError('');
+        try {
+            const ws = await api.get<PrdWorkspaceData>(`/prd/projects/${projectId}`);
+            const latestNode = ws.toc.find((n) => n.id === activeToc.id);
+            if (!latestNode) {
+                setError('未找到该自由章节的最新版本，可能已被移除。');
+                return;
+            }
+            setLatestSectionPreview(latestNode);
+        } catch (e) {
+            setError((e as Error).message);
+        } finally {
+            setBusy(false);
+        }
+    }, [activeToc, api, projectId]);
+
+    const reloadLatestFreeSection = useCallback(async () => {
+        if (!activeToc || activeToc.node_kind !== 'section') return;
+        setBusy(true);
+        setError('');
+        try {
+            const ws = await api.get<PrdWorkspaceData>(`/prd/projects/${projectId}`);
+            setData(ws);
+            const latestNode = ws.toc.find((n) => n.id === activeToc.id);
+            setLatestSectionPreview(null);
+            if (!latestNode) {
+                setError('该自由章节已在服务端被移除。');
+                return;
+            }
+            sectionUpdatedAtRef.current = latestNode.updated_at || '';
+            sectionSession.resetBaseline(draftFromSection(latestNode), { clearLastSaved: true });
+            setNotice('已重新加载最新章节内容。');
+        } catch (e) {
+            setError((e as Error).message);
+        } finally {
+            setBusy(false);
+        }
+    }, [activeToc, api, projectId, sectionSession.resetBaseline]);
 
     const saveCurrentEntity = useCallback(async (): Promise<boolean> => {
         if (activeToc?.node_kind === 'section') {
@@ -569,13 +651,31 @@ export default function PrdWorkspace({
         [activeToc?.node_kind, dialog, itemDetail, itemSession, saveFreeSection, saveRequirementItem, sectionSession],
     );
 
+    const activeSessionDirty =
+        activeToc?.node_kind === 'section'
+            ? sectionSession.isDirty
+            : activeToc?.node_kind === 'requirement' && Boolean(itemDetail)
+              ? itemSession.isDirty
+              : false;
+
+    const confirmLeaveCurrentRef = useRef(confirmLeaveCurrent);
+    confirmLeaveCurrentRef.current = confirmLeaveCurrent;
+
+    useEffect(() => {
+        if (tab !== 'author' || !activeSessionDirty) return;
+        return registerUnsavedGuard(`prd-workspace:${projectId}`, () =>
+            confirmLeaveCurrentRef.current('当前条目存在未保存修改，是否保存后再离开？'),
+        );
+    }, [tab, activeSessionDirty, projectId]);
+
     const anyModalOpen =
         showAdopt ||
         showCustom ||
         Boolean(childModalParent) ||
         Boolean(moveModalNode) ||
         showBatchReplace ||
-        showPendingModal;
+        showPendingModal ||
+        Boolean(latestSectionPreview);
 
     useCtrlSaveShortcut(
         tab === 'author' &&
@@ -1092,6 +1192,7 @@ export default function PrdWorkspace({
     async function addTocSection(parentId: string | null = null, titleOverride?: string) {
         const title = (titleOverride ?? newSecTitle).trim();
         if (!title) return;
+        if (!(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再继续？'))) return;
         setBusy(true);
         setError('');
         try {
@@ -1114,6 +1215,10 @@ export default function PrdWorkspace({
         }
     }
 
+    async function addTopSection() {
+        await addTocSection(null);
+    }
+
     async function submitAddChildModal(e: React.FormEvent) {
         e.preventDefault();
         if (!childModalParent) return;
@@ -1123,6 +1228,7 @@ export default function PrdWorkspace({
         }
         const title = childReqTitle.trim();
         if (!title) return;
+        if (!(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再继续？'))) return;
         setBusy(true);
         setError('');
         try {
@@ -1229,6 +1335,8 @@ export default function PrdWorkspace({
     }
 
     async function commitAdopt() {
+        if (!pickedReqIds.length) return;
+        if (!(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再继续？'))) return;
         setBusy(true);
         try {
             const hasOverrides = Object.keys(pickedVersionOverrides).length > 0;
@@ -1251,6 +1359,7 @@ export default function PrdWorkspace({
     async function createCustomItem(e: React.FormEvent) {
         e.preventDefault();
         if (!customTitle.trim()) return;
+        if (!(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再继续？'))) return;
         setBusy(true);
         try {
             const res = await api.send<{ toc_id: string }>(`/prd/projects/${projectId}/items`, 'POST', {
@@ -1431,12 +1540,6 @@ export default function PrdWorkspace({
             : activeToc?.node_kind === 'requirement' && itemDetail
               ? itemSession.status
               : 'clean';
-    const activeSessionDirty =
-        activeToc?.node_kind === 'section'
-            ? sectionSession.isDirty
-            : activeToc?.node_kind === 'requirement' && itemDetail
-              ? itemSession.isDirty
-              : false;
     const isCurrentSaving =
         activeToc?.node_kind === 'section' ? sectionSession.isSaving : itemSession.isSaving;
 
@@ -2031,7 +2134,7 @@ export default function PrdWorkspace({
                         onKeyDown={(e) => {
                             if (e.key === 'Enter' && newSecTitle.trim()) {
                                 e.preventDefault();
-                                void addTocSection(null);
+                                void addTopSection();
                             }
                         }}
                         style={{ flex: 1, minWidth: 0 }}
@@ -2039,7 +2142,7 @@ export default function PrdWorkspace({
                     <Button
                         disabled={busy || !newSecTitle.trim()}
                         title="新增顶层章节"
-                        onClick={() => void addTocSection(null)}
+                        onClick={() => void addTopSection()}
                     >
                         <FolderPlus size={14} />
                     </Button>
@@ -2361,6 +2464,35 @@ export default function PrdWorkspace({
                                 </div>
                             </div>
                         )}
+                        {sectionSession.status === 'conflict' && activeToc?.node_kind === 'section' && (
+                            <div className="prd-version-conflict-banner" role="alert" data-testid="prd-section-conflict-banner">
+                                <div>
+                                    <strong>服务端已有更新</strong>
+                                    <span style={{ marginLeft: 8 }}>
+                                        {sectionSession.errorMessage || '该自由章节已被其他会话修改，你的本地输入已保留。'}
+                                    </span>
+                                </div>
+                                <div className="prd-inline-actions">
+                                    <Button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => void inspectLatestFreeSection()}
+                                    >
+                                        <Eye size={13} />
+                                        查看最新内容
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        kind="primary"
+                                        disabled={busy}
+                                        onClick={() => void reloadLatestFreeSection()}
+                                    >
+                                        <RefreshCw size={13} />
+                                        重新加载最新内容
+                                    </Button>
+                                </div>
+                            </div>
+                        )}
                         {itemSession.status === 'error' && itemSession.errorMessage && (
                             <ErrorBox error={itemSession.errorMessage} onClose={() => itemSession.clearError()} />
                         )}
@@ -2447,6 +2579,36 @@ export default function PrdWorkspace({
                         <Busy />
                     )}
                 </PrdEditorShell>
+            )}
+
+            {latestSectionPreview && (
+                <Modal
+                    title={`自由章节最新内容：${latestSectionPreview.title}`}
+                    onClose={() => setLatestSectionPreview(null)}
+                >
+                    <div data-testid="prd-section-latest-modal">
+                        <Field label="章节标题">
+                            <input value={latestSectionPreview.title} disabled />
+                        </Field>
+                        <Field label="章节正文">
+                            <PrdRichEditor
+                                key={`sec-preview-${latestSectionPreview.id}-${latestSectionPreview.updated_at}`}
+                                identity={`sec-preview-${latestSectionPreview.id}-${latestSectionPreview.updated_at}`}
+                                entityKey={`sec-preview-${latestSectionPreview.id}`}
+                                value={latestSectionPreview.free_content}
+                                editable={false}
+                                hideToolbar
+                                autoGrow
+                                label="最新章节正文预览"
+                            />
+                        </Field>
+                        <div className="form-footer">
+                            <Button type="button" onClick={() => setLatestSectionPreview(null)}>
+                                关闭并返回继续编辑
+                            </Button>
+                        </div>
+                    </div>
+                </Modal>
             )}
 
             {showPendingModal && itemDetail && (
