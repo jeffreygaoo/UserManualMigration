@@ -45,6 +45,7 @@ import { usePrdAuthoringLayout } from './PrdLayoutContext';
 import PrdRequirementTreeSelect from './PrdRequirementTreeSelect';
 import PrdRichEditor from './PrdRichEditor';
 import PrdSharedToolbar from './PrdSharedToolbar';
+import PrdTocNormalizeModal from './PrdTocNormalizeModal';
 import {
     normalizeRichDoc,
     useCtrlSaveShortcut,
@@ -348,6 +349,7 @@ export default function PrdWorkspace({
     const [showPendingModal, setShowPendingModal] = useState(false);
     const [showProjectTabMenu, setShowProjectTabMenu] = useState(false);
     const [showProjectMoreMenu, setShowProjectMoreMenu] = useState(false);
+    const [showTocNormalize, setShowTocNormalize] = useState(false);
     const [activeEditor, setActiveEditor] = useState<Editor | null>(null);
     const [activeSectionLabel, setActiveSectionLabel] = useState('');
     const [imageUploading, setImageUploading] = useState(false);
@@ -468,6 +470,7 @@ export default function PrdWorkspace({
             if (!activeTocIdRef.current && ws.toc.length) {
                 setActiveTocId(ws.toc[0].id);
             }
+            return ws;
         } catch (e) {
             setError((e as Error).message);
         } finally {
@@ -902,6 +905,37 @@ export default function PrdWorkspace({
         setReplacePreview(null);
         setReplaceSelectedIds([]);
         setReplaceError('');
+    }
+
+    async function openTocNormalize() {
+        setShowProjectMoreMenu(false);
+        if (await confirmLeaveCurrent('整理章节层级前，当前条目存在未保存修改，是否先保存？')) {
+            setShowTocNormalize(true);
+        }
+    }
+
+    async function finishTocNormalize(message: string, result: { toc: PrdTocNode[]; draft_revision: number }) {
+        const refreshed = await reload();
+        const nodes = refreshed?.toc ?? result.toc;
+        if (!refreshed) {
+            setData((previous) => previous && {
+                ...previous,
+                toc: result.toc,
+                workspace: { ...previous.workspace, draft_revision: result.draft_revision },
+            });
+        }
+        const node = nodes.find((entry) => entry.id === activeTocIdRef.current);
+        if (!node) {
+            setActiveTocId(nodes[0]?.id ?? '');
+        } else if (node.node_kind === 'section') {
+            sectionUpdatedAtRef.current = node.updated_at;
+            setLatestSectionPreview(null);
+            sectionSession.resetBaseline(draftFromSection(node), { clearLastSaved: true });
+        } else {
+            itemSession.resetBaseline(itemSession.baseline);
+        }
+        setNotice(message);
+        setShowTocNormalize(false);
     }
 
     async function previewBatchReplace() {
@@ -1854,6 +1888,10 @@ export default function PrdWorkspace({
                                         <Replace size={13} />
                                         批量替换
                                     </button>
+                                    <button type="button" role="menuitem" onClick={() => void openTocNormalize()}>
+                                        <ListChecks size={13} />
+                                        整理章节层级
+                                    </button>
                                 </div>
                             )}
                         </div>
@@ -2497,6 +2535,15 @@ export default function PrdWorkspace({
 
     return (
         <div className="prd-workspace-root-wrap" data-testid="prd-workspace-root">
+            {showTocNormalize && data.can_edit && (
+                <PrdTocNormalizeModal
+                    key={projectId}
+                    api={api}
+                    projectId={projectId}
+                    onClose={() => setShowTocNormalize(false)}
+                    onComplete={finishTocNormalize}
+                />
+            )}
             {notice && <Toast message={notice} tone="success" onClose={() => setNotice('')} />}
             {tocMoveError && (
                 <Toast message={tocMoveError} tone="error" onClose={() => setTocMoveError('')} />
