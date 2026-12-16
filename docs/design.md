@@ -21,3 +21,23 @@
    - 点击「返回评审交付」走 `confirmLeaveIfDirty` 离开保护，切回 `delivery` 页签后自动触发一次 `runValidation()` 重新校验刷新阻断列表。
 5. **#46「PRD 编写工作台」来源与差异栏「已定制字段」中文汉化**（`PrdWorkspace.tsx`、`types.ts`）：
    - 新增 `CUSTOMIZED_FIELD_LABELS` 映射：`title`→`子功能名称`、`preconditions`→`前提条件`、`description`→`需求说明`、`constraints`→`约束及异常管理`、`implementation_status`→`实现状态`、`pending_items`→`待确认事项`（未知键回退原值），替换右侧「来源、版本与差异」面板中原始英文键展示。
+
+
+---
+
+## V1.2.10 健壮性与编辑体验闭环方案（Backlog #48 ~ #52）
+
+> 覆盖范围：`#48`（目录移动与导出勾选一致）、`#49`（创建/选配切换前未保存保护）、`#50`（自由章节并发冲突校验）、`#51`（浏览器前进/后退统一离开保护）、`#52`（表格快捷栏选区命令可用态与范围提示）。
+> 数据库兼容性：保持 **Schema 7**，零迁移。
+
+### 1. 后端方案（BE-1 ~ BE-3）
+- **BE-1（#48）**：`prd_project.py::move_toc_node` 移动节点时，若被移动节点自身或其后代存在 `enabled=1` 节点且 `target_parent_id` 非空，同事务内递归启用 `target_parent_id` 及其祖先链（不改写目标章节下其他原有子节点勾选态），确保目录、校验与 Word 导出范围 100% 一致。
+- **BE-2（#50）**：`PUT /api/v1/prd/projects/{project_id}/toc/{node_id}` 扩展可选参数 `expected_updated_at: str | None = None`。传入时与当前行 `updated_at` 比对，不一致则抛出 `409 REVISION_CONFLICT`（附最新服务端节点摘要）；更新写入时保证 `updated_at` 严格递增（同毫秒防碰撞）。同步刷新 `docs/openapi.json`。
+- **BE-3（单元测试）**：扩展 `tests/test_prd_toc_move.py` 与新增 `tests/test_prd_v1210_enhancements.py`，覆盖 #48（移入未勾选章节后祖先链自动启用、其他兄弟未勾选状态保持、Word 导出包含该需求）与 #50（并发保存自由章节第二次返回 409 且不覆盖首写）。
+
+### 2. 前端方案（FE-1 ~ FE-5）
+- **FE-1（#48）**：`tocDragDrop.ts::applyOptimisticTocMove` 同步实现乐观启用祖先链逻辑，避免拖拽与「移动到…」瞬间闪烁。
+- **FE-2（#49）**：`PrdWorkspace.tsx` 中 `addTopSection`、`submitAddChildModal`、`createCustomItem`、`commitAdopt` 提交前统一调用 `confirmLeaveCurrent(...)`（三选弹窗：保存并继续 / 放弃修改 / 取消），取消或保存失败留在原条目并保留输入。
+- **FE-3（#50）**：`PrdWorkspace.tsx` 自由章节保存携带 `expected_updated_at`，遇 409 时进入 `sectionSession` 的 `conflict` 态，保留本地标题与正文，展示冲突横幅并提供「查看最新内容」与「重新加载最新内容」。
+- **FE-4（#51）**：新增全局轻量离开守卫注册表 `frontend/src/unsavedGuard.ts`，`PrdWorkspace` / `PrdLibrary` / `PrdImportReview` 脏态自动注册三选守卫；`App.tsx` 的 `hashchange`（浏览器前进/后退）与主菜单切页统一接入该守卫并兼容 `window.onbeforeunload`，取消后恢复原路由且保留正文。
+- **FE-5（#52）**：`PrdSharedToolbar.tsx` 表格快捷栏实时绑定 `editor.can().mergeCells()` / `splitCell()` / 行列增删等命令可用态并配禁用提示；当处于 `CellSelection` 时展示选中范围（如 `已选 2×2 单元格`），点击命令保留选区。
