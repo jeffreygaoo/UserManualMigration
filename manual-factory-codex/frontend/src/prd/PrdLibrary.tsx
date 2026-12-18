@@ -35,6 +35,7 @@ import type {
     ImplementationStatus,
     PrdDeleteRequirementResult,
     PrdProductLine,
+    PrdRequirementBatchDeleteResult,
     PrdRequirementDetail,
     PrdRequirementSummary,
     PrdRequirementVersion,
@@ -126,6 +127,11 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
     const [lines, setLines] = useState<PrdProductLine[]>([]);
     const [selectedLine, setSelectedLine] = useState<string>('');
     const [reqs, setReqs] = useState<PrdRequirementSummary[]>([]);
+    const [loadedLine, setLoadedLine] = useState('');
+    const listRequest = useRef(0);
+    const [batchMode, setBatchMode] = useState(false);
+    const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+    const [batchError, setBatchError] = useState('');
     const [pathSuggestions, setPathSuggestions] = useState<{ lineId: string; requirements: PrdRequirementSummary[] } | null>(null);
     const [query, setQuery] = useState('');
     const [loading, setLoading] = useState(true);
@@ -205,6 +211,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
     const isBusy = busy || session.isSaving;
 
     const reload = async () => {
+        const request = ++listRequest.current;
         try {
             const [pl, list] = await Promise.all([
                 api.get<PrdProductLine[]>('/prd/product-lines'),
@@ -212,12 +219,14 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                     `/prd/requirements${selectedLine ? `?product_line_id=${encodeURIComponent(selectedLine)}` : ''}`,
                 ),
             ]);
+            if (request !== listRequest.current) return;
             setLines(pl);
             setReqs(list);
+            setLoadedLine(selectedLine);
         } catch (e) {
-            setError((e as Error).message);
+            if (request === listRequest.current) setError((e as Error).message);
         } finally {
-            setLoading(false);
+            if (request === listRequest.current) setLoading(false);
         }
     };
 
@@ -262,11 +271,43 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
             onChange={(path) => session.updateValue((prev) => ({ ...prev, submodule_path: path }))}
         />
     );
-    const filtered = reqs.filter((r) => {
-        if (!query.trim()) return true;
+    const filtered = useMemo(() => {
         const q = query.toLowerCase();
-        return (r.title + ' ' + r.req_code + ' ' + r.module_name + ' ' + r.submodule_name).toLowerCase().includes(q);
-    });
+        return q.trim()
+            ? reqs.filter((r) => [r.title, r.req_code, r.module_name, r.submodule_name].join(' ').toLowerCase().includes(q))
+            : reqs;
+    }, [query, reqs]);
+    const deletableIds = useMemo(() => new Set(
+        filtered.filter((r) => (r.referenced_project_count || 0) === 0).map((r) => r.id),
+    ), [filtered]);
+    const batchActive = isAdmin && batchMode;
+    const batchControlsDisabled = isBusy || loadedLine !== selectedLine;
+    const selectedCount = loadedLine === selectedLine
+        ? [...selectedIds].filter((id) => deletableIds.has(id)).length
+        : 0;
+
+    useEffect(() => {
+        if (loadedLine !== selectedLine) return;
+        setSelectedIds((ids) => {
+            const retained = [...ids].filter((id) => deletableIds.has(id));
+            return retained.length === ids.size ? ids : new Set(retained);
+        });
+    }, [deletableIds, loadedLine, selectedLine]);
+
+    function toggleSelection(id: string) {
+        if (batchControlsDisabled || !deletableIds.has(id)) return;
+        setSelectedIds((ids) => {
+            const next = new Set(ids);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    }
+
+    function exitBatchMode() {
+        setBatchMode(false);
+        setSelectedIds(new Set());
+    }
 
     const currentListIndex = detail ? filtered.findIndex((r) => r.id === detail.id) : -1;
     const prevReq = currentListIndex > 0 ? filtered[currentListIndex - 1] : null;
@@ -467,6 +508,10 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
         if (!(await confirmLeaveCurrent('当前抽屉存在未保存修改，是否保存后再关闭抽屉？'))) {
             return;
         }
+        closeDrawer();
+    }
+
+    function closeDrawer() {
         setEditing(false);
         setEditingDraftId(null);
         setVersionConflict(null);
@@ -699,13 +744,8 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
         try {
             const res = await api.send<PrdDeleteRequirementResult>(`/prd/requirements/${detail.id}`, 'DELETE', {});
             const removedTitle = `${detail.req_code}「${detail.title}」`;
-            setEditing(false);
-            setEditingDraftId(null);
-            setVersionConflict(null);
-            setShowAiComplete(false);
+            closeDrawer();
             setDetail(null);
-            setDrawerMode(null);
-            setDrawerFullscreen(false);
             setNotice(
                 res?.cleanup_pending
                     ? `已永久删除标准需求 ${removedTitle}（部分图片资产将在后台继续清理）。`
@@ -728,6 +768,51 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
             } else {
                 setError((e as Error).message);
             }
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function deleteSelectedRequirements() {
+        if (!batchActive || batchControlsDisabled) return;
+        const requirementIds = [...selectedIds].filter((id) => deletableIds.has(id));
+        if (!requirementIds.length) return;
+        setBusy(true);
+        try {
+            const confirmed = await dialog.confirm({
+                title: '确认批量永久删除',
+                message: `确认永久删除所选的 ${requirementIds.length} 条标准需求及其全部版本？删除后不可恢复。已被项目引用的需求将自动跳过，可改用归档。`,
+                confirmText: '确认删除',
+                tone: 'danger',
+            });
+            if (!confirmed) return;
+
+            setError('');
+            setBatchError('');
+            setNotice('');
+            const result = await api.send<PrdRequirementBatchDeleteResult>(
+                '/prd/requirements/batch-delete',
+                'POST',
+                { requirement_ids: requirementIds },
+            );
+            if (drawerMode === 'detail' && detail && result.deleted_ids.includes(detail.id)) {
+                closeDrawer();
+                setDetail(null);
+            }
+            const skipped = result.skipped_in_use.length;
+            if (result.deleted_count > 0) {
+                setNotice(skipped
+                    ? `已永久删除 ${result.deleted_count} 条标准需求，另有 ${skipped} 条因已被项目引用自动跳过。`
+                    : `已永久删除 ${result.deleted_count} 条标准需求。`);
+            } else if (skipped) {
+                setBatchError(`有 ${skipped} 条标准需求已被项目引用，暂不支持物理删除，请改用归档。`);
+            } else {
+                setBatchError('所选标准需求已不存在。');
+            }
+            setSelectedIds(new Set());
+            await reload();
+        } catch (e) {
+            setBatchError((e as Error).message);
         } finally {
             setBusy(false);
         }
@@ -769,6 +854,7 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
 
             {!drawerMode && <ErrorBox error={error} onClose={() => setError('')} />}
             {notice && <Toast message={notice} tone="success" onClose={() => setNotice('')} />}
+            {batchError && <Toast message={batchError} tone="error" onClose={() => setBatchError('')} />}
 
             {tab === 'import' && canMaintain ? (
                 <PrdImportReview api={api} productLines={lines} selectedLine={selectedLine} onPublished={() => void reload()} />
@@ -779,12 +865,12 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                     <div className="prd-card prd-library-rail">
                         <h3>产品线目录</h3>
                         <div className="prd-line-list prd-thin-scroll">
-                            <button className={`prd-line-btn ${!selectedLine ? 'active' : ''}`} onClick={() => setSelectedLine('')}>
+                            <button className={`prd-line-btn ${!selectedLine ? 'active' : ''}`} disabled={batchActive && isBusy} onClick={() => setSelectedLine('')}>
                                 <span>全部产品线</span>
                                 <Badge tone="neutral">{lines.reduce((acc, l) => acc + l.requirement_count, 0)}</Badge>
                             </button>
                             {lines.map((l) => (
-                                <button key={l.id} className={`prd-line-btn ${selectedLine === l.id ? 'active' : ''}`} onClick={() => setSelectedLine(l.id)}>
+                                <button key={l.id} className={`prd-line-btn ${selectedLine === l.id ? 'active' : ''}`} disabled={batchActive && isBusy} onClick={() => setSelectedLine(l.id)}>
                                     <span>{l.name}</span>
                                     <Badge tone="neutral">{l.requirement_count}</Badge>
                                 </button>
@@ -797,22 +883,65 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                             <h3>子功能条目 ({filtered.length})</h3>
                             <label className="search">
                                 <Search size={15} />
-                                <input placeholder="搜索编号、名称或模块" value={query} onChange={(e) => setQuery(e.target.value)} />
+                                <input placeholder="搜索编号、名称或模块" value={query} disabled={batchActive && isBusy} onChange={(e) => setQuery(e.target.value)} />
                             </label>
+                            {isAdmin && (
+                                <Button type="button" data-testid="prd-lib-batch-toggle" aria-pressed={batchActive}
+                                    disabled={isBusy} onClick={() => batchActive ? exitBatchMode() : setBatchMode(true)}>
+                                    <Trash2 size={14} />批量删除
+                                </Button>
+                            )}
                         </div>
 
-                        {!filtered.length ? (
+                        {batchActive && (
+                            <div className="prd-lib-batch-bar" data-testid="prd-lib-batch-bar">
+                                <span aria-live="polite">已选 {selectedCount} 条</span>
+                                <Button type="button" disabled={batchControlsDisabled || !deletableIds.size}
+                                    onClick={() => setSelectedIds(new Set(deletableIds))}>
+                                    全选当前可删 ({loadedLine === selectedLine ? deletableIds.size : 0})
+                                </Button>
+                                <Button type="button" disabled={isBusy || !selectedIds.size} onClick={() => setSelectedIds(new Set())}>
+                                    清空选择
+                                </Button>
+                                <Button type="button" kind="danger" disabled={batchControlsDisabled || !selectedCount}
+                                    data-testid="prd-lib-batch-delete-btn" onClick={() => void deleteSelectedRequirements()}>
+                                    永久删除所选 ({selectedCount})
+                                </Button>
+                                <Button type="button" disabled={isBusy} onClick={exitBatchMode}>退出批量</Button>
+                            </div>
+                        )}
+
+                        {batchActive && loadedLine !== selectedLine ? (
+                            error ? null : <Busy />
+                        ) : !filtered.length ? (
                             <Empty title="暂无标准需求">可点击右上角「新增标准子功能」手工建库，或通过「导入 Word 需规」解析历史文档。</Empty>
                         ) : (
                             <div className="prd-list prd-library-list prd-thin-scroll" data-testid="prd-library-list">
                                 {filtered.map((r) => (
                                     <div
                                         key={r.id}
-                                        className={`prd-row prd-library-row ${drawerMode === 'detail' && detail?.id === r.id ? 'selected' : ''}`}
+                                        className={`prd-row prd-library-row ${drawerMode === 'detail' && detail?.id === r.id ? 'selected' : ''}${batchActive && selectedIds.has(r.id) ? ' batch-selected' : ''}`}
                                         data-testid={`prd-library-row-${r.id}`}
-                                        onClick={() => void openDetail(r.id)}
+                                        onClick={() => {
+                                            if (batchActive && batchControlsDisabled) return;
+                                            if (batchActive && deletableIds.has(r.id)) toggleSelection(r.id);
+                                            else void openDetail(r.id);
+                                        }}
                                         style={{ cursor: 'pointer' }}
                                     >
+                                        {batchActive && (
+                                            <input type="checkbox" className="prd-lib-row-selection"
+                                                aria-label={`选择 ${r.req_code} ${r.title}`}
+                                                data-testid={`prd-lib-select-${r.id}`}
+                                                checked={selectedIds.has(r.id) && deletableIds.has(r.id)}
+                                                disabled={batchControlsDisabled || !deletableIds.has(r.id)}
+                                                title={(r.referenced_project_count || 0) > 0
+                                                    ? `已被 ${r.referenced_project_count} 个项目引用，暂不支持物理删除，请改用归档`
+                                                    : undefined}
+                                                onClick={(e) => e.stopPropagation()}
+                                                onChange={() => toggleSelection(r.id)}
+                                            />
+                                        )}
                                         <div className="prd-row-main">
                                             <b>{r.req_code} · {r.title}</b>
                                             <div className="prd-row-meta">
@@ -820,6 +949,9 @@ export default function PrdLibrary({ api, actor }: { api: Api; actor: Actor }) {
                                                 <Badge tone={r.edit_status === 'published' ? 'green' : 'neutral'}>{EDIT_LABELS[r.edit_status]}</Badge>
                                                 <Badge tone={r.implementation_status === 'implemented' ? 'green' : r.implementation_status === 'pending_confirmation' ? 'amber' : 'neutral'}>{IMPL_LABELS[r.implementation_status]}</Badge>
                                                 <span>{r.latest_version_no > 0 ? `v${r.latest_version_no}` : '未发布'}</span>
+                                                {batchActive && (r.referenced_project_count || 0) > 0 && (
+                                                    <Badge tone="neutral">已引用 {r.referenced_project_count} 项目</Badge>
+                                                )}
                                                 {!!r.pending_items.length && <Badge tone="amber">待确认 {r.pending_items.length}</Badge>}
                                             </div>
                                         </div>

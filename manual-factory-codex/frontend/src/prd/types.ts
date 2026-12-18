@@ -81,6 +81,7 @@ export type PrdRequirementSummary = {
     latest_version_id: string | null;
     latest_version_no: number;
     published_versions?: PrdPublishedVersionBrief[];
+    referenced_project_count?: number;
     draft_count: number;
     pending_items: string[];
     dependencies: string[];
@@ -597,6 +598,16 @@ export type PrdDeleteRequirementResult = {
     id: string;
     removed_versions: number;
     removed_assets: number;
+    cleanup_pending: boolean;
+};
+
+export type PrdRequirementBatchDeleteResult = {
+    deleted_ids: string[];
+    deleted_count: number;
+    removed_versions: number;
+    removed_assets: number;
+    skipped_in_use: Array<{ id: string; req_code: string; title: string; project_count: number }>;
+    not_found_ids: string[];
     cleanup_pending: boolean;
 };
 
