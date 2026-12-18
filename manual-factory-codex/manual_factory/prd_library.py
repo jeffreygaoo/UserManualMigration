@@ -597,6 +597,10 @@ class PrdLibrary:
         """
         with self.db.read(snapshot=True) as con:
             rows = con.execute(sql, params).fetchall()
+            project_counts = dict(con.execute(
+                'SELECT source_requirement_id, COUNT(DISTINCT project_id) FROM prd_project_items '
+                'WHERE source_requirement_id IS NOT NULL GROUP BY source_requirement_id',
+            ).fetchall())
             versions_by_req = {}
             for version in con.execute(
                 f"""SELECT pv.requirement_id, pv.id, pv.version_no, pv.published_at, pv.submodule_path_json
@@ -617,6 +621,7 @@ class PrdLibrary:
                 d.update(_public_submodule(d))
                 del d['submodule_path_json']
                 d['published_versions'] = versions_by_req.get(d['id'], [])
+                d['referenced_project_count'] = project_counts.get(d['id'], 0)
                 d['pending_items'] = json.loads(d.pop('latest_pending_json') or '[]')
                 d['dependencies'] = json.loads(d.pop('dependencies_json') or '[]')
                 d['applicable_versions'] = json.loads(d.pop('applicable_versions_json') or '[]')
@@ -914,36 +919,81 @@ class PrdLibrary:
                     'PRD_REQUIREMENT_IN_USE',
                     f'该标准需求已被 {count} 个项目引用，暂不支持物理删除，请改用归档',
                 )
-            body_columns = 'preconditions_json, description_json, constraints_json'
-            versions = con.execute(
-                f'SELECT {body_columns} FROM prd_requirement_versions WHERE requirement_id=?', (req_id,),
-            ).fetchall()
-            asset_ids = {aid for row in versions for doc in row for aid in extract_asset_ids(json.loads(doc))}
-            con.execute('DELETE FROM prd_requirements WHERE id=?', (req_id,))
-            if asset_ids:
-                remaining = con.execute(
-                    f'SELECT {body_columns} FROM prd_requirement_versions UNION ALL '
-                    f'SELECT {body_columns} FROM prd_import_candidates',
-                )
-                for row in remaining:
-                    for doc in row:
-                        asset_ids.difference_update(extract_asset_ids(json.loads(doc)))
-                    if not asset_ids:
-                        break
-            keys = set()
-            removed_assets = 0
-            for aid in asset_ids:
-                asset = con.execute(
-                    "DELETE FROM prd_assets WHERE id=? AND scope_kind='standard' RETURNING storage_key, thumb_key",
-                    (aid,),
-                ).fetchone()
-                if asset:
-                    removed_assets += 1
-                    keys.update(asset)
+            removed_versions, removed_assets, keys = self._delete_requirements(con, [req_id])
             audit(con, actor.id, None, 'prd.requirement.delete', req_id)
         _, cleanup_pending = self._cleanup_asset_files(keys)
-        return dict(deleted=True, id=req_id, removed_versions=len(versions),
+        return dict(deleted=True, id=req_id, removed_versions=removed_versions,
                     removed_assets=removed_assets, cleanup_pending=cleanup_pending)
+
+    def batch_delete_requirements(self, actor, requirement_ids: list[str]) -> dict[str, Any]:
+        self.require_admin(actor)
+        requirement_ids = list(dict.fromkeys(requirement_ids))
+        if not 1 <= len(requirement_ids) <= 500:
+            raise FactoryError('INPUT_INVALID', '每批请选择 1 至 500 条不同的标准需求')
+
+        deleted_ids = []
+        skipped_in_use = []
+        not_found_ids = []
+        removed_versions = removed_assets = 0
+        keys = set()
+        placeholders = ','.join('?' for _ in requirement_ids)
+        with self.db.transaction() as con:
+            requirements = {
+                row['id']: row for row in con.execute(
+                    f'SELECT id, req_code, title FROM prd_requirements WHERE id IN ({placeholders})',
+                    requirement_ids,
+                )
+            }
+            project_counts = dict(con.execute(
+                'SELECT source_requirement_id, COUNT(DISTINCT project_id) FROM prd_project_items '
+                f'WHERE source_requirement_id IN ({placeholders}) GROUP BY source_requirement_id',
+                requirement_ids,
+            ).fetchall())
+            for req_id in requirement_ids:
+                if req_id not in requirements:
+                    not_found_ids.append(req_id)
+                elif req_id in project_counts:
+                    skipped_in_use.append(dict(requirements[req_id], project_count=project_counts[req_id]))
+                else:
+                    deleted_ids.append(req_id)
+            if deleted_ids:
+                removed_versions, removed_assets, keys = self._delete_requirements(con, deleted_ids)
+                audit(con, actor.id, None, 'prd.requirement.batch_delete', _encode(deleted_ids))
+        _, cleanup_pending = self._cleanup_asset_files(keys)
+        return dict(deleted_ids=deleted_ids, deleted_count=len(deleted_ids), removed_versions=removed_versions,
+                    removed_assets=removed_assets, skipped_in_use=skipped_in_use, not_found_ids=not_found_ids,
+                    cleanup_pending=cleanup_pending)
+
+    def _delete_requirements(self, con, requirement_ids: list[str]) -> tuple[int, int, set[str]]:
+        body_columns = 'preconditions_json, description_json, constraints_json'
+        placeholders = ','.join('?' for _ in requirement_ids)
+        versions = con.execute(
+            f'SELECT {body_columns} FROM prd_requirement_versions WHERE requirement_id IN ({placeholders})',
+            requirement_ids,
+        ).fetchall()
+        asset_ids = {aid for row in versions for doc in row for aid in extract_asset_ids(json.loads(doc))}
+        con.execute(f'DELETE FROM prd_requirements WHERE id IN ({placeholders})', requirement_ids)
+        if asset_ids:
+            remaining = con.execute(
+                f'SELECT {body_columns} FROM prd_requirement_versions UNION ALL '
+                f'SELECT {body_columns} FROM prd_import_candidates',
+            )
+            for row in remaining:
+                for doc in row:
+                    asset_ids.difference_update(extract_asset_ids(json.loads(doc)))
+                if not asset_ids:
+                    break
+        keys = set()
+        removed_assets = 0
+        for aid in asset_ids:
+            asset = con.execute(
+                "DELETE FROM prd_assets WHERE id=? AND scope_kind='standard' RETURNING storage_key, thumb_key",
+                (aid,),
+            ).fetchone()
+            if asset:
+                removed_assets += 1
+                keys.update(key for key in asset if key)
+        return len(versions), removed_assets, keys
 
     def upload_import_batch(self, actor, product_line_id: str, filename: str, data: bytes,
                             rule_template_id: str = DEFAULT_IMPORT_RULE_ID) -> dict[str, Any]:

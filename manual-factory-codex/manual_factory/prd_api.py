@@ -135,6 +135,7 @@ class RequirementSummaryItem(BaseModel):
     implementation_status: str
     latest_version_id: str | None = None
     latest_version_no: int
+    referenced_project_count: int = 0
     published_versions: list[PublishedVersionSummary] = Field(default_factory=list)
 
 
@@ -744,6 +745,27 @@ class RequirementDeleteResponse(StrictModel):
     cleanup_pending: bool
 
 
+class RequirementBatchDeleteRequest(StrictModel):
+    requirement_ids: list[str] = Field(description='1 to 500 distinct standard requirement IDs')
+
+
+class RequirementInUse(StrictModel):
+    id: str
+    req_code: str
+    title: str
+    project_count: int
+
+
+class RequirementBatchDeleteResponse(StrictModel):
+    deleted_ids: list[str]
+    deleted_count: int
+    removed_versions: int
+    removed_assets: int
+    skipped_in_use: list[RequirementInUse]
+    not_found_ids: list[str]
+    cleanup_pending: bool
+
+
 class ReplacementsPreviewRequest(StrictModel):
     find: str = Field(min_length=1, max_length=200)
     replace: str = Field(max_length=500)
@@ -894,6 +916,11 @@ def mount(router: APIRouter, service, Actor) -> None:
     @router.post('/prd/requirements', status_code=201)
     def prd_requirement_create(body: RequirementCreate, actor: Actor) -> dict[str, Any]:
         return lib.create_requirement(actor, **body.model_dump())
+
+    @router.post('/prd/requirements/batch-delete', operation_id='prdRequirementsBatchDelete',
+                 response_model=RequirementBatchDeleteResponse)
+    def prd_requirements_batch_delete(body: RequirementBatchDeleteRequest, actor: Actor) -> dict[str, Any]:
+        return lib.batch_delete_requirements(actor, body.requirement_ids)
 
     @router.get('/prd/requirements/{req_id}')
     def prd_requirement_get(req_id: ReqId, actor: Actor) -> dict[str, Any]:

@@ -1,3 +1,4 @@
+import json
 import os
 from io import BytesIO
 from unittest.mock import patch
@@ -99,6 +100,110 @@ class PrdV126Tests(PrdWorkflowFixture):
             result = self.req('DELETE', f"/prd/requirements/{second['id']}", actor='admin1')
         self.assertEqual(result['removed_assets'], 1)
         self.assertTrue(result['cleanup_pending'])
+
+    def test_batch_delete_mixed_selection_and_distinct_project_counts(self):
+        adopted = self.create_requirement('Adopted')
+        unused = self.create_requirement('Unused')
+        rid = adopted['id']
+        for project in (self.project_a, self.project_b):
+            self.req('POST', f'/prd/projects/{project}/adopt/commit', {'requirement_ids': [rid]}, status=201)
+        with self.service.db.transaction() as con:
+            con.execute(
+                """INSERT INTO prd_project_items (
+                       id, project_id, source_requirement_id, title, preconditions_json,
+                       description_json, constraints_json, created_by, created_at, updated_at
+                   )
+                   SELECT id || '_copy', project_id, source_requirement_id, title, preconditions_json,
+                          description_json, constraints_json, created_by, created_at, updated_at
+                   FROM prd_project_items WHERE project_id=? AND source_requirement_id=?""",
+                (self.project_a, rid),
+            )
+        rows = self.req('GET', '/prd/requirements', actor='viewer1')
+        self.assertEqual(
+            {row['id']: row['referenced_project_count'] for row in rows},
+            {rid: 2, unused['id']: 0},
+        )
+        missing = 'req_' + '0' * 32
+        result = self.req('POST', '/prd/requirements/batch-delete', {
+            'requirement_ids': [missing, rid, unused['id'], rid, missing],
+        }, actor='admin1')
+        self.assertEqual(result, dict(
+            deleted_ids=[unused['id']], deleted_count=1, removed_versions=1, removed_assets=0,
+            skipped_in_use=[dict(id=rid, req_code=adopted['req_code'], title=adopted['title'], project_count=2)],
+            not_found_ids=[missing], cleanup_pending=False,
+        ))
+        self.req('GET', f'/prd/requirements/{rid}')
+        self.req('GET', f"/prd/requirements/{unused['id']}", status=404)
+
+    def test_batch_delete_cleans_versions_and_assets(self):
+        def upload(color):
+            image = BytesIO()
+            Image.new('RGB', (24, 24), color).save(image, 'PNG')
+            response = self.client.post(
+                '/api/v1/prd/assets/upload?scope_kind=standard&scope_id=agent',
+                content=image.getvalue(), headers=self.headers(),
+            )
+            self.assertEqual(response.status_code, 201, response.text)
+            return response.json()
+
+        exclusive = upload('red')
+        shared = upload('blue')
+
+        def doc(*assets):
+            return {'type': 'doc', 'content': [
+                {'type': 'image', 'attrs': {'src': asset['src'], 'assetId': asset['id']}}
+                for asset in assets
+            ]}
+
+        first = self.create_requirement('First', description=doc(shared, exclusive))
+        second = self.create_requirement('Second', description=doc(exclusive))
+        kept = self.create_requirement('Kept', description=doc(shared))
+        self.req('POST', f"/prd/requirements/{first['id']}/drafts", status=201)
+        with self.service.db.read() as con:
+            asset_files = {
+                row['id']: [self.storage / row[key] for key in ('storage_key', 'thumb_key')]
+                for row in con.execute('SELECT id, storage_key, thumb_key FROM prd_assets')
+            }
+        for paths in asset_files.values():
+            self.assertTrue(all(path.is_file() for path in paths))
+
+        deleted_ids = [second['id'], first['id']]
+        result = self.req('POST', '/prd/requirements/batch-delete', {
+            'requirement_ids': [*deleted_ids, second['id']],
+        }, actor='admin1')
+        self.assertEqual(result, dict(
+            deleted_ids=deleted_ids, deleted_count=2, removed_versions=3, removed_assets=1,
+            skipped_in_use=[], not_found_ids=[], cleanup_pending=False,
+        ))
+        with self.service.db.read() as con:
+            self.assertEqual([row[0] for row in con.execute('SELECT id FROM prd_requirements')], [kept['id']])
+            self.assertEqual([row[0] for row in con.execute(
+                'SELECT requirement_id FROM prd_requirement_versions',
+            )], [kept['id']])
+            self.assertEqual([row[0] for row in con.execute('SELECT id FROM prd_assets')], [shared['id']])
+            records = con.execute(
+                "SELECT object_ref FROM audit_events WHERE action='prd.requirement.batch_delete'",
+            ).fetchall()
+            self.assertEqual([json.loads(row[0]) for row in records], [deleted_ids])
+        self.assertTrue(all(not path.exists() for path in asset_files[exclusive['id']]))
+        self.assertTrue(all(path.is_file() for path in asset_files[shared['id']]))
+
+    def test_batch_delete_permissions_validation_and_flags(self):
+        path = '/prd/requirements/batch-delete'
+        payload = {'requirement_ids': [self.create_requirement('Kept')['id']]}
+        for actor in ('editor1', 'viewer1'):
+            result = self.req('POST', path, payload, actor=actor, status=403)
+            self.assertEqual(result['error']['code'], 'FORBIDDEN')
+        for ids in ([], [f'req_{n:032x}' for n in range(501)]):
+            result = self.req('POST', path, {'requirement_ids': ids}, actor='admin1', status=400)
+            self.assertEqual(result['error']['code'], 'INPUT_INVALID')
+        with patch.dict(os.environ, {'MF_COMPAT_READONLY': '1'}):
+            self.req('POST', path, payload, actor='admin1', status=503)
+        with patch.dict(os.environ, {'MF_ENABLE_PRD': '0'}):
+            with TestClient(create_app(self.settings)) as client:
+                response = client.post('/api/v1' + path, json=payload, headers=self.headers('admin1'))
+                self.assertEqual(response.status_code, 403)
+        self.req('GET', f"/prd/requirements/{payload['requirement_ids'][0]}")
 
     def test_merge_deduplicates_only_preconditions_and_constraints(self):
         source = self.root / 'merge.docx'

@@ -26744,6 +26744,132 @@
         }
       }
     },
+    "/api/v1/prd/requirements/batch-delete": {
+      "post": {
+        "summary": "Prd Requirements Batch Delete",
+        "operationId": "prdRequirementsBatchDelete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequirementBatchDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequirementBatchDeleteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient Storage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ]
+      }
+    },
     "/api/v1/prd/requirements/{req_id}": {
       "get": {
         "summary": "Prd Requirement Get",
@@ -40500,6 +40626,77 @@
         ],
         "title": "ReplacementsPreviewResponse"
       },
+      "RequirementBatchDeleteRequest": {
+        "properties": {
+          "requirement_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Requirement Ids",
+            "description": "1 to 500 distinct standard requirement IDs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requirement_ids"
+        ],
+        "title": "RequirementBatchDeleteRequest"
+      },
+      "RequirementBatchDeleteResponse": {
+        "properties": {
+          "deleted_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Deleted Ids"
+          },
+          "deleted_count": {
+            "type": "integer",
+            "title": "Deleted Count"
+          },
+          "removed_versions": {
+            "type": "integer",
+            "title": "Removed Versions"
+          },
+          "removed_assets": {
+            "type": "integer",
+            "title": "Removed Assets"
+          },
+          "skipped_in_use": {
+            "items": {
+              "$ref": "#/components/schemas/RequirementInUse"
+            },
+            "type": "array",
+            "title": "Skipped In Use"
+          },
+          "not_found_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Not Found Ids"
+          },
+          "cleanup_pending": {
+            "type": "boolean",
+            "title": "Cleanup Pending"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "deleted_ids",
+          "deleted_count",
+          "removed_versions",
+          "removed_assets",
+          "skipped_in_use",
+          "not_found_ids",
+          "cleanup_pending"
+        ],
+        "title": "RequirementBatchDeleteResponse"
+      },
       "RequirementCreate": {
         "properties": {
           "product_line_id": {
@@ -40859,6 +41056,35 @@
         "type": "object",
         "title": "RequirementDraftUpdate"
       },
+      "RequirementInUse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "req_code": {
+            "type": "string",
+            "title": "Req Code"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "project_count": {
+            "type": "integer",
+            "title": "Project Count"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "req_code",
+          "title",
+          "project_count"
+        ],
+        "title": "RequirementInUse"
+      },
       "RequirementSavePublish": {
         "properties": {
           "expected_latest_version_no": {
@@ -41065,6 +41291,11 @@
           "latest_version_no": {
             "type": "integer",
             "title": "Latest Version No"
+          },
+          "referenced_project_count": {
+            "type": "integer",
+            "title": "Referenced Project Count",
+            "default": 0
           },
           "published_versions": {
             "items": {
