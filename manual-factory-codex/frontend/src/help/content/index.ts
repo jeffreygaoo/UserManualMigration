@@ -42,6 +42,11 @@ const screenshots: Record<string, [string, string]> = {
     'git-push-targets': ['push-targets', '共享推送仓库：管理员维护目标、保留路径及凭据。'],
     'git-push': ['git-push', '推送弹窗：先填写分支，再检查远端状态。'],
     'mdx-components': ['mdx-editor', 'MDX源码与实时分栏预览示例。'],
+    'prd-library': ['prd-library', '标准需求库：左侧按产品线筛选，右侧宽抽屉支持多级路径编辑与全屏编写。'],
+    'prd-import': ['prd-import', 'Word 需规导入与审核：左侧原文大纲双向定位，右侧筛选可导入候选并支持独立合并碎片。'],
+    'prd-workspace': ['prd-workspace', '项目 PRD 工作台：左侧多级目录支持拖拽与移除本层上提，右侧标题上方显示祖先面包屑。'],
+    'prd-delivery': ['prd-delivery', 'PRD 评审、校验与交付：点击阻断项跳转编辑后可一键返回并自动重新校验。'],
+    'prd-dictionary': ['prd-dictionary', '字典管理：管理员维护产品线目录与 Word 导入规则模板。'],
 };
 for (const article of HELP_ARTICLES) {
     const screenshot = screenshots[article.id];
