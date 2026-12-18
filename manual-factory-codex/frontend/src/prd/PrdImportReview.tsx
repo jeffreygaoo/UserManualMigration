@@ -153,12 +153,22 @@ export function findMatchingOutlineIndex(
     return byTitle ? byTitle.index : null;
 }
 
-type CandidateFilter = 'all' | 'importable' | 'needs_action' | 'published' | 'ignored' | 'duplicate';
+type CandidateFilter = 'all' | 'importable' | 'with_pending' | 'needs_action' | 'published' | 'ignored' | 'duplicate';
 
 function isCandidateDirectlyImportable(cand: PrdImportCandidate): boolean {
     if (cand.status === 'published' || cand.status === 'ignored') return false;
     const { readinessState } = resolveCandidateReadiness(cand);
     return readinessState === 'ready' || readinessState === 'ready_with_pending';
+}
+
+function isCandidateWithPending(cand: PrdImportCandidate): boolean {
+    if (cand.status === 'published' || cand.status === 'ignored') return false;
+    const { readinessState } = resolveCandidateReadiness(cand);
+    return (
+        readinessState === 'ready_with_pending' ||
+        Boolean(cand.pending_items && cand.pending_items.length > 0) ||
+        cand.implementation_status === 'pending_confirmation'
+    );
 }
 
 function isCandidateNeedsAction(cand: PrdImportCandidate): boolean {
@@ -403,6 +413,7 @@ export default function PrdImportReview({
         return allCandidates.filter((c) => {
             if (candFilter === 'all') return true;
             if (candFilter === 'importable') return isCandidateDirectlyImportable(c);
+            if (candFilter === 'with_pending') return isCandidateWithPending(c);
             if (candFilter === 'needs_action') return isCandidateNeedsAction(c);
             if (candFilter === 'published') return c.status === 'published';
             if (candFilter === 'ignored') return c.status === 'ignored';
@@ -1090,6 +1101,7 @@ export default function PrdImportReview({
     const filterCounts: Record<CandidateFilter, number> = {
         all: allCandidates.length,
         importable: allCandidates.filter((c) => isCandidateDirectlyImportable(c)).length,
+        with_pending: allCandidates.filter((c) => isCandidateWithPending(c)).length,
         needs_action: allCandidates.filter((c) => isCandidateNeedsAction(c)).length,
         published: allCandidates.filter((c) => c.status === 'published').length,
         ignored: allCandidates.filter((c) => c.status === 'ignored').length,
@@ -1416,6 +1428,7 @@ export default function PrdImportReview({
                                 [
                                     ['all', '全部'],
                                     ['importable', '可直接导入'],
+                                    ['with_pending', '含待确认'],
                                     ['needs_action', '需处理'],
                                     ['published', '已发布'],
                                     ['ignored', '已忽略'],
