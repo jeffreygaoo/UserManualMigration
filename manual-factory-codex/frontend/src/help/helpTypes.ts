@@ -3,6 +3,7 @@ export type HelpRole = 'admin' | 'editor' | 'viewer';
 export type HelpCategory =
     | 'platform'
     | 'getting-started'
+    | 'prd'
     | 'sources'
     | 'projects'
     | 'editor'

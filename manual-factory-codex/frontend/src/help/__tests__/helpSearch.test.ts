@@ -57,4 +57,13 @@ describe('searchHelp',()=>{
         expect(results.some(r=>r.article.id==='faq-permissions')).toBe(true);
         expect(getHelpArticle(HELP_ARTICLES,'faq-permissions')).toBeDefined();
     });
+    it('finds PRD articles by latest feature keywords',()=>{
+        expect(searchHelp(HELP_ARTICLES,'整理章节层级').some(r=>r.article.id==='prd-workspace')).toBe(true);
+        expect(searchHelp(HELP_ARTICLES,'整理章节层级').some(r=>r.article.id==='faq-prd-toc-organize')).toBe(true);
+        expect(searchHelp(HELP_ARTICLES,'移除本层').some(r=>r.article.id==='prd-workspace')).toBe(true);
+        expect(searchHelp(HELP_ARTICLES,'批量删除').some(r=>r.article.id==='prd-library')).toBe(true);
+        expect(searchHelp(HELP_ARTICLES,'批量删除').some(r=>r.article.id==='faq-prd-delete')).toBe(true);
+        expect(searchHelp(HELP_ARTICLES,'合并碎片').some(r=>r.article.id==='prd-import')).toBe(true);
+        expect(searchHelp(HELP_ARTICLES,'返回评审交付').some(r=>r.article.id==='prd-delivery')).toBe(true);
+    });
 });

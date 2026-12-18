@@ -3,28 +3,30 @@ import type { HelpArticle, HelpCategory, HelpRole } from './helpTypes';
 export const HELP_CATEGORIES: { id: HelpCategory; label: string; description: string }[] = [
     { id: 'platform', label: '认识平台', description: '平台能做什么、内容如何流转、角色与数据边界' },
     { id: 'getting-started', label: '快速开始', description: '按角色的首次使用路径与完整工作流' },
+    { id: 'prd', label: '需求规格 PRD', description: '标准需求库、Word 需规导入、项目 PRD 工作台与冻结 Word 交付' },
     { id: 'sources', label: '标准手册源', description: '导入方式、工程要求、基线与删除' },
-    { id: 'projects', label: '项目手册', description: '创建、成员、状态与项目配置' },
+    { id: 'projects', label: '项目管理', description: '统一项目管理、双工作区开通、成员与项目配置' },
     { id: 'editor', label: '编辑工作台', description: '目录、内容编辑、自动保存与版本对照' },
     { id: 'tools', label: '内容工具', description: '批量替换、图片、外链与 AI 写作' },
     { id: 'delivery', label: '检查与交付', description: '交付前检查、生成任务与历史下载' },
-    { id: 'admin', label: '管理与配置', description: '用户、模板、Git 与 AI 服务配置' },
-    { id: 'faq', label: '常见问题', description: '常见疑问与失败处理' },
+    { id: 'admin', label: '管理与配置', description: '用户、字典管理、模板、Git 与 AI 服务配置' },
+    { id: 'faq', label: '常见问题', description: '常见疑问、PRD 排障与失败处理' },
 ];
 
 export const HELP_CATEGORY_IDS = HELP_CATEGORIES.map(c => c.id);
 
 export const QUICK_START: Record<HelpRole, string[]> = {
-    admin: ['platform-overview', 'admin-quickstart', 'source-import', 'user-management'],
-    editor: ['editor-quickstart', 'project-create', 'content-editing', 'exports'],
+    admin: ['platform-overview', 'admin-quickstart', 'prd-dictionary', 'source-import', 'user-management'],
+    editor: ['editor-quickstart', 'project-create', 'prd-workspace', 'content-editing', 'exports'],
     viewer: ['viewer-quickstart', 'data-safety', 'faq-permissions'],
 };
 
 export const COMMON_TASKS: { label: string; articleId: string }[] = [
-    { label: '创建第一本项目手册', articleId: 'project-create' },
-    { label: '编辑文章内容', articleId: 'content-editing' },
-    { label: '调整目录与交付范围', articleId: 'nav-scope' },
-    { label: '替换项目截图', articleId: 'images' },
+    { label: '创建项目与工作区', articleId: 'project-create' },
+    { label: '维护标准需求库', articleId: 'prd-library' },
+    { label: 'Word 需规导入入库', articleId: 'prd-import' },
+    { label: '编写项目 PRD 与目录', articleId: 'prd-workspace' },
+    { label: '编辑手册文章内容', articleId: 'content-editing' },
     { label: '生成交付文件', articleId: 'exports' },
 ];
 
