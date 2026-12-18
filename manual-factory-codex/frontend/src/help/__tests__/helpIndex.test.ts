@@ -49,6 +49,12 @@ describe('help index',()=>{
             expect(article).toBeDefined();
             expect(article?.updatedAt).toBe('2026-12-18');
         }
+        for(const id of ['prd-library','prd-import','prd-workspace','prd-delivery','prd-dictionary']){
+            const article=getHelpArticle(HELP_ARTICLES,id);
+            expect(article).toBeDefined();
+            expect(article?.updatedAt).toBe('2026-12-18');
+            expect(article?.content.some(block=>block.type==='image'&&block.src===`/help/${id}.png`)).toBe(true);
+        }
         expect(helpLastUpdated(HELP_ARTICLES)).toBe('2026-12-18');
     });
     it('filters admin topics by role',()=>{
