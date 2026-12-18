@@ -33,8 +33,9 @@ it('renders home with role-based quick start and categories',async()=>{
         await act(async()=>app.render());
         expect(app.container.textContent).toContain('只读账户必读');
         expect(app.container.textContent).toContain('认识平台');
+        expect(app.container.textContent).toContain('需求规格 PRD');
         expect(app.container.textContent).toContain('常见问题');
-        expect(app.container.querySelectorAll('.help-card').length).toBe(9);
+        expect(app.container.querySelectorAll('.help-card').length).toBe(10);
     }finally{await app.unmount();}
 });
 
@@ -46,8 +47,8 @@ it('opens articles from category list and navigates between related topics',asyn
         await click(app.container,'编辑者首次使用');
         expect(app.container.querySelector('.help-article-body h1')?.textContent).toBe('编辑者首次使用');
         expect(app.container.textContent).toContain('相关主题');
-        await click(app.container,'创建第一本项目手册');
-        expect(app.container.querySelector('.help-article-body h1')?.textContent).toContain('创建第一本项目手册');
+        await click(app.container,'创建项目（需求规格与用户手册）');
+        expect(app.container.querySelector('.help-article-body h1')?.textContent).toContain('创建项目（需求规格与用户手册）');
     }finally{await app.unmount();}
 });
 
@@ -89,6 +90,8 @@ it('exports pdf via browser print and cleans up the print root',async()=>{
         expect(host).not.toBeNull();
         expect(host?.querySelector('.help-print-root')).not.toBeNull();
         expect(host?.textContent).toContain('平台能做什么');
+        expect(host?.textContent).toContain('需求规格 PRD');
+        expect(host?.textContent).toContain('标准需求库与多级路径管理');
         expect(host?.textContent).toContain('生成任务、快照与下载');
         const tocLinks=Array.from(host!.querySelectorAll<HTMLAnchorElement>('.help-print-toc a'));
         expect(tocLinks.length).toBeGreaterThan(20);

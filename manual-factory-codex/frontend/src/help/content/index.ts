@@ -1,6 +1,7 @@
 import type { HelpArticle } from '../helpTypes';
 import { platformArticles } from './platform';
 import { gettingStartedArticles } from './gettingStarted';
+import { prdArticles } from './prd';
 import { sourcesArticles } from './sources';
 import { projectsArticles } from './projects';
 import { editorArticles } from './editor';
@@ -13,6 +14,7 @@ import { publishingArticles } from './publishing';
 export const HELP_ARTICLES: HelpArticle[] = [
     ...platformArticles,
     ...gettingStartedArticles,
+    ...prdArticles,
     ...sourcesArticles,
     ...projectsArticles,
     ...editorArticles,
@@ -47,5 +49,5 @@ for (const article of HELP_ARTICLES) {
         type: 'image', src: `/help/${screenshot[0]}.png`,
         text: `${screenshot[1]}（隔离演示环境截图，可点击放大。）`,
     });
-    if (screenshot || article.id === 'editor-tour') article.updatedAt = '2026-12-03';
+    if ((screenshot || article.id === 'editor-tour') && article.updatedAt < '2026-12-03') article.updatedAt = '2026-12-03';
 }

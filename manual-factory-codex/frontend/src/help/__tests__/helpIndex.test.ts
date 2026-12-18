@@ -29,6 +29,27 @@ describe('help index',()=>{
         expect(targets['editor.navigation']).toBe('nav-scope');
         expect(targets['editor.exports']).toBe('exports');
         expect(targets['users']).toBe('user-management');
+        expect(targets['prd-library']).toBe('prd-library');
+        expect(targets['prd-import']).toBe('prd-import');
+        expect(targets['project.prd']).toBe('prd-workspace');
+        expect(targets['project.prd.delivery']).toBe('prd-delivery');
+        expect(targets['prd-dictionary']).toBe('prd-dictionary');
+    });
+    it('registers the prd category with all core PRD and FAQ articles',()=>{
+        expect(HELP_CATEGORIES.some(c=>c.id==='prd')).toBe(true);
+        const prdIds=['prd-library','prd-import','prd-workspace','prd-delivery'];
+        for(const id of prdIds){
+            const article=getHelpArticle(HELP_ARTICLES,id);
+            expect(article).toBeDefined();
+            expect(article?.category).toBe('prd');
+            expect(article?.updatedAt).toBe('2026-12-18');
+        }
+        for(const id of ['prd-dictionary','faq-prd-delete','faq-prd-delivery-blocked','faq-prd-toc-organize','faq-prd-conflict','faq-prd-heading-depth']){
+            const article=getHelpArticle(HELP_ARTICLES,id);
+            expect(article).toBeDefined();
+            expect(article?.updatedAt).toBe('2026-12-18');
+        }
+        expect(helpLastUpdated(HELP_ARTICLES)).toBe('2026-12-18');
     });
     it('filters admin topics by role',()=>{
         const viewer=helpVisibleArticles(HELP_ARTICLES,false);
