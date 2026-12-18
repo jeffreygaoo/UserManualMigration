@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Editor } from '@tiptap/react';
 import {
     AlertTriangle,
@@ -123,6 +123,298 @@ function TocCheckbox({
         />
     );
 }
+
+function isItemPending(item?: PrdProjectItem): boolean {
+    return Boolean(item && ((item.pending_items?.length || 0) > 0 || item.implementation_status === 'pending_confirmation'));
+}
+
+function isItemUpgrade(item?: PrdProjectItem): boolean {
+    return Boolean(item && item.upgrade_available);
+}
+
+type FlatTocEntry = {
+    node: PrdTocNode;
+    depth: number;
+    siblings: PrdTocNode[];
+    siblingIndex: number;
+    hasChildren: boolean;
+    hasAnyChildren: boolean;
+    isCollapsed: boolean;
+    triState: TocTriState;
+    item?: PrdProjectItem;
+    fullPath: string;
+    parentPath: string;
+};
+
+type PrdTocRowProps = {
+    node: PrdTocNode;
+    depth: number;
+    siblings: PrdTocNode[];
+    siblingIndex: number;
+    hasChildren: boolean;
+    hasAnyChildren: boolean;
+    isCollapsed: boolean;
+    triState: TocTriState;
+    fullPath: string;
+    parentPath: string;
+    isMatch: boolean;
+    isActive: boolean;
+    isMenuOpen: boolean;
+    itemHasPending: boolean;
+    itemHasUpgrade: boolean;
+    canEdit: boolean;
+    canDragRow: boolean;
+    isFilteringToc: boolean;
+    isDraggingRow: boolean;
+    activeDropZone: TocDropTarget['zone'] | null;
+    busy: boolean;
+    tocMoveInFlight: boolean;
+    onSelect: (nodeId: string) => void;
+    onDragPointerDown: (e: ReactPointerEvent<HTMLElement>, node: PrdTocNode, filteringActive: boolean) => void;
+    onToggleCollapse: (nodeId: string) => void;
+    onToggleEnabled: (node: PrdTocNode, triState: TocTriState) => void;
+    onOpenAddChild: (node: PrdTocNode) => void;
+    onToggleMenu: (nodeId: string) => void;
+    onMoveSibling: (node: PrdTocNode, siblings: PrdTocNode[], delta: -1 | 1) => void;
+    onOpenMoveTo: (node: PrdTocNode) => void;
+    onRequestUnwrap: (nodeId: string) => void;
+    onRequestDelete: (node: PrdTocNode, hasAnyChildren: boolean) => void;
+};
+
+const PrdTocRow = memo(function PrdTocRow({
+    node,
+    depth,
+    siblings,
+    siblingIndex,
+    hasChildren,
+    hasAnyChildren,
+    isCollapsed,
+    triState,
+    fullPath,
+    parentPath,
+    isMatch,
+    isActive,
+    isMenuOpen,
+    itemHasPending,
+    itemHasUpgrade,
+    canEdit,
+    canDragRow,
+    isFilteringToc,
+    isDraggingRow,
+    activeDropZone,
+    busy,
+    tocMoveInFlight,
+    onSelect,
+    onDragPointerDown,
+    onToggleCollapse,
+    onToggleEnabled,
+    onOpenAddChild,
+    onToggleMenu,
+    onMoveSibling,
+    onOpenMoveTo,
+    onRequestUnwrap,
+    onRequestDelete,
+}: PrdTocRowProps) {
+    const clampedDepth = Math.min(depth, 6);
+    const isDropInside = activeDropZone === 'inside';
+
+    return (
+        <div className="prd-toc-row-wrap">
+            {(activeDropZone === 'before' || activeDropZone === 'after') && (
+                <div
+                    className={`prd-toc-drop-line is-${activeDropZone}`}
+                    style={{ left: 6 + clampedDepth * 12 }}
+                    data-testid={`toc-drop-line-${node.id}-${activeDropZone}`}
+                    aria-hidden="true"
+                />
+            )}
+            <div
+                className={`prd-toc-item ${isActive ? 'active' : ''} ${!node.enabled ? 'disabled' : ''} ${isMenuOpen ? 'menu-open' : ''} ${isDraggingRow ? 'prd-toc-item-dragging' : ''} ${isDropInside ? 'prd-toc-item-drop-inside' : ''}`}
+                style={{ paddingLeft: 6 + clampedDepth * 12 }}
+                onClick={() => onSelect(node.id)}
+                data-testid={`toc-node-${node.id}`}
+                data-toc-node-id={node.id}
+                data-depth={depth}
+            >
+                {clampedDepth > 0 &&
+                    Array.from({ length: clampedDepth }).map((_, lvl) => (
+                        <span
+                            key={lvl}
+                            className="prd-toc-guide"
+                            aria-hidden="true"
+                            style={{ left: 10 + lvl * 12 }}
+                        />
+                    ))}
+                {canDragRow && (
+                    <button
+                        type="button"
+                        className="prd-toc-drag-handle"
+                        data-testid={`toc-drag-handle-${node.id}`}
+                        title="拖拽调整顺序或层级"
+                        aria-label={`拖拽调整 ${node.title}`}
+                        onPointerDown={(e) => onDragPointerDown(e, node, isFilteringToc)}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <GripVertical size={12} />
+                    </button>
+                )}
+                {hasChildren ? (
+                    <button
+                        type="button"
+                        className="prd-toc-caret"
+                        aria-expanded={!isCollapsed}
+                        aria-label={isCollapsed ? `展开 ${node.title}` : `收起 ${node.title}`}
+                        title={isCollapsed ? '展开子节点' : '收起子节点'}
+                        data-testid={`toc-toggle-${node.id}`}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleCollapse(node.id);
+                        }}
+                    >
+                        {isCollapsed ? '▸' : '▾'}
+                    </button>
+                ) : (
+                    <span className="prd-toc-caret-placeholder" aria-hidden="true" />
+                )}
+                {canEdit && (
+                    <TocCheckbox
+                        state={triState}
+                        ariaLabel={`是否纳入 Word 导出 ${node.title}`}
+                        onChange={() => onToggleEnabled(node, triState)}
+                    />
+                )}
+                <div className="prd-toc-label">
+                    <button
+                        type="button"
+                        className="prd-toc-title prd-toc-title-clamp"
+                        title={fullPath}
+                        aria-label={fullPath}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onSelect(node.id);
+                        }}
+                    >
+                        {node.title}
+                    </button>
+                    {isMatch && parentPath && (
+                        <small className="prd-toc-parent-path">{parentPath}</small>
+                    )}
+                </div>
+                {isDropInside && (
+                    <span
+                        className="prd-toc-drop-inside-badge"
+                        data-testid={`toc-drop-inside-badge-${node.id}`}
+                    >
+                        移入子级
+                    </span>
+                )}
+                {(itemHasPending || itemHasUpgrade) && (
+                    <span className="prd-toc-status-dots" aria-hidden="true">
+                        {itemHasPending && <span className="prd-toc-dot amber" title="含待确认" />}
+                        {itemHasUpgrade && <span className="prd-toc-dot info" title="有新版可升级" />}
+                    </span>
+                )}
+                {canEdit && (
+                    <span className="prd-toc-actions" onClick={(e) => e.stopPropagation()}>
+                        {node.node_kind === 'section' && (
+                            <button
+                                type="button"
+                                className="prd-toc-action-btn prd-toc-add-child"
+                                title="新增子节点（章节或需求）"
+                                aria-label={`在 ${node.title} 下新增子章节`}
+                                disabled={busy}
+                                onClick={() => onOpenAddChild(node)}
+                            >
+                                <Plus size={12} />
+                            </button>
+                        )}
+                        <span className="prd-toc-more-wrap">
+                            <button
+                                type="button"
+                                className="prd-toc-action-btn"
+                                title="更多操作"
+                                aria-label={`更多操作 ${node.title}`}
+                                aria-expanded={isMenuOpen}
+                                data-testid={`toc-more-${node.id}`}
+                                onClick={() => onToggleMenu(node.id)}
+                            >
+                                <MoreHorizontal size={13} />
+                            </button>
+                            {isMenuOpen && (
+                                <div
+                                    className="prd-toc-more-menu"
+                                    role="menu"
+                                    data-testid={`toc-more-menu-${node.id}`}
+                                >
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        aria-label={`上移 ${node.title}`}
+                                        disabled={busy || siblingIndex === 0}
+                                        onClick={() => onMoveSibling(node, siblings, -1)}
+                                    >
+                                        <ArrowUp size={12} />上移
+                                    </button>
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        aria-label={`下移 ${node.title}`}
+                                        disabled={busy || tocMoveInFlight || siblingIndex === siblings.length - 1}
+                                        onClick={() => onMoveSibling(node, siblings, 1)}
+                                    >
+                                        <ArrowDown size={12} />下移
+                                    </button>
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        aria-label={`移动到 ${node.title}`}
+                                        disabled={busy || tocMoveInFlight}
+                                        onClick={() => onOpenMoveTo(node)}
+                                    >
+                                        <FolderInput size={12} />移动到…
+                                    </button>
+                                    {node.node_kind === 'section' && (
+                                        <button
+                                            type="button"
+                                            role="menuitem"
+                                            disabled={busy}
+                                            onClick={() => onOpenAddChild(node)}
+                                        >
+                                            <Plus size={12} />新增子节点
+                                        </button>
+                                    )}
+                                    {node.node_kind === 'section' && !node.preset_key && hasAnyChildren && (
+                                        <button
+                                            type="button"
+                                            role="menuitem"
+                                            data-testid={`toc-unwrap-btn-${node.id}`}
+                                            disabled={busy || tocMoveInFlight}
+                                            onClick={() => onRequestUnwrap(node.id)}
+                                        >
+                                            <ArrowUpCircle size={12} />移除本层（上提下级）
+                                        </button>
+                                    )}
+                                    {!node.preset_key && (
+                                        <button
+                                            type="button"
+                                            role="menuitem"
+                                            className="danger"
+                                            aria-label={`移除 ${node.title}`}
+                                            disabled={busy || tocMoveInFlight}
+                                            onClick={() => onRequestDelete(node, hasAnyChildren)}
+                                        >
+                                            <Trash2 size={12} />删除
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+                        </span>
+                    </span>
+                )}
+            </div>
+        </div>
+    );
+});
 
 type ItemDetailResponse = {
     item: PrdProjectItem;
@@ -806,14 +1098,14 @@ export default function PrdWorkspace({
         },
     );
 
-    async function requestSelectToc(nodeId: string) {
+    const requestSelectToc = useCallback(async (nodeId: string) => {
         if (suppressClickAfterDragRef.current) return;
-        if (nodeId === activeTocId) return;
-        if (!(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再切换目录？'))) {
+        if (nodeId === activeTocIdRef.current) return;
+        if (!(await confirmLeaveCurrentRef.current('当前条目存在未保存修改，是否保存后再切换目录？'))) {
             return;
         }
         setActiveTocId(nodeId);
-    }
+    }, []);
 
     async function requestBack() {
         if (!(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再返回项目管理？'))) {
@@ -868,38 +1160,41 @@ export default function PrdWorkspace({
         }
     }
 
-    async function toggleTocEnabled(node: PrdTocNode, triState: TocTriState) {
-        const nextEnabled = triState !== 'checked';
-        setBusy(true);
-        setError('');
-        try {
-            const res = await api.send<{ toc?: PrdTocNode[]; draft_revision?: number }>(
-                `/prd/projects/${projectId}/toc/${node.id}`,
-                'PUT',
-                { enabled: nextEnabled, cascade: true },
-            );
-            if (res && Array.isArray(res.toc)) {
-                setData((prev) =>
-                    prev
-                        ? {
-                              ...prev,
-                              toc: res.toc!,
-                              workspace:
-                                  typeof res.draft_revision === 'number'
-                                      ? { ...prev.workspace, draft_revision: res.draft_revision }
-                                      : prev.workspace,
-                          }
-                        : prev,
+    const toggleTocEnabled = useCallback(
+        async (node: PrdTocNode, triState: TocTriState) => {
+            const nextEnabled = triState !== 'checked';
+            setBusy(true);
+            setError('');
+            try {
+                const res = await api.send<{ toc?: PrdTocNode[]; draft_revision?: number }>(
+                    `/prd/projects/${projectId}/toc/${node.id}`,
+                    'PUT',
+                    { enabled: nextEnabled, cascade: true },
                 );
-            } else {
-                await refreshWorkspaceLight();
+                if (res && Array.isArray(res.toc)) {
+                    setData((prev) =>
+                        prev
+                            ? {
+                                  ...prev,
+                                  toc: res.toc!,
+                                  workspace:
+                                      typeof res.draft_revision === 'number'
+                                          ? { ...prev.workspace, draft_revision: res.draft_revision }
+                                          : prev.workspace,
+                              }
+                            : prev,
+                    );
+                } else {
+                    await refreshWorkspaceLight();
+                }
+            } catch (e) {
+                setError((e as Error).message);
+            } finally {
+                setBusy(false);
             }
-        } catch (e) {
-            setError((e as Error).message);
-        } finally {
-            setBusy(false);
-        }
-    }
+        },
+        [api, projectId, refreshWorkspaceLight],
+    );
 
     function openBatchReplace() {
         setShowProjectMoreMenu(false);
@@ -1005,14 +1300,14 @@ export default function PrdWorkspace({
         }
     }
 
-    function toggleTocCollapse(nodeId: string) {
+    const toggleTocCollapse = useCallback((nodeId: string) => {
         setCollapsedTocIds((prev) => {
             const next = new Set(prev);
             if (next.has(nodeId)) next.delete(nodeId);
             else next.add(nodeId);
             return next;
         });
-    }
+    }, []);
 
     const expandTocNode = useCallback((nodeId: string) => {
         setCollapsedTocIds((prev) => {
@@ -1130,11 +1425,12 @@ export default function PrdWorkspace({
         }
     }, [stopEdgeScroll]);
 
-    const handleTocDragPointerDown = (
-        e: ReactPointerEvent<HTMLElement>,
-        node: PrdTocNode,
-        filteringActive: boolean,
-    ) => {
+    const handleTocDragPointerDown = useCallback(
+        (
+            e: ReactPointerEvent<HTMLElement>,
+            node: PrdTocNode,
+            filteringActive: boolean,
+        ) => {
         if (e.pointerType === 'mouse' && e.button !== 0) return;
         if (!dataRef.current?.can_edit || filteringActive || tocMoveInFlightRef.current) return;
         e.stopPropagation();
@@ -1297,12 +1593,12 @@ export default function PrdWorkspace({
             window.removeEventListener('pointercancel', onPointerCancel);
             window.removeEventListener('keydown', onKeyDown, true);
         };
-    };
+    }, [cancelTocDrag, clearAutoExpandTimer, executeTocMove, expandTocNode, stopEdgeScroll, updateEdgeScroll]);
 
-    function openMoveToModal(node: PrdTocNode) {
+    const openMoveToModal = useCallback((node: PrdTocNode) => {
         setMoveModalNode(node);
         setMoveTargetParentId(node.parent_id ?? '');
-    }
+    }, []);
 
     async function submitMoveToModal(e: React.FormEvent) {
         e.preventDefault();
@@ -1331,13 +1627,13 @@ export default function PrdWorkspace({
         }
     }
 
-    function openAddChildModal(parent: PrdTocNode) {
+    const openAddChildModal = useCallback((parent: PrdTocNode) => {
         setChildModalParent(parent);
         setChildModalKind('section');
         setChildSecTitle('');
         setChildReqTitle('');
         setChildReqImpl('implemented');
-    }
+    }, []);
 
     async function addTocSection(parentId: string | null = null, titleOverride?: string) {
         const title = (titleOverride ?? newSecTitle).trim();
@@ -1400,84 +1696,90 @@ export default function PrdWorkspace({
         }
     }
 
-    async function moveTocNode(node: PrdTocNode, siblings: PrdTocNode[], delta: -1 | 1) {
-        const idx = siblings.findIndex((s) => s.id === node.id);
-        const targetIdx = idx + delta;
-        if (idx < 0 || targetIdx < 0 || targetIdx >= siblings.length) return;
-        const ordered = siblings.map((s) => s.id);
-        [ordered[idx], ordered[targetIdx]] = [ordered[targetIdx], ordered[idx]];
-        setBusy(true);
-        setError('');
-        try {
-            const res = await api.send<{ toc: PrdTocNode[]; draft_revision: number }>(
-                `/prd/projects/${projectId}/toc/reorder`,
-                'POST',
-                {
-                    parent_id: node.parent_id,
-                    ordered_node_ids: ordered,
-                },
-            );
-            setData((prev) =>
-                prev
-                    ? {
-                          ...prev,
-                          toc: res.toc,
-                          workspace: { ...prev.workspace, draft_revision: res.draft_revision },
-                      }
-                    : prev,
-            );
-            setNotice(`已调整目录「${node.title}」顺序。`);
-        } catch (e) {
-            setError((e as Error).message);
-        } finally {
-            setBusy(false);
-        }
-    }
-
-    async function removeTocNode(node: PrdTocNode, mode: 'unwrap' | 'delete', descendants: PrdTocNode[] = []) {
-        const removedIds = new Set([node.id, ...(mode === 'delete' ? descendants.map((child) => child.id) : [])]);
-        setTocRemoval(null);
-        if (removedIds.has(activeTocIdRef.current) &&
-            !(await confirmLeaveCurrent('当前条目存在未保存修改，是否保存后再继续？'))) return;
-        setBusy(true);
-        setError('');
-        try {
-            const path = `/prd/projects/${projectId}/toc/${node.id}`;
-            if (mode === 'unwrap') {
-                const res = await api.send<{
-                    unwrapped_id: string;
-                    promoted_count: number;
-                    toc: PrdTocNode[];
-                    draft_revision: number;
-                }>(`${path}/unwrap`, 'POST', {});
-                setData((prev) => prev && {
-                    ...prev,
-                    toc: res.toc,
-                    workspace: { ...prev.workspace, draft_revision: res.draft_revision },
-                });
-                if (activeTocIdRef.current === res.unwrapped_id) {
-                    const childIds = new Set(descendants.filter((child) => child.parent_id === node.id).map((child) => child.id));
-                    const firstPromoted = res.toc
-                        .filter((child) => childIds.has(child.id) && child.parent_id === node.parent_id)
-                        .sort((a, b) => a.position - b.position)[0];
-                    setActiveTocId(firstPromoted?.id ?? '');
-                }
-                setNotice(`已移除「${node.title}」层级，下级 ${res.promoted_count} 个节点已上提`);
-            } else {
-                await api.send(path, 'DELETE', {});
-                const ws = await reload();
-                if (removedIds.has(activeTocIdRef.current)) {
-                    setActiveTocId(ws?.toc[0]?.id ?? '');
-                }
-                setNotice(`已删除「${node.title}」`);
+    const moveTocNode = useCallback(
+        async (node: PrdTocNode, siblings: PrdTocNode[], delta: -1 | 1) => {
+            const idx = siblings.findIndex((s) => s.id === node.id);
+            const targetIdx = idx + delta;
+            if (idx < 0 || targetIdx < 0 || targetIdx >= siblings.length) return;
+            const ordered = siblings.map((s) => s.id);
+            [ordered[idx], ordered[targetIdx]] = [ordered[targetIdx], ordered[idx]];
+            setBusy(true);
+            setError('');
+            try {
+                const res = await api.send<{ toc: PrdTocNode[]; draft_revision: number }>(
+                    `/prd/projects/${projectId}/toc/reorder`,
+                    'POST',
+                    {
+                        parent_id: node.parent_id,
+                        ordered_node_ids: ordered,
+                    },
+                );
+                setData((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              toc: res.toc,
+                              workspace: { ...prev.workspace, draft_revision: res.draft_revision },
+                          }
+                        : prev,
+                );
+                setNotice(`已调整目录「${node.title}」顺序。`);
+            } catch (e) {
+                setError((e as Error).message);
+            } finally {
+                setBusy(false);
             }
-            setCollapsedTocIds((prev) => new Set([...prev].filter((id) => !removedIds.has(id))));
-        } catch (e) {
-            setError((e as Error).message);
-        } finally {
-            setBusy(false);
-        }
-    }
+        },
+        [api, projectId],
+    );
+
+    const removeTocNode = useCallback(
+        async (node: PrdTocNode, mode: 'unwrap' | 'delete', descendants: PrdTocNode[] = []) => {
+            const removedIds = new Set([node.id, ...(mode === 'delete' ? descendants.map((child) => child.id) : [])]);
+            setTocRemoval(null);
+            if (removedIds.has(activeTocIdRef.current) &&
+                !(await confirmLeaveCurrentRef.current('当前条目存在未保存修改，是否保存后再继续？'))) return;
+            setBusy(true);
+            setError('');
+            try {
+                const path = `/prd/projects/${projectId}/toc/${node.id}`;
+                if (mode === 'unwrap') {
+                    const res = await api.send<{
+                        unwrapped_id: string;
+                        promoted_count: number;
+                        toc: PrdTocNode[];
+                        draft_revision: number;
+                    }>(`${path}/unwrap`, 'POST', {});
+                    setData((prev) => prev && {
+                        ...prev,
+                        toc: res.toc,
+                        workspace: { ...prev.workspace, draft_revision: res.draft_revision },
+                    });
+                    if (activeTocIdRef.current === res.unwrapped_id) {
+                        const childIds = new Set(descendants.filter((child) => child.parent_id === node.id).map((child) => child.id));
+                        const firstPromoted = res.toc
+                            .filter((child) => childIds.has(child.id) && child.parent_id === node.parent_id)
+                            .sort((a, b) => a.position - b.position)[0];
+                        setActiveTocId(firstPromoted?.id ?? '');
+                    }
+                    setNotice(`已移除「${node.title}」层级，下级 ${res.promoted_count} 个节点已上提`);
+                } else {
+                    await api.send(path, 'DELETE', {});
+                    const ws = await reload();
+                    if (removedIds.has(activeTocIdRef.current)) {
+                        setActiveTocId(ws?.toc[0]?.id ?? '');
+                    }
+                    setNotice(`已删除「${node.title}」`);
+                }
+                setCollapsedTocIds((prev) => new Set([...prev].filter((id) => !removedIds.has(id))));
+            } catch (e) {
+                setError((e as Error).message);
+            } finally {
+                setBusy(false);
+            }
+        },
+        [api, projectId, reload],
+    );
 
     async function openAdoptModal() {
         setShowAdopt(true);
@@ -1632,6 +1934,279 @@ export default function PrdWorkspace({
         return map;
     }, [data?.items]);
 
+    // Single O(N) precomputation of TOC tree indices, bottom-up tri-state, and top-down ancestor titles
+    const { tocById, tocByParent, triStateById, ancestorTitlesById } = useMemo(() => {
+        const nextTocById = new Map<string, PrdTocNode>();
+        const nextTocByParent = new Map<string | null, PrdTocNode[]>();
+        const nextTriStateById = new Map<string, TocTriState>();
+        const nextAncestorTitlesById = new Map<string, string[]>();
+
+        const toc = data?.toc;
+        if (!toc || toc.length === 0) {
+            return {
+                tocById: nextTocById,
+                tocByParent: nextTocByParent,
+                triStateById: nextTriStateById,
+                ancestorTitlesById: nextAncestorTitlesById,
+            };
+        }
+
+        for (const node of toc) {
+            nextTocById.set(node.id, node);
+            const list = nextTocByParent.get(node.parent_id);
+            if (list) {
+                list.push(node);
+            } else {
+                nextTocByParent.set(node.parent_id, [node]);
+            }
+        }
+        for (const list of nextTocByParent.values()) {
+            list.sort((a, b) => a.position - b.position);
+        }
+
+        // Bottom-up single post-order traversal for tri-state checkboxes (O(N))
+        const visitingTri = new Set<string>();
+        const computeTriState = (node: PrdTocNode): TocTriState => {
+            const cached = nextTriStateById.get(node.id);
+            if (cached) return cached;
+            if (visitingTri.has(node.id)) {
+                return node.enabled ? 'checked' : 'unchecked';
+            }
+            visitingTri.add(node.id);
+            const children = nextTocByParent.get(node.id);
+            let state: TocTriState;
+            if (!children || children.length === 0) {
+                state = node.enabled ? 'checked' : 'unchecked';
+            } else {
+                let hasChecked = node.enabled;
+                let hasUnchecked = !node.enabled;
+                let hasIndeterminate = false;
+                for (const child of children) {
+                    const childState = computeTriState(child);
+                    if (childState === 'indeterminate') {
+                        hasIndeterminate = true;
+                    } else if (childState === 'checked') {
+                        hasChecked = true;
+                    } else {
+                        hasUnchecked = true;
+                    }
+                }
+                if (hasIndeterminate || (hasChecked && hasUnchecked)) {
+                    state = 'indeterminate';
+                } else if (hasChecked) {
+                    state = 'checked';
+                } else {
+                    state = 'unchecked';
+                }
+            }
+            visitingTri.delete(node.id);
+            nextTriStateById.set(node.id, state);
+            return state;
+        };
+
+        for (const node of toc) {
+            if (!nextTriStateById.has(node.id)) {
+                computeTriState(node);
+            }
+        }
+
+        // Top-down single pre-order traversal for full ancestor title chains (O(N))
+        const visitedAncestors = new Set<string>();
+        const walkAncestors = (parentId: string | null, prefix: string[]) => {
+            const children = nextTocByParent.get(parentId);
+            if (!children) return;
+            for (const child of children) {
+                if (visitedAncestors.has(child.id)) continue;
+                visitedAncestors.add(child.id);
+                const path = [...prefix, child.title];
+                nextAncestorTitlesById.set(child.id, path);
+                walkAncestors(child.id, path);
+            }
+        };
+        walkAncestors(null, []);
+        if (visitedAncestors.size < toc.length) {
+            for (const node of toc) {
+                if (!visitedAncestors.has(node.id)) {
+                    nextAncestorTitlesById.set(
+                        node.id,
+                        getTocPath(node.id, nextTocById).map((part) => part.title),
+                    );
+                }
+            }
+        }
+
+        return {
+            tocById: nextTocById,
+            tocByParent: nextTocByParent,
+            triStateById: nextTriStateById,
+            ancestorTitlesById: nextAncestorTitlesById,
+        };
+    }, [data?.toc]);
+
+    const { tocPendingCount, tocUpgradeCount } = useMemo(() => {
+        let pending = 0;
+        let upgrade = 0;
+        if (data?.toc) {
+            for (const n of data.toc) {
+                if (!n.item_id) continue;
+                const item = itemById.get(n.item_id);
+                if (isItemPending(item)) pending += 1;
+                if (isItemUpgrade(item)) upgrade += 1;
+            }
+        }
+        return { tocPendingCount: pending, tocUpgradeCount: upgrade };
+    }, [data?.toc, itemById]);
+
+    const normalizedTocQuery = tocQuery.trim().toLowerCase();
+    const isFilteringToc = Boolean(normalizedTocQuery) || tocStatusFilter !== 'all';
+
+    const { visibleTocIds, matchingTocIds } = useMemo(() => {
+        const nextVisible = new Set<string>();
+        const nextMatching = new Set<string>();
+        if (!isFilteringToc || !data?.toc) {
+            return { visibleTocIds: nextVisible, matchingTocIds: nextMatching };
+        }
+        for (const node of data.toc) {
+            const item = node.item_id ? itemById.get(node.item_id) : undefined;
+            const statusOk =
+                tocStatusFilter === 'all'
+                    ? true
+                    : tocStatusFilter === 'pending'
+                      ? isItemPending(item)
+                      : isItemUpgrade(item);
+            const queryOk = !normalizedTocQuery
+                ? true
+                : `${node.title} ${item?.source_req_code || ''}`.toLowerCase().includes(normalizedTocQuery);
+            if (statusOk && queryOk) {
+                nextMatching.add(node.id);
+                let curId: string | null = node.id;
+                while (curId && !nextVisible.has(curId)) {
+                    nextVisible.add(curId);
+                    curId = tocById.get(curId)?.parent_id ?? null;
+                }
+            }
+        }
+        return { visibleTocIds: nextVisible, matchingTocIds: nextMatching };
+    }, [data?.toc, tocById, itemById, normalizedTocQuery, tocStatusFilter, isFilteringToc]);
+
+    const flatToc = useMemo<FlatTocEntry[]>(() => {
+        if (!data?.toc?.length) return [];
+        const entries: FlatTocEntry[] = [];
+        const walkToc = (pid: string | null, depth: number) => {
+            const siblings = tocByParent.get(pid) || [];
+            siblings.forEach((n, idx) => {
+                if (isFilteringToc && !visibleTocIds.has(n.id)) return;
+                const children = tocByParent.get(n.id) || [];
+                const hasAnyChildren = children.length > 0;
+                const visibleChildren = isFilteringToc ? children.filter((c) => visibleTocIds.has(c.id)) : children;
+                const hasChildren = visibleChildren.length > 0;
+                const isCollapsed = hasChildren && !isFilteringToc && collapsedTocIds.has(n.id);
+                const titles = ancestorTitlesById.get(n.id) ?? [n.title];
+                const fullPath = titles.join(' / ');
+                const parentPath = titles.length > 1 ? titles.slice(0, -1).join(' / ') : '';
+                entries.push({
+                    node: n,
+                    depth,
+                    siblings,
+                    siblingIndex: idx,
+                    hasChildren,
+                    hasAnyChildren,
+                    isCollapsed,
+                    triState: triStateById.get(n.id) ?? (n.enabled ? 'checked' : 'unchecked'),
+                    item: n.item_id ? itemById.get(n.item_id) : undefined,
+                    fullPath,
+                    parentPath,
+                });
+                if (!isCollapsed) {
+                    walkToc(n.id, depth + 1);
+                }
+            });
+        };
+        walkToc(null, 0);
+        return entries;
+    }, [data?.toc, tocByParent, triStateById, ancestorTitlesById, itemById, isFilteringToc, visibleTocIds, collapsedTocIds]);
+
+    const { currentNavIndex, prevTocNode, nextTocNode } = useMemo(() => {
+        if (!activeTocId || !flatToc.length) {
+            return { currentNavIndex: -1, prevTocNode: null, nextTocNode: null };
+        }
+        const idx = flatToc.findIndex((entry) => entry.node.id === activeTocId);
+        return {
+            currentNavIndex: idx,
+            prevTocNode: idx > 0 ? flatToc[idx - 1].node : null,
+            nextTocNode: idx >= 0 && idx < flatToc.length - 1 ? flatToc[idx + 1].node : null,
+        };
+    }, [flatToc, activeTocId]);
+
+    const activeTocBreadcrumbPath = useMemo(
+        () => getTocPath(activeToc?.parent_id ?? null, tocById),
+        [activeToc?.parent_id, tocById],
+    );
+
+    // Stable row callbacks so React.memo PrdTocRow skips unaffected rows
+    const handleSelectTocRow = useCallback(
+        (nodeId: string) => {
+            void requestSelectToc(nodeId);
+        },
+        [requestSelectToc],
+    );
+
+    const handleToggleTocEnabledRow = useCallback(
+        (node: PrdTocNode, triState: TocTriState) => {
+            void toggleTocEnabled(node, triState);
+        },
+        [toggleTocEnabled],
+    );
+
+    const handleToggleTocMenu = useCallback((nodeId: string) => {
+        setOpenTocMenuId((cur) => (cur === nodeId ? null : nodeId));
+    }, []);
+
+    const handleOpenAddChildRow = useCallback(
+        (node: PrdTocNode) => {
+            setOpenTocMenuId(null);
+            openAddChildModal(node);
+        },
+        [openAddChildModal],
+    );
+
+    const handleMoveSiblingRow = useCallback(
+        (node: PrdTocNode, siblings: PrdTocNode[], delta: -1 | 1) => {
+            setOpenTocMenuId(null);
+            void moveTocNode(node, siblings, delta);
+        },
+        [moveTocNode],
+    );
+
+    const handleOpenMoveToRow = useCallback(
+        (node: PrdTocNode) => {
+            setOpenTocMenuId(null);
+            openMoveToModal(node);
+        },
+        [openMoveToModal],
+    );
+
+    const handleRequestUnwrapRow = useCallback((nodeId: string) => {
+        setOpenTocMenuId(null);
+        setTocRemoval({ nodeId, offerDelete: false });
+    }, []);
+
+    const handleRequestDeleteRow = useCallback(
+        (node: PrdTocNode, hasAnyChildren: boolean) => {
+            setOpenTocMenuId(null);
+            if (node.node_kind === 'section' && hasAnyChildren) {
+                setTocRemoval({ nodeId: node.id, offerDelete: true });
+                return;
+            }
+            void (async () => {
+                if (await dialog.confirm({ title: '移除目录项', message: `确认从项目目录中移除「${node.title}」？`, tone: 'danger' })) {
+                    await removeTocNode(node, 'delete');
+                }
+            })();
+        },
+        [dialog, removeTocNode],
+    );
+
     if (loading) return <Busy />;
     if (!data) {
         return (
@@ -1640,19 +2215,6 @@ export default function PrdWorkspace({
                 {!embedded && <Button onClick={onBack}>返回项目列表</Button>}
             </div>
         );
-    }
-
-    // Build TOC tree maps, tri-state export checkboxes (#17), and search/status filter (#27)
-    const tocByParent = new Map<string | null, PrdTocNode[]>();
-    const tocById = new Map<string, PrdTocNode>();
-    for (const node of data.toc) {
-        tocById.set(node.id, node);
-        const list = tocByParent.get(node.parent_id) || [];
-        list.push(node);
-        tocByParent.set(node.parent_id, list);
-    }
-    for (const list of tocByParent.values()) {
-        list.sort((a, b) => a.position - b.position);
     }
 
     const collectDescendants = (nodeId: string): PrdTocNode[] => {
@@ -1675,93 +2237,6 @@ export default function PrdWorkspace({
         hasSubstantiveRichContent(removalNode.free_content) ||
         (activeTocId === removalNode.id && hasSubstantiveRichContent(sectionSession.value.free_content))
     );
-
-    const getTriState = (node: PrdTocNode): TocTriState => {
-        const descendants = collectDescendants(node.id);
-        if (!descendants.length) {
-            return node.enabled ? 'checked' : 'unchecked';
-        }
-        const allEnabled = node.enabled && descendants.every((d) => d.enabled);
-        if (allEnabled) return 'checked';
-        const allDisabled = !node.enabled && descendants.every((d) => !d.enabled);
-        if (allDisabled) return 'unchecked';
-        return 'indeterminate';
-    };
-
-    const isItemPending = (item?: PrdProjectItem) =>
-        Boolean(item && ((item.pending_items?.length || 0) > 0 || item.implementation_status === 'pending_confirmation'));
-    const isItemUpgrade = (item?: PrdProjectItem) => Boolean(item && item.upgrade_available);
-
-    const tocPendingCount = data.toc.filter((n) => n.item_id && isItemPending(itemById.get(n.item_id))).length;
-    const tocUpgradeCount = data.toc.filter((n) => n.item_id && isItemUpgrade(itemById.get(n.item_id))).length;
-
-    const normalizedTocQuery = tocQuery.trim().toLowerCase();
-    const isFilteringToc = Boolean(normalizedTocQuery) || tocStatusFilter !== 'all';
-
-    const visibleTocIds = new Set<string>();
-    const matchingTocIds = new Set<string>();
-    if (isFilteringToc) {
-        for (const node of data.toc) {
-            const item = node.item_id ? itemById.get(node.item_id) : undefined;
-            const statusOk =
-                tocStatusFilter === 'all'
-                    ? true
-                    : tocStatusFilter === 'pending'
-                      ? isItemPending(item)
-                      : isItemUpgrade(item);
-            const queryOk = !normalizedTocQuery
-                ? true
-                : `${node.title} ${item?.source_req_code || ''}`.toLowerCase().includes(normalizedTocQuery);
-            if (statusOk && queryOk) {
-                matchingTocIds.add(node.id);
-                for (const ancestor of getTocPath(node.id, tocById)) visibleTocIds.add(ancestor.id);
-            }
-        }
-    }
-
-    const flatToc: Array<{
-        node: PrdTocNode;
-        depth: number;
-        siblings: PrdTocNode[];
-        siblingIndex: number;
-        hasChildren: boolean;
-        isCollapsed: boolean;
-        triState: TocTriState;
-        item?: PrdProjectItem;
-    }> = [];
-    const walkToc = (pid: string | null, depth: number) => {
-        const siblings = tocByParent.get(pid) || [];
-        siblings.forEach((n, idx) => {
-            if (isFilteringToc && !visibleTocIds.has(n.id)) return;
-            const children = tocByParent.get(n.id) || [];
-            const visibleChildren = isFilteringToc ? children.filter((c) => visibleTocIds.has(c.id)) : children;
-            const hasChildren = visibleChildren.length > 0;
-            const isCollapsed = hasChildren && !isFilteringToc && collapsedTocIds.has(n.id);
-            flatToc.push({
-                node: n,
-                depth,
-                siblings,
-                siblingIndex: idx,
-                hasChildren,
-                isCollapsed,
-                triState: getTriState(n),
-                item: n.item_id ? itemById.get(n.item_id) : undefined,
-            });
-            if (!isCollapsed) {
-                walkToc(n.id, depth + 1);
-            }
-        });
-    };
-    walkToc(null, 0);
-
-    // Navigable sequence for prev/next buttons (respects current visible TOC order)
-    const navigableNodes = flatToc.map((entry) => entry.node);
-    const currentNavIndex = activeToc ? navigableNodes.findIndex((n) => n.id === activeToc.id) : -1;
-    const prevTocNode = currentNavIndex > 0 ? navigableNodes[currentNavIndex - 1] : null;
-    const nextTocNode =
-        currentNavIndex >= 0 && currentNavIndex < navigableNodes.length - 1
-            ? navigableNodes[currentNavIndex + 1]
-            : null;
 
     const activeSessionStatus =
         activeToc?.node_kind === 'section'
@@ -2148,244 +2623,48 @@ export default function PrdWorkspace({
                         )}
                     </div>
                 ) : (
-                    flatToc.map(({ node, depth, siblings, siblingIndex, hasChildren, isCollapsed, triState, item }) => {
-                        const clampedDepth = Math.min(depth, 6);
-                        const isMenuOpen = openTocMenuId === node.id;
-                        const itemHasPending = isItemPending(item);
-                        const itemHasUpgrade = isItemUpgrade(item);
-                        const canDragRow = data.can_edit && !isFilteringToc && !tocMoveInFlight;
-                        const isDraggingRow = tocDrag?.draggedId === node.id;
+                    flatToc.map((entry) => {
+                        const { node, depth, siblings, siblingIndex, hasChildren, hasAnyChildren, isCollapsed, triState, item, fullPath, parentPath } = entry;
                         const activeDropZone =
                             tocDrag?.dropTarget?.targetNodeId === node.id
                                 ? tocDrag.dropTarget.zone
                                 : null;
-                        const isDropInside = activeDropZone === 'inside';
-                        const path = getTocPath(node.id, tocById).map((part) => part.title);
-                        const fullPath = path.join(' / ');
-                        const parentPath = path.slice(0, -1).join(' / ');
                         return (
-                            <div key={node.id} className="prd-toc-row-wrap">
-                                {(activeDropZone === 'before' || activeDropZone === 'after') && (
-                                    <div
-                                        className={`prd-toc-drop-line is-${activeDropZone}`}
-                                        style={{ left: 6 + clampedDepth * 12 }}
-                                        data-testid={`toc-drop-line-${node.id}-${activeDropZone}`}
-                                        aria-hidden="true"
-                                    />
-                                )}
-                                <div
-                                    className={`prd-toc-item ${activeTocId === node.id ? 'active' : ''} ${!node.enabled ? 'disabled' : ''} ${isMenuOpen ? 'menu-open' : ''} ${isDraggingRow ? 'prd-toc-item-dragging' : ''} ${isDropInside ? 'prd-toc-item-drop-inside' : ''}`}
-                                    style={{ paddingLeft: 6 + clampedDepth * 12 }}
-                                    onClick={() => void requestSelectToc(node.id)}
-                                    data-testid={`toc-node-${node.id}`}
-                                    data-toc-node-id={node.id}
-                                    data-depth={depth}
-                                >
-                                    {clampedDepth > 0 &&
-                                        Array.from({ length: clampedDepth }).map((_, lvl) => (
-                                            <span
-                                                key={lvl}
-                                                className="prd-toc-guide"
-                                                aria-hidden="true"
-                                                style={{ left: 10 + lvl * 12 }}
-                                            />
-                                        ))}
-                                    {canDragRow && (
-                                        <button
-                                            type="button"
-                                            className="prd-toc-drag-handle"
-                                            data-testid={`toc-drag-handle-${node.id}`}
-                                            title="拖拽调整顺序或层级"
-                                            aria-label={`拖拽调整 ${node.title}`}
-                                            onPointerDown={(e) =>
-                                                handleTocDragPointerDown(e, node, isFilteringToc)
-                                            }
-                                            onClick={(e) => e.stopPropagation()}
-                                        >
-                                            <GripVertical size={12} />
-                                        </button>
-                                    )}
-                                    {hasChildren ? (
-                                        <button
-                                            type="button"
-                                            className="prd-toc-caret"
-                                            aria-expanded={!isCollapsed}
-                                            aria-label={isCollapsed ? `展开 ${node.title}` : `收起 ${node.title}`}
-                                            title={isCollapsed ? '展开子节点' : '收起子节点'}
-                                            data-testid={`toc-toggle-${node.id}`}
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                toggleTocCollapse(node.id);
-                                            }}
-                                        >
-                                            {isCollapsed ? '▸' : '▾'}
-                                        </button>
-                                    ) : (
-                                        <span className="prd-toc-caret-placeholder" aria-hidden="true" />
-                                    )}
-                                    {data.can_edit && (
-                                        <TocCheckbox
-                                            state={triState}
-                                            ariaLabel={`是否纳入 Word 导出 ${node.title}`}
-                                            onChange={() => void toggleTocEnabled(node, triState)}
-                                        />
-                                    )}
-                                    <div className="prd-toc-label">
-                                        <button type="button" className="prd-toc-title prd-toc-title-clamp"
-                                            title={fullPath} aria-label={fullPath}
-                                            onClick={(event) => {
-                                                event.stopPropagation();
-                                                void requestSelectToc(node.id);
-                                            }}
-                                        >
-                                            {node.title}
-                                        </button>
-                                        {matchingTocIds.has(node.id) && parentPath && (
-                                            <small className="prd-toc-parent-path">{parentPath}</small>
-                                        )}
-                                    </div>
-                                    {isDropInside && (
-                                        <span
-                                            className="prd-toc-drop-inside-badge"
-                                            data-testid={`toc-drop-inside-badge-${node.id}`}
-                                        >
-                                            移入子级
-                                        </span>
-                                    )}
-                                    {(itemHasPending || itemHasUpgrade) && (
-                                        <span className="prd-toc-status-dots" aria-hidden="true">
-                                            {itemHasPending && <span className="prd-toc-dot amber" title="含待确认" />}
-                                            {itemHasUpgrade && <span className="prd-toc-dot info" title="有新版可升级" />}
-                                        </span>
-                                    )}
-                                    {data.can_edit && (
-                                        <span className="prd-toc-actions" onClick={(e) => e.stopPropagation()}>
-                                            {node.node_kind === 'section' && (
-                                                <button
-                                                    type="button"
-                                                    className="prd-toc-action-btn prd-toc-add-child"
-                                                    title="新增子节点（章节或需求）"
-                                                    aria-label={`在 ${node.title} 下新增子章节`}
-                                                    disabled={busy}
-                                                    onClick={() => {
-                                                        setOpenTocMenuId(null);
-                                                        openAddChildModal(node);
-                                                    }}
-                                                >
-                                                    <Plus size={12} />
-                                                </button>
-                                            )}
-                                            <span className="prd-toc-more-wrap">
-                                                <button
-                                                    type="button"
-                                                    className="prd-toc-action-btn"
-                                                    title="更多操作"
-                                                    aria-label={`更多操作 ${node.title}`}
-                                                    aria-expanded={isMenuOpen}
-                                                    data-testid={`toc-more-${node.id}`}
-                                                    onClick={() =>
-                                                        setOpenTocMenuId((cur) => (cur === node.id ? null : node.id))
-                                                    }
-                                                >
-                                                    <MoreHorizontal size={13} />
-                                                </button>
-                                                {isMenuOpen && (
-                                                    <div
-                                                        className="prd-toc-more-menu"
-                                                        role="menu"
-                                                        data-testid={`toc-more-menu-${node.id}`}
-                                                    >
-                                                        <button
-                                                            type="button"
-                                                            role="menuitem"
-                                                            aria-label={`上移 ${node.title}`}
-                                                            disabled={busy || siblingIndex === 0}
-                                                            onClick={() => {
-                                                                setOpenTocMenuId(null);
-                                                                void moveTocNode(node, siblings, -1);
-                                                            }}
-                                                        >
-                                                            <ArrowUp size={12} />上移
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            role="menuitem"
-                                                            aria-label={`下移 ${node.title}`}
-                                                            disabled={busy || tocMoveInFlight || siblingIndex === siblings.length - 1}
-                                                            onClick={() => {
-                                                                setOpenTocMenuId(null);
-                                                                void moveTocNode(node, siblings, 1);
-                                                            }}
-                                                        >
-                                                            <ArrowDown size={12} />下移
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            role="menuitem"
-                                                            aria-label={`移动到 ${node.title}`}
-                                                            disabled={busy || tocMoveInFlight}
-                                                            onClick={() => {
-                                                                setOpenTocMenuId(null);
-                                                                openMoveToModal(node);
-                                                            }}
-                                                        >
-                                                            <FolderInput size={12} />移动到…
-                                                        </button>
-                                                        {node.node_kind === 'section' && (
-                                                            <button
-                                                                type="button"
-                                                                role="menuitem"
-                                                                disabled={busy}
-                                                                onClick={() => {
-                                                                    setOpenTocMenuId(null);
-                                                                    openAddChildModal(node);
-                                                                }}
-                                                            >
-                                                                <Plus size={12} />新增子节点
-                                                            </button>
-                                                        )}
-                                                        {node.node_kind === 'section' && !node.preset_key && Boolean(tocByParent.get(node.id)?.length) && (
-                                                            <button
-                                                                type="button"
-                                                                role="menuitem"
-                                                                data-testid={`toc-unwrap-btn-${node.id}`}
-                                                                disabled={busy || tocMoveInFlight}
-                                                                onClick={() => {
-                                                                    setOpenTocMenuId(null);
-                                                                    setTocRemoval({ nodeId: node.id, offerDelete: false });
-                                                                }}
-                                                            >
-                                                                <ArrowUpCircle size={12} />移除本层（上提下级）
-                                                            </button>
-                                                        )}
-                                                        {!node.preset_key && (
-                                                            <button
-                                                                type="button"
-                                                                role="menuitem"
-                                                                className="danger"
-                                                                aria-label={`移除 ${node.title}`}
-                                                                disabled={busy || tocMoveInFlight}
-                                                                onClick={async () => {
-                                                                    setOpenTocMenuId(null);
-                                                                    if (node.node_kind === 'section' && tocByParent.get(node.id)?.length) {
-                                                                        setTocRemoval({ nodeId: node.id, offerDelete: true });
-                                                                        return;
-                                                                    }
-                                                                    if (await dialog.confirm({ title: '移除目录项', message: `确认从项目目录中移除「${node.title}」？`, tone: 'danger' })) {
-                                                                        await removeTocNode(node, 'delete');
-                                                                    }
-                                                                }}
-                                                            >
-                                                                <Trash2 size={12} />删除
-                                                            </button>
-                                                        )}
-                                                    </div>
-                                                )}
-                                            </span>
-                                        </span>
-                                    )}
-                                </div>
-                            </div>
+                            <PrdTocRow
+                                key={node.id}
+                                node={node}
+                                depth={depth}
+                                siblings={siblings}
+                                siblingIndex={siblingIndex}
+                                hasChildren={hasChildren}
+                                hasAnyChildren={hasAnyChildren}
+                                isCollapsed={isCollapsed}
+                                triState={triState}
+                                fullPath={fullPath}
+                                parentPath={parentPath}
+                                isMatch={matchingTocIds.has(node.id)}
+                                isActive={activeTocId === node.id}
+                                isMenuOpen={openTocMenuId === node.id}
+                                itemHasPending={isItemPending(item)}
+                                itemHasUpgrade={isItemUpgrade(item)}
+                                canEdit={data.can_edit}
+                                canDragRow={data.can_edit && !isFilteringToc && !tocMoveInFlight}
+                                isFilteringToc={isFilteringToc}
+                                isDraggingRow={tocDrag?.draggedId === node.id}
+                                activeDropZone={activeDropZone}
+                                busy={busy}
+                                tocMoveInFlight={tocMoveInFlight}
+                                onSelect={handleSelectTocRow}
+                                onDragPointerDown={handleTocDragPointerDown}
+                                onToggleCollapse={toggleTocCollapse}
+                                onToggleEnabled={handleToggleTocEnabledRow}
+                                onOpenAddChild={handleOpenAddChildRow}
+                                onToggleMenu={handleToggleTocMenu}
+                                onMoveSibling={handleMoveSiblingRow}
+                                onOpenMoveTo={handleOpenMoveToRow}
+                                onRequestUnwrap={handleRequestUnwrapRow}
+                                onRequestDelete={handleRequestDeleteRow}
+                            />
                         );
                     })
                 )}
@@ -2666,8 +2945,8 @@ export default function PrdWorkspace({
                         <div className="prd-req-heading">
                             <TocBreadcrumb
                                 key={activeToc?.id}
-                                path={getTocPath(activeToc?.parent_id ?? null, tocById)}
-                                onSelect={(id) => void requestSelectToc(id)}
+                                path={activeTocBreadcrumbPath}
+                                onSelect={handleSelectTocRow}
                             />
                             {requirementBarNode}
                         </div>
@@ -2981,7 +3260,7 @@ export default function PrdWorkspace({
                         }}>
                             <option value="">按标准需求层级生成目录</option>
                             {data.toc.filter((node) => node.node_kind === 'section').map((node) => (
-                                <option key={node.id} value={node.id}>{getTocPath(node.id, tocById).map((part) => part.title).join(' / ')}</option>
+                                <option key={node.id} value={node.id}>{(ancestorTitlesById.get(node.id) ?? [node.title]).join(' / ')}</option>
                             ))}
                         </select>
                     </Field>
@@ -3018,7 +3297,7 @@ export default function PrdWorkspace({
                                         <option value="create">新建同名章节</option>
                                         {conflict.node_ids.map((id) => (
                                             <option key={id} value={id}>
-                                                复用 {getTocPath(id, tocById).map((part) => part.title).join(' / ') || conflict.title}（{id}）
+                                                复用 {ancestorTitlesById.get(id)?.join(' / ') || conflict.title}（{id}）
                                             </option>
                                         ))}
                                     </select>
