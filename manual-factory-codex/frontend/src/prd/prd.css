@@ -426,6 +426,23 @@
 .prd-library-rail .prd-line-list { flex: 1; min-height: 0; overflow-y: auto; }
 .prd-library-main { display: flex; flex-direction: column; min-height: 0; max-height: calc(100vh - 230px); }
 .prd-library-list { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
+.prd-library-main .list-toolbar { flex-wrap: wrap; gap: 8px; }
+.prd-lib-batch-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px;
+    margin-bottom: 10px;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 8px;
+}
+.prd-lib-batch-bar > span { font-weight: 600; margin-right: auto; }
+.prd-lib-batch-bar .button.danger { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+.prd-lib-batch-bar .button.danger:hover:not(:disabled) { background: #991b1b; border-color: #991b1b; }
+.prd-library-row.batch-selected { border-color: var(--primary, #0284c7); background: #e0f2fe; }
+.prd-lib-row-selection { margin: 0; cursor: pointer; }
+.prd-lib-row-selection:disabled { cursor: not-allowed; }
 
 .prd-lib-drawer-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.42); z-index: 55; display: flex; justify-content: flex-end; }
 .prd-lib-drawer { width: 82vw; min-width: 0; max-width: 1360px; height: 100%; background: var(--surface, #fff); border-left: 1px solid var(--border, #e2e8f0); box-shadow: -8px 0 28px rgba(15, 23, 42, 0.16); display: flex; flex-direction: column; overflow: hidden; animation: prdDrawerSlideIn 0.2s ease-out; transition: width 0.18s ease, max-width 0.18s ease; }
