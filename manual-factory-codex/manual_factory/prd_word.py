@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import io
 import json
+from copy import deepcopy
+from functools import cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -132,6 +134,29 @@ def render_prd_word(
     stripe_fill = shade_style('Factory Table Alternate', 'F3F6F9')
     header_color = doc.styles['Factory Table Header'].font.color.rgb if 'Factory Table Header' in doc.styles else RGBColor(255, 255, 255)
     has_factory_table = 'Factory Table' in doc.styles
+
+    @cache
+    def factory_table_style_id():
+        return doc.styles.get_style_id(doc.styles['Factory Table'], WD_STYLE_TYPE.PARAGRAPH)
+
+    table_borders = OxmlElement('w:tblBorders')
+    for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
+        border = OxmlElement('w:' + side)
+        border.set(qn('w:val'), 'single')
+        border.set(qn('w:sz'), '4')
+        border.set(qn('w:color'), 'D0D7DE')
+        table_borders.append(border)
+    cell_margins = OxmlElement('w:tcMar')
+    for side in ('top', 'left', 'bottom', 'right'):
+        margin = OxmlElement('w:' + side)
+        margin.set(qn('w:w'), '90')
+        margin.set(qn('w:type'), 'dxa')
+        cell_margins.append(margin)
+    cell_shading = {}
+    for fill in (header_fill, stripe_fill, 'FFFFFF'):
+        shading = OxmlElement('w:shd')
+        shading.set(qn('w:fill'), fill)
+        cell_shading[fill] = shading
     has_factory_code = 'Factory Code' in doc.styles
     has_factory_figure = 'Factory Figure' in doc.styles
     has_caption = 'Caption' in doc.styles
@@ -193,19 +218,26 @@ def render_prd_word(
     table_count = 0
     heading_count = 0
 
-    def add_heading_safe(container, text_val: str, level: int):
-        nonlocal heading_count
-        heading_count += 1
-        lvl = max(1, min(9, int(level)))
+    @cache
+    def heading_style_id(lvl):
         style_name = f'Heading {lvl}'
         if style_name not in doc.styles:
             style = doc.styles.add_style(style_name, WD_STYLE_TYPE.PARAGRAPH, builtin=True)
             outline_level = OxmlElement('w:outlineLvl')
             outline_level.set(qn('w:val'), str(lvl - 1))
             style.element.get_or_add_pPr().append(outline_level)
+        return doc.styles.get_style_id(style_name, WD_STYLE_TYPE.PARAGRAPH)
+
+    def add_heading_safe(container, text_val: str, level: int):
+        nonlocal heading_count
+        heading_count += 1
+        lvl = max(1, min(9, int(level)))
+        style_id = heading_style_id(lvl)
         if level > 9:
             diagnostics.append(diagnostic('WORD_HEADING_DEPTH_CAPPED', f'标题「{text_val}」为第 {level} 级，Word 最多渲染到第 9 级'))
-        return container.add_paragraph(text_val, style=style_name)
+        paragraph = container.add_paragraph(text_val)
+        paragraph._p.style = style_id
+        return paragraph
 
     def render_image(paragraph, attrs: dict[str, Any], available_cm: float, container=None, add_caption: bool = True):
         nonlocal image_count
@@ -296,49 +328,39 @@ def render_prd_word(
         for col_obj, w in zip(tbl.columns, widths):
             col_obj.width = Cm(w)
 
-        borders = OxmlElement('w:tblBorders')
-        for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'):
-            b = OxmlElement('w:' + side)
-            b.set(qn('w:val'), 'single')
-            b.set(qn('w:sz'), '4')
-            b.set(qn('w:color'), 'D0D7DE')
-            borders.append(b)
-        tbl._tbl.tblPr.append(borders)
+        tbl._tbl.tblPr.append(deepcopy(table_borders))
 
         # Repeat header row across pages if row 0 contains tableHeader
         if any(c.get('type') == 'tableHeader' for c in (raw_rows[0].get('content') or [])):
             tbl.rows[0]._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
 
+        # Placements never overlap, so each merge leaves later placements' cells intact.
+        cells = [row.cells for row in tbl.rows]
         for y, x, rs, cs, cell_node in placements:
-            cell = tbl.cell(y, x)
+            cell = cells[y][x]
             if rs > 1 or cs > 1:
-                cell = cell.merge(tbl.cell(y + rs - 1, x + cs - 1))
+                cell = cell.merge(cells[y + rs - 1][x + cs - 1])
             cell_width = max(0.8, sum(widths[x:x + cs]))
             cell.width = Cm(cell_width)
             cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
             is_header = cell_node.get('type') == 'tableHeader'
 
             tc_pr = cell._tc.get_or_add_tcPr()
-            shd = OxmlElement('w:shd')
-            shd.set(qn('w:fill'), header_fill if is_header else (stripe_fill if y % 2 else 'FFFFFF'))
-            tc_pr.append(shd)
-            margins = OxmlElement('w:tcMar')
-            for side in ('top', 'left', 'bottom', 'right'):
-                m = OxmlElement('w:' + side)
-                m.set(qn('w:w'), '90')
-                m.set(qn('w:type'), 'dxa')
-                margins.append(m)
-            tc_pr.append(margins)
+            fill = header_fill if is_header else (stripe_fill if y % 2 else 'FFFFFF')
+            tc_pr.append(deepcopy(cell_shading[fill]))
+            tc_pr.append(deepcopy(cell_margins))
 
             cell_children = cell_node.get('content') or []
             render_blocks(cell_children, cell, max(0.8, cell_width - 0.35), base_heading_level=6, in_cell=True)
             # Remove the default empty first paragraph if we added content paragraphs
-            if len(cell.paragraphs) > 1 and not cell.paragraphs[0].text and not cell.paragraphs[0]._p.xpath('.//w:drawing'):
-                cell.paragraphs[0]._p.getparent().remove(cell.paragraphs[0]._p)
+            paragraphs = cell.paragraphs
+            if len(paragraphs) > 1 and not paragraphs[0].text and not paragraphs[0]._p.xpath('.//w:drawing'):
+                first = paragraphs.pop(0)._p
+                cell._tc.remove(first)
 
-            for p in cell.paragraphs:
+            for p in paragraphs:
                 if has_factory_table:
-                    p.style = doc.styles['Factory Table']
+                    p._p.style = factory_table_style_id()
                 if is_header:
                     for run in p.runs:
                         run.bold = True

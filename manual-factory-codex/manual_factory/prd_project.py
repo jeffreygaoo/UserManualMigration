@@ -194,17 +194,17 @@ class PrdProjectService(PrdTocNormalization):
     @contextmanager
     def _read_workspace(self, actor, project_id):
         readonly = os.environ.get('MF_COMPAT_READONLY') == '1'
-        connection = self.db.read(snapshot=True) if readonly else self.db.transaction()
-        with connection as con:
+        with self.db.read(snapshot=True) as con:
             project = self.lib.require_project_read(con, actor, project_id)
+            row = con.execute('SELECT * FROM prd_projects WHERE project_id=?', (project_id,)).fetchone()
+            if row is not None:
+                yield con, project, dict(row)
+                return
             if readonly:
-                row = con.execute('SELECT * FROM prd_projects WHERE project_id=?', (project_id,)).fetchone()
-                if row is None:
-                    raise FactoryError('NOT_FOUND', 'PRD workspace is not enabled')
-                workspace = dict(row)
-            else:
-                workspace = self._ensure_workspace(con, actor, project)
-            yield con, project, workspace
+                raise FactoryError('NOT_FOUND', 'PRD workspace is not enabled')
+        with self.db.transaction() as con:
+            project = self.lib.require_project_read(con, actor, project_id)
+            yield con, project, self._ensure_workspace(con, actor, project)
 
     def get_workspace(self, actor, project_id: str) -> dict[str, Any]:
         with self._read_workspace(actor, project_id) as (con, project, ws):
@@ -218,15 +218,17 @@ class PrdProjectService(PrdTocNormalization):
                     (project_id,),
                 )
             ]
-            # Annotate each adopted item with whether a newer published standard version exists
+            latest_versions = dict(con.execute(
+                """SELECT id, latest_version_no FROM prd_requirements WHERE id IN (
+                       SELECT source_requirement_id FROM prd_project_items WHERE project_id=?
+                   )""",
+                (project_id,),
+            ).fetchall())
             for it in items:
-                it['upgrade_available'] = False
-                it['latest_standard_version_no'] = it['source_version_no']
-                if it['source_requirement_id']:
-                    req = con.execute('SELECT latest_version_no, latest_version_id FROM prd_requirements WHERE id=?', (it['source_requirement_id'],)).fetchone()
-                    if req and req['latest_version_no'] and (it['source_version_no'] or 0) < req['latest_version_no']:
-                        it['upgrade_available'] = True
-                        it['latest_standard_version_no'] = req['latest_version_no']
+                latest = latest_versions.get(it['source_requirement_id']) if it['source_requirement_id'] else None
+                upgrade_available = bool(latest and (it['source_version_no'] or 0) < latest)
+                it['upgrade_available'] = upgrade_available
+                it['latest_standard_version_no'] = latest if upgrade_available else it['source_version_no']
 
             toc = [
                 self._public_toc(r)

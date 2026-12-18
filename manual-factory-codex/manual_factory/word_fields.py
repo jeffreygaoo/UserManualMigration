@@ -21,11 +21,18 @@ def field_run(paragraph,kind,instruction=None,text=None):
 def native_toc(doc,marker,*,max_level=3):
     counters=[0]*9
     entries=[]
-    import re
-    for i,p in enumerate(list(doc.paragraphs)):
-        match=re.fullmatch(r'Heading ([1-9])',p.style.name)
-        if not match:continue
-        level=int(match[1]);counters[level-1]+=1;counters[level:]=[0]*(9-level)
+    styles = doc.styles
+    default_style = styles.default(WD_STYLE_TYPE.PARAGRAPH)
+    heading_levels = {f'Heading {level}': level for level in range(1, 10)}
+    default_level = heading_levels.get(default_style.name) if default_style is not None else None
+    levels_by_id = {}
+    for style in styles:
+        level = heading_levels.get(style.name) if style.type == WD_STYLE_TYPE.PARAGRAPH else default_level
+        levels_by_id.setdefault(style.style_id, level)
+    for i,p in enumerate(doc.paragraphs):
+        level = levels_by_id.get(p._p.style, default_level)
+        if level is None:continue
+        counters[level-1]+=1;counters[level:]=[0]*(9-level)
         if level>max_level:continue
         marks=p._p.xpath('./w:bookmarkStart')
         anchor=marks[0].get(qn('w:name')) if marks else 'toc_heading_'+str(i)
@@ -35,12 +42,17 @@ def native_toc(doc,marker,*,max_level=3):
         entries.append((p.text,anchor,level,'.'.join(str(n) for n in counters[:level])))
     first=doc.add_paragraph();marker._p.addprevious(first._p)
     field_run(first,'begin');field_run(first,'instruction',f' TOC \\o "1-{max_level}" \\h \\z \\u ');field_run(first,'separate')
+    toc_style_ids = {}
     for title,anchor,level,number in entries:
-        style_name = 'TOC ' + str(level)
-        if style_name not in doc.styles:
-            style = doc.styles.add_style(style_name, WD_STYLE_TYPE.PARAGRAPH)
-            style.base_style = doc.styles['TOC 3'] if 'TOC 3' in doc.styles else doc.styles['Normal']
-        p=doc.add_paragraph(style=style_name);marker._p.addprevious(p._p)
+        if level not in toc_style_ids:
+            style_name = 'TOC ' + str(level)
+            if style_name not in styles:
+                style = styles.add_style(style_name, WD_STYLE_TYPE.PARAGRAPH)
+                style.base_style = styles['TOC 3'] if 'TOC 3' in styles else styles['Normal']
+            toc_style_ids[level] = styles.get_style_id(style_name, WD_STYLE_TYPE.PARAGRAPH)
+        p = doc.add_paragraph()
+        p._p.style = toc_style_ids[level]
+        marker._p.addprevious(p._p)
         link=OxmlElement('w:hyperlink');link.set(qn('w:anchor'),anchor)
         run=OxmlElement('w:r');t=OxmlElement('w:t');t.text=number+'  '+title;run.append(t);link.append(run);p._p.append(link)
         p.add_run('\t');field_run(p,'begin');field_run(p,'instruction',' PAGEREF '+anchor+' \\h ');field_run(p,'separate');field_run(p,'text',text='更新目录');field_run(p,'end')

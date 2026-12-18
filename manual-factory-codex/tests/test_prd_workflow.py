@@ -7,10 +7,12 @@ from zipfile import ZipFile
 from io import BytesIO
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from manual_factory.api import create_app
+from manual_factory.prd_project import PrdProjectService
 from manual_factory.prd_richtext import text_doc
 from manual_factory.prd_worker import PrdWorker
 from manual_factory.settings import Principal, Settings
@@ -93,6 +95,29 @@ class PrdWorkflowFixture(unittest.TestCase):
 
 
 class PrdWorkflowTests(PrdWorkflowFixture):
+    def test_initialized_workspace_reads_committed_snapshot_during_write(self):
+        prd = PrdProjectService(self.service)
+        actor = Principal('viewer1', 'viewer')
+        workspace = prd.get_workspace(actor, self.project_a)
+        validation = prd.validate_project(actor, self.project_a)
+
+        connect = self.service.db.connect
+
+        def connect_without_wait():
+            con = connect()
+            con.execute('PRAGMA busy_timeout=0')
+            return con
+
+        with self.service.db.transaction() as writer:
+            writer.execute(
+                'UPDATE prd_projects SET document_title=? WHERE project_id=?',
+                ('Updated title', self.project_a),
+            )
+            with patch.object(self.service.db, 'connect', connect_without_wait):
+                self.assertEqual(prd.get_workspace(actor, self.project_a), workspace)
+                self.assertEqual(prd.validate_project(actor, self.project_a), validation)
+        self.assertEqual(prd.get_workspace(actor, self.project_a)['workspace']['document_title'], 'Updated title')
+
     def test_p1_library_import_split_merge_immutable_versions_and_permissions(self):
         # 1. Verify 4 product lines seeded
         lines = self.req('GET', '/prd/product-lines', actor='viewer1')
