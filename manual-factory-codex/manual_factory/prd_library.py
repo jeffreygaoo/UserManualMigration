@@ -985,14 +985,17 @@ class PrdLibrary:
                     break
         keys = set()
         removed_assets = 0
-        for aid in asset_ids:
-            asset = con.execute(
-                "DELETE FROM prd_assets WHERE id=? AND scope_kind='standard' RETURNING storage_key, thumb_key",
-                (aid,),
-            ).fetchone()
-            if asset:
-                removed_assets += 1
-                keys.update(key for key in asset if key)
+        asset_ids = list(asset_ids)
+        for start in range(0, len(asset_ids), 400):
+            batch = asset_ids[start:start + 400]
+            placeholders = ','.join('?' for _ in batch)
+            assets = con.execute(
+                f"DELETE FROM prd_assets WHERE scope_kind='standard' AND id IN ({placeholders}) "
+                "RETURNING storage_key, thumb_key",
+                batch,
+            ).fetchall()
+            removed_assets += len(assets)
+            keys.update(key for asset in assets for key in asset if key)
         return len(versions), removed_assets, keys
 
     def upload_import_batch(self, actor, product_line_id: str, filename: str, data: bytes,
@@ -1259,6 +1262,7 @@ class PrdLibrary:
         }
 
     def _cleanup_asset_files(self, keys) -> tuple[int, bool]:
+        keys = sorted(set(filter(None, keys or ())))
         if not keys:
             return 0, False
         removed_files = 0
@@ -1266,10 +1270,18 @@ class PrdLibrary:
         storage = self.settings.storage.resolve()
         # Keep writers out between the reference check and unlink.
         with self.db.transaction() as con:
-            for key in sorted(filter(None, keys)):
-                if con.execute(
-                    'SELECT 1 FROM prd_assets WHERE storage_key=? OR thumb_key=? LIMIT 1', (key, key),
-                ).fetchone():
+            referenced = set()
+            for start in range(0, len(keys), 400):
+                batch = keys[start:start + 400]
+                placeholders = ','.join(f'?{index}' for index in range(1, len(batch) + 1))
+                rows = con.execute(
+                    f'SELECT storage_key, thumb_key FROM prd_assets '
+                    f'WHERE storage_key IN ({placeholders}) OR thumb_key IN ({placeholders})',
+                    batch,
+                )
+                referenced.update(key for row in rows for key in row)
+            for key in keys:
+                if key in referenced:
                     continue
                 path = storage / key
                 try:
