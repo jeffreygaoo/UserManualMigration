@@ -153,7 +153,7 @@ export function findMatchingOutlineIndex(
     return byTitle ? byTitle.index : null;
 }
 
-type CandidateFilter = 'all' | 'importable' | 'needs_action' | 'pending' | 'published' | 'ignored' | 'duplicate';
+type CandidateFilter = 'all' | 'importable' | 'needs_action' | 'published' | 'ignored' | 'duplicate';
 
 function isCandidateDirectlyImportable(cand: PrdImportCandidate): boolean {
     if (cand.status === 'published' || cand.status === 'ignored') return false;
@@ -404,7 +404,6 @@ export default function PrdImportReview({
             if (candFilter === 'all') return true;
             if (candFilter === 'importable') return isCandidateDirectlyImportable(c);
             if (candFilter === 'needs_action') return isCandidateNeedsAction(c);
-            if (candFilter === 'pending') return c.status === 'pending';
             if (candFilter === 'published') return c.status === 'published';
             if (candFilter === 'ignored') return c.status === 'ignored';
             if (candFilter === 'duplicate') {
@@ -1092,7 +1091,6 @@ export default function PrdImportReview({
         all: allCandidates.length,
         importable: allCandidates.filter((c) => isCandidateDirectlyImportable(c)).length,
         needs_action: allCandidates.filter((c) => isCandidateNeedsAction(c)).length,
-        pending: allCandidates.filter((c) => c.status === 'pending').length,
         published: allCandidates.filter((c) => c.status === 'published').length,
         ignored: allCandidates.filter((c) => c.status === 'ignored').length,
         duplicate: allCandidates.filter(
@@ -1419,7 +1417,6 @@ export default function PrdImportReview({
                                     ['all', '全部'],
                                     ['importable', '可直接导入'],
                                     ['needs_action', '需处理'],
-                                    ['pending', '待审核'],
                                     ['published', '已发布'],
                                     ['ignored', '已忽略'],
                                     ['duplicate', '疑似重复'],
@@ -1529,15 +1526,21 @@ export default function PrdImportReview({
                                                         ) : isConflict ? (
                                                             <Badge tone="amber">重名冲突</Badge>
                                                         ) : readiness.readinessState === 'ready_with_pending' ? (
-                                                            <Badge tone="amber">含待确认</Badge>
+                                                            <Badge tone="amber">
+                                                                {c.pending_items.length
+                                                                    ? `可导入 · 待确认 ${c.pending_items.length} 项`
+                                                                    : '可导入 · 含待确认'}
+                                                            </Badge>
                                                         ) : c.status === 'ignored' ? (
                                                             <Badge tone="neutral">已忽略</Badge>
                                                         ) : (
                                                             <Badge tone="green">可导入</Badge>
                                                         )}
-                                                        <Badge tone={c.implementation_status === 'implemented' ? 'green' : c.implementation_status === 'pending_confirmation' ? 'amber' : 'neutral'}>
-                                                            {IMPL_LABELS[c.implementation_status]}
-                                                        </Badge>
+                                                        {!(readiness.readinessState === 'ready_with_pending' && c.implementation_status === 'pending_confirmation') && (
+                                                            <Badge tone={c.implementation_status === 'implemented' ? 'green' : c.implementation_status === 'pending_confirmation' ? 'amber' : 'neutral'}>
+                                                                {IMPL_LABELS[c.implementation_status]}
+                                                            </Badge>
+                                                        )}
                                                         {c.target_req_id && !isPublished && (
                                                             <span style={{ color: '#0369a1', fontWeight: 600 }}>将更新已有需求</span>
                                                         )}
@@ -1546,7 +1549,9 @@ export default function PrdImportReview({
                                                                 疑似已存在：{c.matched_requirement.req_code} · {formatCandidatePath(c.matched_requirement.module_name, c.matched_requirement.submodule_name)} (v{c.matched_requirement.latest_version_no || 0})
                                                             </span>
                                                         )}
-                                                        {!!c.pending_items.length && <Badge tone="amber">待确认 {c.pending_items.length} 项</Badge>}
+                                                        {!!c.pending_items.length && readiness.readinessState !== 'ready_with_pending' && (
+                                                            <Badge tone="amber">待确认 {c.pending_items.length} 项</Badge>
+                                                        )}
                                                         {missingSections.map((sec) => {
                                                             const blockingSec = sec === 'title' || sec === 'description';
                                                             return (
