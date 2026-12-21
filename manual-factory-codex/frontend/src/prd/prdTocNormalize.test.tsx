@@ -91,7 +91,7 @@ describe('PRD TOC normalization', () => {
     }
 
     async function open() {
-        await click('更多');
+        await click('工具');
         await click('整理章节层级');
     }
 
@@ -109,7 +109,7 @@ describe('PRD TOC normalization', () => {
         await render(preview(), false);
         expect(document.querySelector('[data-testid="prd-project-more-trigger"]')).toBeNull();
         await render();
-        await click('更多');
+        await click('工具');
         expect(button('整理章节层级').getAttribute('role')).toBe('menuitem');
     });
 

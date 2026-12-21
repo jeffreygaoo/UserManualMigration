@@ -32,6 +32,7 @@ import {
     ShieldCheck,
     Sparkles,
     Trash2,
+    Wrench,
     X,
 } from 'lucide-react';
 import { Api, type ApiError } from '../api';
@@ -2370,6 +2371,18 @@ export default function PrdWorkspace({
                             <CheckSquare size={14} />
                             选配需求
                         </Button>
+                        <Button
+                            type="button"
+                            data-testid="prd-project-add-custom"
+                            onClick={() => {
+                                setShowProjectTabMenu(false);
+                                setShowProjectMoreMenu(false);
+                                setShowCustom(true);
+                            }}
+                        >
+                            <FilePlus2 size={14} />
+                            新增专属需求
+                        </Button>
                         <div className="prd-bar-dropdown prd-bar-dropdown-more">
                             <Button
                                 type="button"
@@ -2381,22 +2394,12 @@ export default function PrdWorkspace({
                                     setShowProjectMoreMenu((v) => !v);
                                 }}
                             >
-                                <MoreHorizontal size={14} />
-                                更多
+                                <Wrench size={14} />
+                                工具
+                                <ChevronDown size={13} />
                             </Button>
                             {showProjectMoreMenu && (
                                 <div className="prd-bar-dropdown-menu prd-bar-dropdown-menu-right" role="menu" data-testid="prd-project-more-menu">
-                                    <button
-                                        type="button"
-                                        role="menuitem"
-                                        onClick={() => {
-                                            setShowProjectMoreMenu(false);
-                                            setShowCustom(true);
-                                        }}
-                                    >
-                                        <FilePlus2 size={13} />
-                                        新增项目专属需求
-                                    </button>
                                     <button
                                         type="button"
                                         role="menuitem"

@@ -233,9 +233,10 @@ describe('PRD V1.2.8 enhancements (#42–#46)', () => {
         });
         await flush();
         expect(container.querySelector('[data-testid="prd-project-tab-menu"]')).toBeNull();
+        expect(container.querySelector('[data-testid="prd-project-add-custom"]')?.textContent).toContain('新增专属需求');
         const moreMenuText = container.querySelector('[data-testid="prd-project-more-menu"]')?.textContent || '';
-        expect(moreMenuText).toContain('新增项目专属需求');
         expect(moreMenuText).toContain('批量替换');
+        expect(moreMenuText).toContain('整理章节层级');
     });
 
     it('#43: PrdLibrary renders full wrapping module/submodule path in read-only mode and flexible inputs in edit mode', async () => {

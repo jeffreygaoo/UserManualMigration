@@ -403,16 +403,9 @@ describe('V1.2.10 Frontend Tasks (#48 ~ #52)', () => {
         await flush();
 
         // 3) createCustomItem -> click Cancel -> POST /items NOT called
-        const moreBtn = container.querySelector<HTMLButtonElement>('[data-testid="prd-project-more-trigger"]')!;
+        const customBtn = container.querySelector<HTMLButtonElement>('[data-testid="prd-project-add-custom"]')!;
         await act(async () => {
-            moreBtn.click();
-        });
-        await flush();
-        const customMenuItem = Array.from(
-            container.querySelectorAll<HTMLButtonElement>('[data-testid="prd-project-more-menu"] button'),
-        ).find((b) => b.textContent?.includes('新增项目专属需求'))!;
-        await act(async () => {
-            customMenuItem.click();
+            customBtn.click();
         });
         await flush();
         const customInput = document.querySelector<HTMLInputElement>('input[placeholder="如：客户专属审批单导出"]')!;
