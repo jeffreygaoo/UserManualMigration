@@ -5,6 +5,7 @@ from pathlib import Path
 from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.shared import Pt
 
 
 def field_run(paragraph,kind,instruction=None,text=None):
@@ -48,7 +49,12 @@ def native_toc(doc,marker,*,max_level=3):
             style_name = 'TOC ' + str(level)
             if style_name not in styles:
                 style = styles.add_style(style_name, WD_STYLE_TYPE.PARAGRAPH)
-                style.base_style = styles['TOC 3'] if 'TOC 3' in styles else styles['Normal']
+                base_toc = styles['TOC 3'] if 'TOC 3' in styles else styles['Normal']
+                style.base_style = base_toc
+                if level > 3:
+                    base_indent = base_toc.paragraph_format.left_indent
+                    base_emu = int(base_indent) if base_indent is not None else int(Pt(48))
+                    style.paragraph_format.left_indent = base_emu + int(Pt(14)) * (level - 3)
             toc_style_ids[level] = styles.get_style_id(style_name, WD_STYLE_TYPE.PARAGRAPH)
         p = doc.add_paragraph()
         p._p.style = toc_style_ids[level]

@@ -151,13 +151,14 @@ class PrdP0ConversionTests(unittest.TestCase):
             self.assertEqual(report['images'], 2)
             self.assertEqual(report['diagnostics'], [])
 
-            # Reopen and inspect OOXML for gridSpan, vMerge, image-in-table, and 3-section headings
+            # Reopen and inspect OOXML for gridSpan, vMerge, image-in-table, and 3-section non-TOC labels
             reopened = Document(out_docx)
             heading_texts = [p.text for p in reopened.paragraphs if p.style and p.style.name.startswith('Heading')]
+            section_label_texts = [p.text for p in reopened.paragraphs if p.style and p.style.name == 'PRD Section Label']
             self.assertIn('创建开发环境', heading_texts)
-            self.assertIn('前提条件', heading_texts)
-            self.assertIn('需求说明', heading_texts)
-            self.assertIn('约束及异常管理', heading_texts)
+            for label in ('前提条件', '需求说明', '约束及异常管理'):
+                self.assertNotIn(label, heading_texts)
+                self.assertIn(label, section_label_texts)
 
             with zipfile.ZipFile(out_docx) as z:
                 root = etree.fromstring(z.read('word/document.xml'))

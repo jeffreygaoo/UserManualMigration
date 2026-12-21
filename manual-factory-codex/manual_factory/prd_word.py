@@ -239,6 +239,27 @@ def render_prd_word(
         paragraph._p.style = style_id
         return paragraph
 
+    @cache
+    def section_label_style_id():
+        style_name = 'PRD Section Label'
+        if style_name not in doc.styles:
+            style = doc.styles.add_style(style_name, WD_STYLE_TYPE.PARAGRAPH)
+            style.base_style = doc.styles['Normal']
+            style.paragraph_format.space_before = Pt(6)
+            style.paragraph_format.space_after = Pt(2)
+            style.paragraph_format.keep_with_next = True
+            style.font.bold = True
+            style.font.size = Pt(10.5)
+            style.font.color.rgb = RGBColor(30, 41, 59)
+        return doc.styles.get_style_id(style_name, WD_STYLE_TYPE.PARAGRAPH)
+
+    def add_section_label(container, text_val: str):
+        paragraph = container.add_paragraph()
+        paragraph._p.style = section_label_style_id()
+        run = paragraph.add_run(text_val)
+        run.bold = True
+        return paragraph
+
     def render_image(paragraph, attrs: dict[str, Any], available_cm: float, container=None, add_caption: bool = True):
         nonlocal image_count
         asset_id = str(attrs.get('assetId') or '').strip()
@@ -468,14 +489,13 @@ def render_prd_word(
                 r = p_warn.add_run('【待确认事项】' + '；'.join(entry['pending_items']))
                 r.italic = True
                 r.font.color.rgb = RGBColor(180, 83, 9)
-            sec_level = level + 1
             for sec_title, sec_key in (
                 ('前提条件', 'preconditions'),
                 ('需求说明', 'description'),
                 ('约束及异常管理', 'constraints'),
             ):
-                add_heading_safe(doc, sec_title, sec_level)
-                render_doc(entry.get(sec_key), base_heading_level=sec_level + 1)
+                add_section_label(doc, sec_title)
+                render_doc(entry.get(sec_key), base_heading_level=level + 1)
         else:
             add_heading_safe(doc, title, level)
             if entry.get('content'):
