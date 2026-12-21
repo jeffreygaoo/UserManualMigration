@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from copy import deepcopy
 from functools import cache
 from pathlib import Path
@@ -28,7 +29,7 @@ from PIL import Image, UnidentifiedImageError
 from .errors import FactoryError, diagnostic
 from .images import inspect_image
 from .storage import digest
-from .word_fields import native_toc
+from .word_fields import native_toc, refresh as refresh_word_fields
 
 PRD_BUILTIN_TEMPLATE_ID = 'prd-zh-v1'
 PRD_RENDERER_VERSION = 1
@@ -516,11 +517,27 @@ def render_prd_word(
     out_path = Path(target)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.save(out_path)
+    toc_mode = 'none'
+    if toc_marker is not None:
+        if os.environ.get('MF_SKIP_WORD_FIELD_REFRESH') == '1':
+            toc_mode = 'native_multilevel_skipped'
+        else:
+            status = refresh_word_fields(out_path)
+            toc_mode = f'native_multilevel_{status}'
+            if status != 'updated':
+                diagnostics.append(
+                    diagnostic(
+                        'WORD_TOC_UPDATE_REQUIRED',
+                        '目录为原生Word目录，自动排版不可用或失败；请在Word中选择更新整个目录以显示准确页码',
+                        'WARNING',
+                    )
+                )
     return {
         'template': identity,
         'headings': heading_count,
         'tables': table_count,
         'images': image_count,
         'diagnostics': diagnostics,
+        'toc': toc_mode,
         'sha256': digest(out_path.read_bytes()),
     }

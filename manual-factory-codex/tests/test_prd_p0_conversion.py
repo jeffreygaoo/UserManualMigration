@@ -166,6 +166,62 @@ class PrdP0ConversionTests(unittest.TestCase):
                 self.assertGreaterEqual(len(root.findall('.//' + W + 'vMerge')), 2)
                 tbl_imgs = sum(len(list(t.iter(A + 'blip'))) for t in root.findall('.//' + W + 'tbl'))
                 self.assertEqual(tbl_imgs, 1)
+                toc_links = [l for l in root.findall('.//' + W + 'hyperlink') if l.get(W + 'anchor')]
+                self.assertGreaterEqual(len(toc_links), 2)
+                for link in toc_links:
+                    self.assertRegex(link.get(W + 'anchor') or '', r'^_Toc\d+$')
+                    self.assertEqual(link.get(W + 'history'), '1')
+                    self.assertIsNone(link.get(W + 'tooltip'))
+
+    def test_normalize_toc_hyperlinks_fixes_libreoffice_anchors_and_switches(self):
+        from manual_factory.word_fields import normalize_toc_hyperlinks
+        with tempfile.TemporaryDirectory() as tmp:
+            docx_path = Path(tmp) / 'lo_toc.docx'
+            doc = Document()
+            doc.add_paragraph('目录')
+            p_toc = doc.add_paragraph()
+            p_toc._p.append(etree.fromstring(
+                '<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:fldChar w:fldCharType="begin"/></w:r>'
+            ))
+            p_toc._p.append(etree.fromstring(
+                '<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:instrText xml:space="preserve"> TOC \\z \\o "1-7" \\u \\h</w:instrText></w:r>'
+            ))
+            p_toc._p.append(etree.fromstring(
+                '<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:fldChar w:fldCharType="separate"/></w:r>'
+            ))
+            p_toc._p.append(etree.fromstring(
+                '<w:hyperlink xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" w:anchor="__RefHeading___Toc9289_4174104921" w:tooltip="项目概述">'
+                '<w:r><w:t>1 项目概述</w:t></w:r><w:r><w:tab/><w:t>2</w:t></w:r>'
+                '</w:hyperlink>'
+            ))
+            p_toc._p.append(etree.fromstring(
+                '<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:fldChar w:fldCharType="end"/></w:r>'
+            ))
+            h1 = doc.add_heading('项目概述', level=1)
+            h1._p.insert(1, etree.fromstring(
+                '<w:bookmarkStart xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" w:id="0" w:name="__RefHeading___Toc9289_4174104921"/>'
+            ))
+            h1._p.append(etree.fromstring(
+                '<w:bookmarkEnd xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" w:id="0"/>'
+            ))
+            doc.save(docx_path)
+
+            normalize_toc_hyperlinks(docx_path)
+
+            with zipfile.ZipFile(docx_path) as z:
+                root = etree.fromstring(z.read('word/document.xml'))
+                instrs = [n.text for n in root.iter(W + 'instrText')]
+                self.assertIn(' TOC \\o "1-7" \\h \\z \\u ', instrs)
+                links = root.findall('.//' + W + 'hyperlink')
+                self.assertEqual(len(links), 1)
+                anchor = links[0].get(W + 'anchor')
+                self.assertRegex(anchor or '', r'^_Toc\d+$')
+                self.assertEqual(links[0].get(W + 'history'), '1')
+                self.assertIsNone(links[0].get(W + 'tooltip'))
+                self.assertIn('2', ''.join(links[0].itertext()))
+                bm_names = [b.get(W + 'name') for b in root.findall('.//' + W + 'bookmarkStart')]
+                self.assertIn(anchor, bm_names)
+                self.assertNotIn('__RefHeading___Toc9289_4174104921', bm_names)
 
 
 if __name__ == '__main__':
