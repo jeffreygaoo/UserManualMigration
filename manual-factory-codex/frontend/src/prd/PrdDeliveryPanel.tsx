@@ -11,6 +11,13 @@ import type {
     PrdValidationResult,
 } from './types';
 
+const DELIVERY_STATE_LABELS: Record<string, string> = {
+    queued: '排队中',
+    running: '生成中',
+    succeeded: '已完成',
+    failed: '生成失败',
+};
+
 export default function PrdDeliveryPanel({
     api,
     projectId,
@@ -87,7 +94,11 @@ export default function PrdDeliveryPanel({
                 comment: reviewComment,
             });
             setReviewComment('');
-            setNotice(status === 'approved' ? `已通过修订 R${validation.draft_revision} 评审。` : `已驳回修订 R${validation.draft_revision}。`);
+            setNotice(
+                status === 'approved'
+                    ? `已通过第 ${validation.draft_revision} 次修订的评审。`
+                    : `已退回第 ${validation.draft_revision} 次修订。`,
+            );
             await reload();
             onRefreshWorkspace();
         } catch (e) {
@@ -154,7 +165,7 @@ export default function PrdDeliveryPanel({
         <div className="prd-grid-2" style={{ gridTemplateColumns: '1fr 1fr' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div className="prd-card">
-                    <h3>交付前校验（当前修订 R{validation?.draft_revision ?? '-'}）</h3>
+                    <h3>交付前校验（当前草稿：第 {validation?.draft_revision ?? '-'} 次修订）</h3>
                     <ErrorBox error={error} onClose={() => setError('')} />
                     {notice && <p role="status">{notice}</p>}
                     <div className="prd-inline-actions" style={{ marginBottom: 10 }}>
@@ -188,9 +199,11 @@ export default function PrdDeliveryPanel({
                 </div>
 
                 <div className="prd-card">
-                    <h3><ShieldCheck size={15} /> 指定修订评审</h3>
+                    <h3><ShieldCheck size={15} /> 当前草稿评审</h3>
                     <p className="muted" style={{ fontSize: 12 }}>
-                        当前状态：{validation?.review_matches_revision ? `修订 R${validation.draft_revision} 已通过评审` : '当前修订尚未通过评审（每次修改内容后需重新确认）'}
+                        当前状态：{validation?.review_matches_revision
+                            ? `当前草稿（第 ${validation.draft_revision} 次修订）已通过评审`
+                            : '当前草稿尚未通过评审（修改内容后需重新确认）'}
                     </p>
                     {canEdit && (
                         <>
@@ -198,7 +211,9 @@ export default function PrdDeliveryPanel({
                                 <input value={reviewComment} onChange={(e) => setReviewComment(e.target.value)} placeholder="如：已核对全部参数表与约束条件" />
                             </Field>
                             <div className="prd-inline-actions">
-                                <Button kind="primary" disabled={busy} onClick={() => void submitReview('approved')}>确认通过 R{validation?.draft_revision}</Button>
+                                <Button kind="primary" disabled={busy} onClick={() => void submitReview('approved')}>
+                                    确认通过（第 {validation?.draft_revision ?? '-'} 次修订）
+                                </Button>
                                 <Button disabled={busy} onClick={() => void submitReview('rejected')}>退回修改</Button>
                             </div>
                         </>
@@ -207,7 +222,7 @@ export default function PrdDeliveryPanel({
                         <div style={{ marginTop: 10, fontSize: 12 }}>
                             {reviews.slice(0, 5).map((r) => (
                                 <div key={r.id} style={{ padding: '4px 0', borderBottom: '1px solid #f1f5f9' }}>
-                                    <b>R{r.reviewed_revision}</b> · {r.status === 'approved' ? '通过' : '驳回'} · {r.reviewer_id} {r.comment ? `— ${r.comment}` : ''}
+                                    <b>第 {r.reviewed_revision} 次修订</b> · {r.status === 'approved' ? '通过' : '驳回'} · {r.reviewer_id} {r.comment ? `— ${r.comment}` : ''}
                                 </div>
                             ))}
                         </div>
@@ -257,10 +272,12 @@ export default function PrdDeliveryPanel({
                             {deliveries.map((d) => (
                                 <div key={d.id} className="prd-row">
                                     <div className="prd-row-main">
-                                        <b>{d.version_label || `R${d.draft_revision}`} · {d.delivery_kind === 'formal' ? '正式版' : '草稿版'}</b>
+                                        <b>{d.version_label || `第 ${d.draft_revision} 次修订`} · {d.delivery_kind === 'formal' ? '正式版' : '草稿版'}</b>
                                         <div className="prd-row-meta">
-                                            <Badge tone={d.state === 'succeeded' ? 'green' : 'neutral'}>{d.state}</Badge>
-                                            <span>R{d.draft_revision}</span>
+                                            <Badge tone={d.state === 'succeeded' ? 'green' : d.state === 'failed' ? 'red' : 'neutral'}>
+                                                {DELIVERY_STATE_LABELS[d.state] || d.state}
+                                            </Badge>
+                                            <span>基于第 {d.draft_revision} 次修订</span>
                                             {d.artifact_sha256 && <span title={d.artifact_sha256}>SHA256: {d.artifact_sha256.slice(0, 12)}…</span>}
                                             {d.error_message && <span style={{ color: '#b91c1c' }}>{d.error_message}</span>}
                                         </div>
@@ -286,12 +303,20 @@ export default function PrdDeliveryPanel({
                             <div className="prd-inline-actions">
                                 <select value={baseId} onChange={(e) => setBaseId(e.target.value)} aria-label="基准版本">
                                     <option value="">选择旧版本</option>
-                                    {deliveries.map((d) => <option key={d.id} value={d.id}>{d.version_label || `R${d.draft_revision}`} ({d.delivery_kind})</option>)}
+                                    {deliveries.map((d) => (
+                                        <option key={d.id} value={d.id}>
+                                            {d.version_label || `第 ${d.draft_revision} 次修订`}（{d.delivery_kind === 'formal' ? '正式版' : '草稿版'}）
+                                        </option>
+                                    ))}
                                 </select>
                                 <span>→</span>
                                 <select value={targetId} onChange={(e) => setTargetId(e.target.value)} aria-label="目标版本">
                                     <option value="">选择新版本</option>
-                                    {deliveries.map((d) => <option key={d.id} value={d.id}>{d.version_label || `R${d.draft_revision}`} ({d.delivery_kind})</option>)}
+                                    {deliveries.map((d) => (
+                                        <option key={d.id} value={d.id}>
+                                            {d.version_label || `第 ${d.draft_revision} 次修订`}（{d.delivery_kind === 'formal' ? '正式版' : '草稿版'}）
+                                        </option>
+                                    ))}
                                 </select>
                                 <Button disabled={busy || !baseId || !targetId || baseId === targetId} onClick={() => void runCompare()}>对比差异</Button>
                             </div>

@@ -166,7 +166,7 @@ export default function PrdProjects({
                                     </Badge>
                                     <span>已选需求 {p.item_count} 条</span>
                                     <span>交付 {p.delivery_count} 次</span>
-                                    {p.draft_revision && <span>修订 R{p.draft_revision}</span>}
+                                    {p.draft_revision && <span>第 {p.draft_revision} 次修订</span>}
                                     {!p.can_edit && <Badge tone="neutral">只读</Badge>}
                                 </div>
                             </div>
