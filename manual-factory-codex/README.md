@@ -1,172 +1,84 @@
-# 项目手册工厂｜Codex 开发文档包
+# 一册（ManualManager）｜应用源码与研发说明
 
-正式发布基线：**V1.0.0**（2026-12-03当前服务器版本）。见[版本管理规则](docs/VERSION_MANAGEMENT.md)及[发布清单](release-manifests/v1.0.0.json)。
+> 当前正式版本：**V1.2.0**（`VERSION=1.2.0` · `Schema 8` · `配置格式 1`）
 
-2026-11-11 0.6.16 新增统一[AI服务管理](docs/SHARED_AI_SERVICES.md)：管理员维护共享连接，项目按用户选择服务与模型；旧个人密钥不自动共享。
+本目录包含 **一册** 平台的完整后端服务、前端工作台、Word 渲染引擎、Docker Compose / Windows 交付脚本及自动化测试套件。
 
+---
 
-> 状态：产品设计基线 v1.0（2026-11-05）。这是可供 Codex 执行的研发规格，不代表功能已实现。
+## 核心模块一览
 
-## 当前实施状态
+| 模块 | 后端主要文件 | 前端主要目录/文件 |
+|---|---|---|
+| 认证、权限与项目容器 | `api.py`、`auth.py`、`service.py`、`database.py` | `frontend/src/App.tsx`、`ProjectHub.tsx`、`Projects.tsx` |
+| 需求规格说明（PRD） | `prd_api.py`、`prd_library.py`、`prd_project.py`、`prd_parser.py`、`prd_ai.py`、`prd_toc_normalize.py`、`prd_word.py`、`prd_worker.py` | `frontend/src/prd/`（`PrdLibrary.tsx`、`PrdImportReview.tsx`、`PrdWorkspace.tsx`、`PrdDeliveryPanel.tsx`、`PrdDictionary.tsx` 等） |
+| 用户手册定制与交付 | `service.py`、`worker.py`、`word_renderer.py`、`word_fields.py`、`zip_import.py`、`git_push.py` | `frontend/src/Editor.tsx`、`Sources.tsx`、`ReleaseHistory.tsx`、`HistoricalComparison.tsx` |
+| AI 服务与加密凭据 | `ai_service.py`、`ai_credentials.py`、`git_credentials.py`、`encrypted_secrets.py` | `frontend/src/AiServices.tsx`、`GitServices.tsx` |
+| 帮助中心与运维工具 | `deployment.py`、`config.py` | `frontend/src/help/`、`deploy/manage.sh`、`scripts/` |
 
-2026-11-18：文章支持跨模块、目录、父文章移动，新增文章可选父级，交付范围和子树恢复联动；新快照统一网站导航与 Word 层级。已部署服务器 0.6.22，备份及兼容只读回退已准备，真实站点构建待验证。见[服务端升级与回退](docs/SERVER_UPGRADE_0_6_22.md)、[使用说明](docs/ARTICLE_STRUCTURE_USAGE.md)与[执行计划](docs/ARTICLE_STRUCTURE_PLAN.md)。
+---
 
+## 常用开关与环境变量
 
-2026-11-18：素材库及素材编写项目暂时搁置，默认隐藏入口并停用专用 API。代码、数据库、素材与已有交付保留，不执行回退迁移。恢复时在启动 API 前设置 `MF_ENABLE_MATERIALS=true` 并重启，前端根据服务端能力显示入口。素材专项测试也需显式设置此开关；标准手册功能不受影响。
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `MF_CONFIG_FILE` | 空（开发模式） | 统一 JSON 配置文件路径（服务端默认 `/app/deploy/server.json`） |
+| `MF_STORAGE` | 本地默认目录 | 数据存储根目录（数据库、快照、上传资产与导出产物） |
+| `MF_ENABLE_PRD` | `1`（默认开启） | 控制「标准需求库 / 需求规格说明」模块开关（设为 `0` 关闭） |
+| `MF_ENABLE_MATERIALS` | `0`（默认关闭） | 历史素材库模块开关（设为 `true` 恢复） |
+| `MF_SKIP_WORD_FIELD_REFRESH` | `0`（默认开启刷新） | 设为 `1` 时跳过 LibreOffice 后台 Word 目录页码刷新 |
 
+---
 
-2026-11-13 素材项目接通Word交付：固定快照、后台生成、多级目录、历史下载和确认删除。仅本地试用，真实模型验证待本地配置可用服务。见[使用与验证](docs/MATERIAL_WORD_DELIVERY.md)。
+## 本地运行与测试
 
-2026-11-12 素材编写阶段四新增独立项目列表和章节工作台，支持多级目录、人工编辑、固定素材快照和独立图片采用，仅本地测试；AI素材写作与Word交付仍为后续阶段。见[阶段四说明](docs/MATERIAL_PROJECT_STAGE4.md)。
+### 1. 运行后端测试
 
-2026-11-12 素材编写阶段三新增“素材库”页面，支持上传进度、筛选、版本预览、来源定位、独立项目复制及输入确认删除；仅更新本地测试环境。见[阶段三说明](docs/MATERIAL_PROJECT_STAGE3.md)。
+```bash
+cd manual-factory-codex
+python -m unittest discover -s tests -p "test_prd_*.py" -v
+```
 
-2026-11-12 素材编写阶段二接通原件上传、目录/ZIP批次和独立后台解析，仅本地测试；完整素材库页面在下一阶段。见[阶段二说明](docs/MATERIAL_PROJECT_STAGE2.md)。
+### 2. 运行前端测试与生产构建
 
-2026-11-12 素材编写项目阶段一完成项目类型、schema 2迁移及独立章节内容服务；仅在本地测试，未部署服务器，尚无素材上传或完整工作台。见[阶段一说明](docs/MATERIAL_PROJECT_STAGE1.md)。
+```bash
+cd manual-factory-codex/frontend
+npm ci
+npm test -- --maxWorkers=4
+npm run build
+```
 
-2026-11-12 0.6.19 移除与恢复章节使用元数据轻量校验和短事务，目录/文章按修订缓存；不加载整套图片和Word模板，操作后不重载图片目录。见[优化说明](docs/CHAPTER_STATUS_PERFORMANCE.md)。
+### 3. 本地开发启动
 
-2026-11-11 0.6.18 修复服务器HTTP访问时AI采用创建和手动新增章节的randomUUID兼容错误。已有候选可先保存草稿，刷新后载入再采用。
+```bash
+cd manual-factory-codex
+python -m manual_factory.launcher --host 127.0.0.1 --port 8000
+```
 
-2026-11-11 0.6.17 恢复AI正文实时预览，完成检查后才提供可采用候选。修正时替换当前段，失败与停止保留只读临时文本。见[实时写作说明](docs/AI_LIVE_PREVIEW.md)。
+---
 
-2026-11-11 0.6.11 AI写作区分通用知识与平台事实，无参考时不施加参考资料约束，省略无依据章节并集中少量待确认事项，见 [策略说明](docs/AI_WRITING_KNOWLEDGE_POLICY.md)。
+## 打包与服务端部署
 
-2026-11-11 0.6.10 AI配置支持按地址和密钥获取模型列表、筛选下拉选择及手动输入回退，见 [使用说明](docs/AI_MODEL_DISCOVERY.md)。
+- **构建 Compose / Windows 发布包**：
+  ```bash
+  python scripts/build_release.py --compose --output release/1.2.0
+  ```
+- **Linux 服务端运维**：
+  ```bash
+  sh deploy/manage.sh init                        # 首次初始化与构建镜像
+  sh deploy/manage.sh start                       # 启动 api + worker
+  sh deploy/manage.sh backup                      # 停机全量备份
+  sh deploy/manage.sh upgrade manual-manager:1.2.0 # 平滑升级（含备份与 Schema 迁移）
+  sh deploy/manage.sh rollback <备份目录> <旧镜像>  # 应急回退
+  ```
 
-2026-11-11 0.6.9 新增管理员“AI 服务配置”页面，支持动态维护自定义域名、启停及输入确认删除，见 [使用说明](docs/AI_SERVICE_SETTINGS.md)。
+---
 
-2026-11-11 0.6.8 新增图片上传不再读取或合并整本手册，保留图片合法性、容量、权限、修订与事务保护，见 [优化说明](docs/IMAGE_UPLOAD_PERFORMANCE.md)。
+## 详细文档
 
-2026-11-11 0.6.7 为图片上传、文章保存和图片预览增加请求编号、Server-Timing及无内容的分段日志，见 [排查说明](docs/REQUEST_TIMING.md)。
-
-2026-11-10 0.6.5 支持管理员输入确认删除未使用的标准手册源，保护使用中及归档项目依赖，清理工具内快照并支持失败重试。见 [删除说明](docs/SOURCE_DELETION.md)。
-
-2026-11-10 0.6.4 继续优化小图原尺寸放大：复用未缩小的已加载预览，主动放大优先调度，原图加载时先显示已有预览，并支持原尺寸无损 WebP。见 [说明](docs/SMALL_IMAGE_PREVIEW.md)。
-
-2026-11-10 0.6.3 优化图片引用索引与加载：引用查询不再读取全套图片，按修订缓存；列表小缩略图、正文无损预览、原尺寸放大与经鉴权的 ETag 重验证，原图及导出不变。见 [说明](docs/IMAGE_LOADING_PERFORMANCE.md)。
-
-2026-11-10 0.6.2 按后端部署能力展示导入入口：Windows 本地目录/Git，Docker 上传 ZIP/Git；接口同步限制，不根据浏览器判断。见 [部署导入能力](docs/IMPORT_CAPABILITIES.md)。
-
-2026-11-10 已支持浏览器上传 ZIP 导入标准手册，Windows 与 Docker 使用同一入口，含上传进度、工程识别、安全校验与临时文件清理。0.6.1 更新包包含此能力，见 [ZIP 导入说明](docs/ZIP_SOURCE_IMPORT.md)。
-
-2026-11-10 用户管理改为用户/项目成员双TAB，创建和重置使用弹窗，支持输入确认删除用户，以及按项目批量新增、移除成员。历史项目和归属保留，见 [说明](docs/USER_MANAGEMENT.md)。
-
-2026-11-10 新增用户管理、账户密码登录、启用/停用、角色调整、密码重置与自行改密、项目成员配置。沿用项目创建者/成员隔离，兼容原启动凭证。见 [用户管理说明](docs/USER_MANAGEMENT.md)。
-
-2026-11-10 已移除“项目变量”入口、编辑表单和公开写入接口；当前手册无需占位符配置，正文差异通过“批量替换”处理。旧变量数据及冻结交付保留兼容读取，不进行数据清空。
-
-2026-11-10 优化工作台打开速度：编辑器按需加载、图片目录后台读取、轻量基线摘要及有预算的只读基线缓存；写操作和导出保留完整校验。实测与边界见 [性能优化说明](docs/WORKBENCH_PERFORMANCE.md)。
-
-2026-11-10 新增项目“平台配置”，维护 Word 平台名称、网页 Logo、浏览器图标及 Logo 点击地址，保存后重新生成交付生效。平台名称不自动修改手册内容，见 [使用说明](docs/PLATFORM_SETTINGS.md)。
-
-2026-11-09 新增当前文章内容搜索，支持命中高亮、上下定位、大小写选项与快捷键，覆盖可视化、源码及预览，只读状态也可使用。见 [文内搜索说明](docs/ARTICLE_SEARCH.md)。
-
-2026-11-09 已支持交付前的章节引用风险确认：列出受影响文章和链接，由用户选择返回处理或仍然生成，并将确认记录冻结到批次质量报告。见 [引用风险说明](docs/REFERENCE_RISK_CONFIRMATION.md)。
-
-2026-11-09 修复非根路径部署时图片引用提前拼接 `baseUrl` 导致的构建失败。上传、复用返回 `/img/...`；重新生成交付时规范已有错误 Markdown 静态资源引用。旧包需重新生成，见 [图片路径说明](docs/STATIC_IMAGE_PATHS.md)。
-
-2026-11-09 已新增左侧“Git 服务配置”页面，支持即时维护公司 GitLab 等 HTTPS 主机、端口、启用状态及内部 CA，详见 [使用说明](docs/GIT_SERVICE_SETTINGS.md)。
-
-2026-11-09 已支持私有 HTTPS Git 仓库凭据管理与访问验证，入口在标准手册源的 Git 导入表单。使用及验证见 [私有仓库说明](docs/PRIVATE_GIT.md)。
-
-2026-11-08 AI 写作深化已支持多模型服务、流式生成、长文章分段、参考文章、批量改写及候选草稿保存恢复，详见 [功能与验证](docs/AI_WRITING_ENHANCEMENTS.md)。
-
-2026-11-08 Word 模板管理已支持页面和常用样式编辑、DOCX 样式导入、版本留存及项目模板切换。入口为工作台“Word 模板”，见 [使用说明](docs/WORD_TEMPLATE_MANAGEMENT.md)。
-
-2026-11-08 已新增可选 AI 写作：配置 DeepSeek 密钥后按提示词新增或改写文章，候选预览后采用；无密钥禁用。使用与验证见 [AI 写作](docs/AI_WRITING.md)。
-
-2026-11-05 已新增 Phase 0 CLI 原型，29 项自动测试通过；已导入 83 篇真实文档并验证源目录不变，完成真实章节 ZIP/DOCX 生成演示。隔离 Docusaurus 构建、Word 视觉验收和远程 Git 服务实测尚未完成，Phase 0 尚未全部验收。
-
-开发使用见 [运行说明](docs/USAGE.md)，验证结果见 [POC 报告](docs/POC_REPORT.md)，技术取舍见 [决策记录](docs/DECISIONS.md)。下文保留原设计基线。
-
-Phase 1 已完成本地后端最小闭环：FastAPI、SQLite、项目差异持久化、权限及版本冲突控制、冻结导出队列、独立 worker、历史及下载。54 项阶段测试及真实 HTTP 加独立 worker 演示通过。使用见 [后端启动说明](docs/BACKEND_USAGE.md)，结果见 [Phase 1 报告](docs/PHASE1_REPORT.md)。
-
-Phase 2 可视化工作台已完成：来源/项目管理、三栏编辑、MDX 保护、变量和图片、自动保存与冲突提示、检查和双文件下载。62 项后端测试、9 项前端测试及 19 个真实浏览器检查点通过。见 [工作台使用说明](docs/WORKBENCH_USAGE.md)、[Phase 2 报告](docs/PHASE2_REPORT.md)及 [OpenAPI](docs/openapi.json)。上述 Phase 0 验收缺口继续保留。
-
-0.4.0 已新增原设计的中文 Word 模板并接入冻结导出，支持嵌套步骤、合并表格、可点击链接、截图图注与尺寸限制。86 项后端测试通过；83 篇真实手册完整 ZIP/DOCX 生成成功，包含 48 张表格、276 张图片、224 个链接，源目录未变。模板样式结构对比零差异，视觉验收仍因缺少 LibreOffice 未完成。见 [模板设计](docs/WORD_TEMPLATE_DESIGN.md)及 [本轮开发报告](docs/WORD_DEVELOPMENT_REPORT.md)。真实站点构建按用户安排延后。
-
-## 目标
-
-0.5.0 已完成本轮任务与存储治理：导出进程树超时停止、图片统一像素限制、队列上限、应用磁盘预算、停机历史保留及孤立目录回收；修复表格预检与实际导出的不一致。详见 [治理说明](docs/RESOURCE_GOVERNANCE.md)和 [开发报告](docs/RESOURCE_GOVERNANCE_REPORT.md)。真实站点构建与 Word 视觉验收仍分别保留。
-
-Phase 3 已推进安全及转换加固：统一 ZIP 校验、Git 环境隔离、复杂 Markdown 误报修复、离线构建沙箱入口和暂存清理工具。真实构建及 Word 模板/视觉验收仍未通过。见 [Phase 3 进展](docs/PHASE3_REPORT.md)、[管理员与实施说明](docs/ADMIN_GUIDE.md)。
-
-以公司现有标准 Docusaurus 用户手册源码为基线，按项目进行模块裁剪、项目参数替换、章节与截图定制，导出：
-
-1. **完整、可独立构建的 Docusaurus 源码项目 ZIP**。
-2. **内容与该项目一致的 Word 用户手册（.docx）**。
-
-**V1 不负责部署到客户服务器**。各交付项目部署节点和网络环境不同，部署由项目实施人员完成。
-
-## 入口与约束
-
-必须支持两种标准手册源码获取方式：
-
-- **本地 Docusaurus 项目目录**：在工具实际运行机器上指定目录；如果采用纯 Web 部署，浏览器本机目录不能仅靠填写路径被服务器读取，需另行采用上传 ZIP 或桌面客户端的目录选择能力。
-- **Git 仓库 URL**：可选分支、Tag 或 Commit；拉取并固定到确定的 Commit。支持公开仓库和具备安全凭据的私有仓库。
-
-两种入口进入相同的源码校验、解析、快照、项目定制和产物生成流程。
-
-## 文档导航
-
-| 文件 | 目的 |
-| --- | --- |
-| [PRD.md](./PRD.md) | 产品目标、用户流程、页面交互、需求与验收标准 |
-| [ARCHITECTURE.md](./ARCHITECTURE.md) | 架构、数据模型、API 草案、导入/导出技术机制、风险 |
-| [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md) | Codex 可执行的开发分期、任务依赖与测试计划 |
-| [AGENTS.md](./AGENTS.md) | 项目级开发准则：编码、测试、边界与验收纪律 |
-| [CODEX_START_PROMPT.md](./CODEX_START_PROMPT.md) | 复制到 Codex 的第一条开发指令 |
-
-## 推荐使用顺序
-
-1. 在 Codex 中打开**本文件夹所在的工作区**。
-2. 先让 Codex 阅读 `README.md`、`PRD.md`、`ARCHITECTURE.md`、`IMPLEMENTATION_PLAN.md`、`AGENTS.md`。
-3. 将 `CODEX_START_PROMPT.md` 作为启动任务输入 Codex。
-4. **先做 Docusaurus 源码解析与 Word 转换的技术 POC**，确认真实仓库的 MDX/图片/侧边栏结构，再开发完整 UI。
-
-## 需在对接真实仓库后确认的事项
-
-- 现有 Docusaurus 主版本、包管理器、构建命令、插件、多实例配置与自定义 MDX/React 组件。
-- 标准手册目录组织方式（`docs`、多文档实例、autogenerated sidebar、手动 sidebar）。
-- 是否采用纯 Web、可本地运行 Web，还是桌面应用；**本地目录输入的可访问范围依运行形态决定**。
-- Word 交付模板、分页/封面/目录/编号规范。
-- Git 凭据服务与文件存储方式。真实账号、Token、私钥不得进入文档仓库。
-
-## 交付边界
-
-- 工具输出 Docusaurus **源码 ZIP**，不是通用的免配置部署包；提供 README 说明对应的 Node.js、包管理器、构建命令。
-- 每次导出基于不可变的项目内容快照，在线源码 ZIP 和 DOCX 来源一致。
-- 项目修改不写回标准 Docusaurus 仓库。
-- V1 可不包含 AI、自动升级基线、自动部署、Word 反向导入编辑。
-
-2026-11-10 超级管理员与登录收口：内置受保护的 systemuser，用户列表显示超级管理员标记，页面及接口禁止编辑、启停、改密和删除。密码通过本机隐藏输入一次初始化，不包含固定密码；登录只保留账号密码，旧配置令牌不再认证，允许无 MF_ACCOUNTS 启动。后端219项、最终专项2项、前端17项及构建通过；用户管理9组、工作台28点浏览器验证通过。初始化前备份数据库并更新本地试用服务。详见 docs/USER_MANAGEMENT.md。
-
-2026-11-10 项目列表增加删除入口：创建者/管理员可预览影响并输入确认删除，阻止构建中的项目删除，校验预览变化；事务撤销访问并清除项目内容，交付文件清理失败由worker持久重试，标准基线及其他项目保留。见 docs/PROJECT_DELETION.md。
-
-2026-11-10 登录改为HttpOnly Cookie会话，固定8小时，刷新及新标签页核验恢复登录；退出撤销服务端会话，前端不读取或持久保存令牌。加入同源写请求校验、会话失效回登录和网络异常重试。见 docs/COOKIE_SESSION.md。
-
-2026-11-10 项目列表增加创建人展示/搜索及名称编辑弹窗，按现有编辑权限与修订号校验，后续交付同步新名称、历史快照不改；项目删除确认去除所有空白。见docs/PROJECT_LIST.md。
-
-2026-11-10 新增外部链接管理：提取和按网址聚合，关键词/域名/文章筛选、源码位置定位，勾选引用后预览并原子批量修改网址；排除内部路径、图片与代码，动态链接提示跳过，共享引用独立修改，不提供CSV导出。见docs/EXTERNAL_LINKS.md。
-
-2026-11-10 外链批量修改支持完整网址和网址前缀两种模式。前缀匹配协议/主机/端口/目录边界，保留路径尾部、参数和锚点，预览展示跳过项；模式及前缀绑定预览校验。见docs/EXTERNAL_LINKS.md。
-
-2026-11-10 外链引用定位增加返回提示条。未变更时恢复筛选、勾选、替换表单、预览、分组及滚动位置并高亮原引用；有变更时重新扫描并清除过期选择/预览，保留填写内容；保存冲突保留本地草稿。见docs/EXTERNAL_LINKS.md。
-
-2026-11-10 Word内置模板仅提供原版本3的样式，展示版本重命名为1；旧内置版本不再可选，保留历史资源和固定身份，不修改自定义模板或历史交付。见docs/WORD_TEMPLATE_MANAGEMENT.md。
-# Windows 与 Docker Compose 交付（0.6.0）
-
-安装包、统一运行配置、密钥保存、升级备份与回退操作见 [部署说明](docs/DEPLOYMENT.md)。Windows 包自带运行依赖，首次启动初始化管理员；Compose 分离 API 与 worker，采用外置主密钥的加密凭据存储。构建脚本只收集白名单源码与运行依赖，不打包试用数据。
-
-AI 写作支持选填参考截图（最多10张，每张10 MB），并在候选展示前检查和修正正文外行动说明。使用及限制见 [AI 截图与正文检查](docs/AI_SCREENSHOTS.md)。
-
-0.6.13 新增“内置用户操作手册 · 版本1”，按参考文件提炼 A4、宋体及编号标题等格式，不带入原文内容。见 [格式与使用说明](docs/OPERATION_MANUAL_TEMPLATE.md)。
-
-0.6.14：Word模板独立管理、单一内置用户手册、原生多级目录与正文层级、确认删除自定义版本或整套模板。见 [模板模块与原生目录](docs/TEMPLATE_CENTER_NATIVE_TOC.md)。
-
-0.6.15：交付文件、模板和批次报告下载增加即时状态、字节进度、防重复点击及失败重试，见 [下载交互](docs/DOWNLOAD_FEEDBACK.md)。
-
-
-AI服务改为管理员维护、全平台共用；项目中按当前用户保存服务与模型偏好。旧个人密钥不会自动共享，升级后需管理员配置授权服务。使用与迁移说明见[AI服务管理](docs/SHARED_AI_SERVICES.md)。
+- [部署与运维说明](docs/DEPLOYMENT.md)
+- [V1.2.0 发布说明](docs/RELEASE_V1_2_0.md)
+- [V1.2.0 服务器升级与回退手册](docs/SERVER_UPGRADE_V1_2_0.md)
+- [版本管理规范](docs/VERSION_MANAGEMENT.md)
+- [PRD 多级章节层级设计方案](docs/PRD_CHAPTER_HIERARCHY_DESIGN.md)
+- [平台待办与迭代规划（Backlog）](docs/BACKLOG.md)
