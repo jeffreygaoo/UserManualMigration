@@ -14,7 +14,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials, APIKeyCoo
 from .errors import FactoryError
 from .service import Service
 from .settings import Principal, Settings
-from . import schemas as s
+from . import __version__, schemas as s
 
 ProjectId=Annotated[str,ApiPath(pattern=r'^prj_[0-9a-f]{32}$')]
 JobId=Annotated[str,ApiPath(pattern=r'^job_[0-9a-f]{32}$')]
@@ -61,7 +61,7 @@ def create_app(settings=None):
     async def lifespan(app):
         from .runtime_lock import lease
         with lease(settings.storage):yield
-    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version='0.6.24',
+    app=FastAPI(lifespan=lifespan,title='Manual Factory API',version=__version__,
         description='Local manual workbench. Does not build or deploy imported repositories.')
     material_enabled=os.environ.get("MF_ENABLE_MATERIALS", "").lower() in ("1", "true", "yes")
     prd_enabled=os.environ.get("MF_ENABLE_PRD", "1").lower() not in ("0", "false", "no")

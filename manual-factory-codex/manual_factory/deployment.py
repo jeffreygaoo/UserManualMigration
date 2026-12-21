@@ -8,13 +8,14 @@ import sqlite3
 import time
 import uuid
 from pathlib import Path
+from . import __version__
 from .database import SCHEMA_VERSION
 from .errors import FactoryError
 from .runtime_config import read,load_environment
 from .runtime_lock import lease
 from .storage import atomic_json
 
-VERSION='0.6.24'
+VERSION=__version__
 # Release readiness and backup compatibility include the PRD workflow migration.
 SCHEMA=SCHEMA_VERSION
 
@@ -35,11 +36,19 @@ def status(config):
             version=con.execute('SELECT max(version) FROM schema_version').fetchone()[0]
             if version>SCHEMA:raise FactoryError('SCHEMA_TOO_NEW','Use the release matching this data schema')
             result['schema']=version
-            export_pending=con.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
-            push_pending=con.execute("SELECT count(*) FROM git_push_jobs WHERE state IN ('queued','running')").fetchone()[0] if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='git_push_jobs'").fetchone() else 0
-            prd_pending=con.execute("SELECT count(*) FROM prd_deliveries WHERE state IN ('queued','running')").fetchone()[0] if version>=3 else 0
-            result['pending_jobs']=export_pending+push_pending+prd_pending
-            result['pending_git_push_jobs']=push_pending
+            queues = {
+                'pending_export_jobs': 'jobs',
+                'pending_git_push_jobs': 'git_push_jobs',
+                'pending_prd_delivery_jobs': 'prd_deliveries',
+                'pending_prd_import_jobs': 'prd_import_batches',
+                'pending_material_parse_jobs': 'material_parse_jobs',
+            }
+            tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            for key, table in queues.items():
+                result[key] = con.execute(
+                    f"SELECT count(*) FROM {table} WHERE state IN ('queued','running')"
+                ).fetchone()[0] if table in tables else 0
+            result['pending_jobs'] = sum(result[key] for key in queues)
             if 'is_system' in {r[1] for r in con.execute('PRAGMA table_info(users)')}:
                 result['initialized']=bool(con.execute("SELECT 1 FROM users WHERE username='systemuser' AND password_hash IS NOT NULL AND is_system=1").fetchone())
     return result
@@ -82,8 +91,15 @@ def backup(config,destination=None):
         current=status(config)
         if current['pending_jobs']:raise FactoryError('BACKUP_BUSY','Wait for queued and running deliveries before stopping')
         result=copy_backup(root,target,offline=True)
-        atomic_json(target/'release.json',dict(version=VERSION,schema=current['schema'],created=time.time()))
-    result['backup']=str(target.resolve());atomic_json(Path(config['backups'])/'latest-upgrade.json',dict(backup=target.name,version=VERSION));return result
+        # Record the source release, including its existing compatibility marker.
+        marker = root / '.release-state.json'
+        source_version = VERSION
+        if marker.exists():
+            source = json.loads(marker.read_text(encoding='utf-8'))
+            if source.get('schema') == current['schema'] and isinstance(source.get('version'), str):
+                source_version = source['version']
+        atomic_json(target/'release.json',dict(version=source_version,schema=current['schema'],created=time.time()))
+    result['backup']=str(target.resolve());atomic_json(Path(config['backups'])/'latest-upgrade.json',dict(backup=target.name,version=source_version));return result
 
 def rollback(path,config,source,destination):
     from .local_tools import restore

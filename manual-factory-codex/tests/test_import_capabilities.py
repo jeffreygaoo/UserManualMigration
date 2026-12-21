@@ -25,11 +25,20 @@ class ImportCapabilitiesTests(unittest.TestCase):
         with app.state.service.db.transaction() as con:con.execute('INSERT OR REPLACE INTO user_sessions VALUES(?,?,?)',(hashlib.sha256(('a'*32).encode()).hexdigest(),'admin',time.time()+3600))
         return TestClient(app,headers={'Authorization':'Bearer '+'a'*32,'X-Requested-With':'ManualFactory'})
     def test_authenticated_capabilities_are_explicit_and_not_client_selectable(self):
-        for mode,methods in (('windows',['local','git']),('server',['zip','git']),('development',['local','zip','git'])):
-            with self.client(mode) as client:
-                response=client.get('/api/v1/runtime/capabilities?deployment_mode=other')
-                self.assertEqual(response.json(),{'deployment_mode':mode,'source_import_methods':methods,'material_enabled':False,'compat_readonly':False})
-                self.assertEqual(client.get('/api/v1/runtime/capabilities',headers={'Authorization':'Bearer bad'}).status_code,401)
+        for prd_enabled in (True, False):
+            with patch.dict(os.environ, {'MF_ENABLE_MATERIALS': '0', 'MF_ENABLE_PRD': '1' if prd_enabled else '0', 'MF_COMPAT_READONLY': '0'}):
+                for mode, methods in (('windows', ['local', 'git']), ('server', ['zip', 'git']), ('development', ['local', 'zip', 'git'])):
+                    with self.subTest(mode=mode, prd_enabled=prd_enabled), self.client(mode) as client:
+                        response = client.get('/api/v1/runtime/capabilities?deployment_mode=other')
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(response.json(), {
+                            'deployment_mode': mode,
+                            'source_import_methods': methods,
+                            'material_enabled': False,
+                            'prd_enabled': prd_enabled,
+                            'compat_readonly': False,
+                        })
+                        self.assertEqual(client.get('/api/v1/runtime/capabilities', headers={'Authorization': 'Bearer bad'}).status_code, 401)
     def test_material_feature_paused_by_default_and_can_be_restored(self):
         with patch.dict(os.environ,{'MF_ENABLE_MATERIALS':'0'}):
             with self.client('development') as client:

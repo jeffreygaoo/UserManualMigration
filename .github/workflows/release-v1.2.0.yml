@@ -1,0 +1,68 @@
+name: V1.2.0 release candidate validation
+on:
+  push:
+    branches: ['codex/release-v1.2.0']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: manual-factory-codex
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install runtime and trusted Markdown converter
+        run: |
+          python -m pip install -r requirements-release.txt pytest
+          npm ci --prefix frontend --ignore-scripts
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-writer python3-uno fonts-noto-cjk
+      - name: Frontend tests and build
+        run: |
+          npm --prefix frontend test
+          npm --prefix frontend run build
+      - name: Complete backend regression
+        run: |
+          FACTORY_TEST_NODE="$(command -v node)" FACTORY_TEST_PACKAGES="$PWD/frontend/node_modules" MF_ENABLE_MATERIALS=true python -m pytest -q
+      - name: Actual tagged source upgrade rehearsal
+        run: python scripts/rehearse_release_upgrade.py --work "$RUNNER_TEMP/v120-source-drill" --node "$(command -v node)" --node-packages "$PWD/frontend/node_modules"
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: manual-factory-codex
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python -m pip install -r requirements-release.txt
+      - name: Isolated old and new images, actual upgrade, PRD export and rollback
+        run: python scripts/release_container_smoke.py --work "$RUNNER_TEMP/v120-compose-drill"
+      - name: Save verified image and release evidence
+        run: |
+          version="$(cat VERSION)"
+          mkdir -p release
+          docker save "manual-manager:$version" | gzip > "release/ManualManager-$version-linux-image.tar.gz"
+          cp "$RUNNER_TEMP/v120-compose-drill/container-evidence.json" release/
+          cp "$RUNNER_TEMP/v120-compose-drill/prd-smoke.docx" release/
+          (cd release && sha256sum ./* > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ManualManager-1.2.0-validated-linux-image
+          path: manual-factory-codex/release/
+          retention-days: 30

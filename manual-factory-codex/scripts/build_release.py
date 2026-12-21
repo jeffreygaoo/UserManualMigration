@@ -10,7 +10,12 @@ import zipfile
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+from manual_factory import __version__
+from manual_factory.database import SCHEMA_VERSION
+
 VERSION=(ROOT/'VERSION').read_text(encoding='utf-8').strip()
+if VERSION != __version__: raise RuntimeError('Release VERSION does not match backend version')
 def run(args,**kwargs):subprocess.run([str(a) for a in args],check=True,**kwargs)
 def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def tracked_source(folder,target,exclude=()):
@@ -66,15 +71,17 @@ def windows(output,cache):
     shutil.copytree(marked,stage/'runtime/node/node_modules/marked')
     shutil.copy2(ROOT/'deploy/windows/uninstall.ps1',stage/'uninstall.ps1')
     shutil.copy2(ROOT/'docs/DEPLOYMENT.md',stage/'DEPLOYMENT.md')
+    for name in ('RELEASE_V1_2_0.md','SERVER_UPGRADE_V1_2_0.md'):
+        shutil.copy2(ROOT/'docs'/name,stage/name)
     shutil.copy2(ROOT/'deploy/runtime-lock.json',stage/'runtime-lock.json')
     compiler=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     references=['System.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Web.Extensions.dll','Microsoft.CSharp.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll']
     command=[compiler,'/nologo','/target:winexe','/codepage:65001',*['/r:'+r for r in references]]
     run(command+['/out:'+str(stage/'ManualManager.exe'),ROOT/'deploy/windows/Launcher.cs'])
-    (stage/'release.json').write_text(json.dumps(dict(version=VERSION,schema=2,platform='windows-x64',files={p.relative_to(stage).as_posix():sha(p) for p in stage.rglob('*') if p.is_file()}),indent=2))
+    (stage/'release.json').write_text(json.dumps(dict(version=VERSION,schema=SCHEMA_VERSION,platform='windows-x64',files={p.relative_to(stage).as_posix():sha(p) for p in stage.rglob('*') if p.is_file()}),indent=2))
     portable=output/('ManualManager-'+VERSION+'-windows-x64.zip');archive(stage,portable)
     setup=output/'setup-stage';setup.mkdir();shutil.copy2(portable,setup/'payload.zip')
-    code=(ROOT/'deploy/windows/Setup.cs').read_text(encoding='utf-8').replace('__PAYLOAD_SHA__',sha(portable))
+    code=(ROOT/'deploy/windows/Setup.cs').read_text(encoding='utf-8').replace('__PAYLOAD_SHA__',sha(portable)).replace('__RELEASE_VERSION__',VERSION)
     (setup/'Setup.cs').write_text(code,encoding='utf-8')
     run(command+['/out:'+str(setup/'Setup.exe'),setup/'Setup.cs'])
     installer=output/('ManualManager-'+VERSION+'-setup.exe')
@@ -121,6 +128,8 @@ def compose(output):
     tracked_source('deploy',stage/'deploy',exclude=('windows',))
     for name in ('Dockerfile','.dockerignore','requirements-release.txt','VERSION'):shutil.copy2(ROOT/name,stage/name)
     shutil.copy2(ROOT/'docs/DEPLOYMENT.md',stage/'DEPLOYMENT.md')
+    for name in ('RELEASE_V1_2_0.md','SERVER_UPGRADE_V1_2_0.md'):
+        shutil.copy2(ROOT/'docs'/name,stage/name)
     result=output/('ManualManager-'+VERSION+'-compose.zip');archive(stage,result);return [result]
 def main():
     p=argparse.ArgumentParser();p.add_argument('--output',type=Path,required=True);p.add_argument('--windows',action='store_true');p.add_argument('--compose',action='store_true');p.add_argument('--cache',type=Path,default=ROOT/'.poc/release-downloads');args=p.parse_args()
