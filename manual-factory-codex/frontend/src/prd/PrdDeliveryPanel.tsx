@@ -18,6 +18,14 @@ const DELIVERY_STATE_LABELS: Record<string, string> = {
     failed: '生成失败',
 };
 
+function formatDateTime(iso?: string | null): string {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export default function PrdDeliveryPanel({
     api,
     projectId,
@@ -221,8 +229,25 @@ export default function PrdDeliveryPanel({
                     {!!reviews.length && (
                         <div style={{ marginTop: 10, fontSize: 12 }}>
                             {reviews.slice(0, 5).map((r) => (
-                                <div key={r.id} style={{ padding: '4px 0', borderBottom: '1px solid #f1f5f9' }}>
-                                    <b>第 {r.reviewed_revision} 次修订</b> · {r.status === 'approved' ? '通过' : '驳回'} · {r.reviewer_id} {r.comment ? `— ${r.comment}` : ''}
+                                <div
+                                    key={r.id}
+                                    style={{
+                                        padding: '6px 0',
+                                        borderBottom: '1px solid #f1f5f9',
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'baseline',
+                                        gap: 12,
+                                    }}
+                                >
+                                    <span>
+                                        <b>第 {r.reviewed_revision} 次修订</b> · {r.status === 'approved' ? '通过' : '驳回'} · {r.reviewer_id} {r.comment ? `— ${r.comment}` : ''}
+                                    </span>
+                                    {r.created_at && (
+                                        <span className="muted" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} title={r.created_at}>
+                                            {formatDateTime(r.created_at)}
+                                        </span>
+                                    )}
                                 </div>
                             ))}
                         </div>
@@ -278,6 +303,11 @@ export default function PrdDeliveryPanel({
                                                 {DELIVERY_STATE_LABELS[d.state] || d.state}
                                             </Badge>
                                             <span>基于第 {d.draft_revision} 次修订</span>
+                                            {(d.finished_at || d.created_at) && (
+                                                <span title={d.finished_at || d.created_at}>
+                                                    {formatDateTime(d.finished_at || d.created_at)}
+                                                </span>
+                                            )}
                                             {d.artifact_sha256 && <span title={d.artifact_sha256}>SHA256: {d.artifact_sha256.slice(0, 12)}…</span>}
                                             {d.error_message && <span style={{ color: '#b91c1c' }}>{d.error_message}</span>}
                                         </div>
