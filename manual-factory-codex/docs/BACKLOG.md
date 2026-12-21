@@ -273,9 +273,18 @@
 
 ## 2026-12-21 今日待办
 
-### 53. PRD 导出 Word 接入后台目录页码自动刷新（中优先级）
+### 53. Word 导出目录完善：PRD 自动刷新页码 + 修复 WPS 初始点击目录报「无法打开指定文件」（中优先级）
 
-- **现象**　同一台环境导出的用户手册自带准确目录页码，而导出的 PRD 文档目录右侧页码显示为「更新目录」，在 WPS 中需手动右键「更新域 → 更新整个目录」。
-- **原因**　用户手册导出（`word_renderer.py`）在保存 `.docx` 后调用了 `word_fields.refresh(target)` 通过 LibreOffice 静默排版刷新目录页码；PRD 导出（`prd_word.py`）仅生成了 `native_toc`，未调用 `word_fields.refresh`。
-- **目标方案**　在 `prd_word.py` 导出保存后接入 `word_fields.refresh(out_path)`（并在刷新完成后重新计算最终 `sha256`；当环境未安装 LibreOffice 或刷新失败时保持优雅降级并记录告警诊断，不阻断导出；单元测试环境按需避免不必要的 LibreOffice 子进程开销）。
-- **验收**　在已安装 LibreOffice 的环境中导出 PRD 草稿/正式版 Word，下载后直接用 Word 或 WPS 打开即可看到目录各章节对应的真实页码（不再显示「更新目录」）；在无 LibreOffice 的环境下仍可正常导出成功并返回明确提示。
+- **现象**
+  1. 同一台环境导出的用户手册自带准确目录页码，而导出的 PRD 文档目录右侧页码显示为「更新目录」；
+  2. **PRD 与用户手册两份文档**在 WPS 中首次打开时，`Ctrl + 左键` 点击目录均提示「无法打开指定文件」；在 WPS 中手动执行「更新域 → 更新整个目录」后恢复正常跳转。
+- **原因**
+  1. 用户手册导出（`word_renderer.py`）调用了 `word_fields.refresh(target)` 通过 LibreOffice 刷新页码，而 PRD 导出（`prd_word.py`）未调用；
+  2. `word_fields.py` 生成的 `<w:hyperlink w:anchor="toc_heading_...">` 与 LibreOffice 刷新后输出的 `<w:hyperlink w:anchor="__RefHeading___Toc...">` 均未使用 Word/WPS 原生 TOC 跳转格式（缺少 `w:history="1"` / 非 `HYPERLINK \l` 域结构），导致 WPS 误将锚点当作外部文件路径打开。
+- **目标方案**
+  1. 在 `prd_word.py` 导出保存后接入 `word_fields.refresh(out_path)`（刷新后重算最终 `sha256`；无 LibreOffice 时优雅降级并记录告警，不阻断导出；单元测试按需避免拉起 LibreOffice）；
+  2. 在 `word_fields.py`（含 `native_toc` 与 `refresh` 后的 `.docx` 后处理）将目录条目链接规范化为 Word/WPS 原生兼容的内部跳转域（`HYPERLINK \l "<bookmark>"` / `w:history="1"`），确保 PRD 与用户手册下载后在 WPS 与 Word 中**无需手动更新目录即可直接点击跳转**。
+- **验收**
+  1. 在已安装 LibreOffice 的环境中分别导出 PRD（草稿/正式版）与用户手册 Word；
+  2. 下载后直接用 WPS / Word 打开（不手动更新目录）：两份文档目录均显示准确真实页码，且 `Ctrl + 左键` 点击任意目录项可直接跳转至对应章节，不再报「无法打开指定文件」；
+  3. 无 LibreOffice 环境下仍可正常导出，且目录点击跳转同样兼容。
